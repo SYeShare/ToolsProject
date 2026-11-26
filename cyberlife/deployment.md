@@ -16,7 +16,7 @@ npm.cmd --prefix frontend ci
 npm.cmd --prefix frontend run dev
 ```
 
-前端开发代理 /api 指向默认环回后端 8765，开发/预览代理源码已实现。日常源码版直接使用 Start-CyberLife.bat（python -m cyberlife --ui --open-browser），不需要启动 Node 服务；仅提供 dist/index.html 和 dist/assets，API 不做 SPA 兜底。首次准备使用 Prepare-CyberLife.bat，已经生成 npm 锁文件。服务绑定端口后才初始化数据；端口冲突不杀其他程序，启动失败不开浏览器。浏览器关闭不停止后端，控制台 Ctrl+C 正常退出。默认仅 Mock，无真实提供商。独立发布包及干净机验收仍待 P5。
+前端开发代理 /api 指向默认环回后端 8765，开发/预览代理源码已实现。日常源码版直接使用 Start-CyberLife.bat（python -m cyberlife --ui --open-browser），不需要启动 Node 服务；当前提供 dist-v3/index.html 和 dist-v3/assets，API 不做 SPA 兜底。首次准备使用 Prepare-CyberLife.bat，已经生成 npm 锁文件。服务绑定端口后才初始化数据；端口冲突不杀其他程序，启动失败不开浏览器。浏览器关闭不停止后端，控制台 Ctrl+C 正常退出。默认仅 Mock；私聊外部模型需显式确认，群聊仅 Mock。独立发布包及干净机验收仍待 P5。
 
 ## 2. 数据隔离
 
@@ -25,6 +25,8 @@ npm.cmd --prefix frontend run dev
 ## 3. 发布与恢复
 
 P5 将前端静态产物、Python 后端依赖及启动器打成独立 Windows zip（优先可移植目录或独立安装包，待验证）；不包含 API key、聊天数据库或开发工具。启动器检查端口与数据库版本、启动后端并打开默认浏览器；关闭可停止所有任务。发布包包含 version.json、build-info.json/文件 SHA256 清单、许可证与第三方依赖说明；版本命名待确认，可参考仓库现有工具的日期式标识。更新先备份数据、停服务、替换程序目录、启动迁移；失败回退程序与兼容备份，不跨版本直接覆盖数据库。卸载保留用户数据为默认，彻底清理需确认。
+
+CL-201 数据库 schema v3 首次升级前自动产生 schema-v2-* 一致备份；旧版 v0.1.0 无法读取 v3。回退先停止服务、备份当前数据，再恢复对应兼容迁移前备份；迁移后新增消息需另行保留。Git 标签与数据库备份独立，详见 ../GIT_WORKFLOW.md 和 group_chat_design.md。
 
 ## 4. 运维
 

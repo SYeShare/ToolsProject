@@ -2,7 +2,9 @@
 
 状态：草案 v0.1 | CL-001 | 2026-11-26。字段为拟定稳定英文 key。业务时间 UTC ISO8601，显示按用户时区。ID 使用 UUID 字符串。所有表默认单本地 owner，仍保留 owner_id 作为授权边界。
 
-## 1. SQLite schema（设计草案，当前实现 v2）
+## 1. SQLite schema（设计草案，当前实现 v3）
+
+CL-201 实际增量：conversations.kind 支持 private/group；members.position 控制发言顺序，新增/重入 history_from_seq 为当前下一消息序号；runs.request_mention 记录指定首位角色，消息幂等比较正文、轮次与指定角色。群聊2～10个 Mock 角色，默认3轮、范围1～10，mention_ids 最多1个。PATCH members 使用 expected_revision 和完整有序 member_ids，运行中拒绝。RunSnapshot 额外 current_character_id、completed_turns；Accepted 返回 max_turns；历史及 message.committed 事件带 turn_index，事件包含持久化 message 对象。失败/中断仅最近运行可重试，剩余轮次建立新 run 并保留已提交回复。v2→v3 迁移自动备份。见 group_chat_design.md。
 
 CL-104B 实际增量：model_profiles 允许 mock/openai_compatible，增加 base_url/secret_ref；v1→v2 自动备份及事务迁移。POST /models 默认停用，PATCH /models/{id} 使用 expected_revision/config，POST /models/{id}/probe 使用 approved_revision 返回模型列表（不是聊天探测）。POST messages/retry 外部模型增加 approved_model_id/approved_model_revision，匹配后才允许请求。GET /usage 返回本地占用与日内已报告输入/输出 Token；金额仍为 null。实际范围见 model_gateway_design.md。
 

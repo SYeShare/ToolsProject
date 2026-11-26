@@ -72,19 +72,51 @@ class Store:
                           (MOCK,OWNER,"本地 Mock","mock","mock-v1",32768,0.7,2048,1,1))
                 c.execute("PRAGMA user_version=1")
             version = 1
-        elif version not in (1,2) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
+        elif version not in (1,2,3) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
             raise RuntimeError("Unsupported or changed database schema; migration required")
         migration = """CREATE TABLE model_profiles_v2(id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES owners(id), label TEXT NOT NULL, provider TEXT NOT NULL CHECK(provider IN ('mock','openai_compatible')), model_name TEXT NOT NULL, context_tokens INTEGER NOT NULL, temperature REAL NOT NULL, max_output_tokens INTEGER NOT NULL, enabled INTEGER NOT NULL, revision INTEGER NOT NULL, base_url TEXT NOT NULL DEFAULT '', secret_ref TEXT NOT NULL DEFAULT '')"""
         checksum2 = hashlib.sha256(migration.encode()).hexdigest()
-        if version == 2:
+        if version >= 2:
             if self.one("SELECT checksum FROM schema_migrations WHERE version=2") != {"checksum":checksum2}:
                 raise RuntimeError("Unsupported schema v2 checksum")
+        else:
+            self.migrate_v2(migration,checksum2)
+        migration3 = "CREATE TABLE conversations_v3(id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES owners(id), kind TEXT NOT NULL CHECK(kind IN ('private','group')), title TEXT NOT NULL, created_at TEXT NOT NULL, archived_at TEXT, revision INTEGER NOT NULL)"
+        alter3 = "ALTER TABLE runs ADD COLUMN request_mention TEXT"
+        member3 = "ALTER TABLE members ADD COLUMN position INTEGER NOT NULL DEFAULT 0"
+        checksum3=hashlib.sha256((migration3+";"+alter3+";"+member3).encode()).hexdigest()
+        if version==3:
+            if self.one("SELECT checksum FROM schema_migrations WHERE version=3") != {"checksum":checksum3}:
+                raise RuntimeError("Unsupported schema v3 checksum")
             return
+        self.backup(2)
+        c.execute("PRAGMA foreign_keys=OFF")
+        try:
+            with self.tx():
+                c.execute(migration3)
+                c.execute("INSERT INTO conversations_v3 SELECT * FROM conversations")
+                c.execute("DROP TABLE conversations")
+                c.execute("ALTER TABLE conversations_v3 RENAME TO conversations")
+                c.execute(alter3)
+                c.execute(member3)
+                if c.execute("PRAGMA foreign_key_check").fetchone():
+                    raise RuntimeError("Migration foreign key check failed")
+                c.execute("INSERT INTO schema_migrations VALUES(3,?,?)",(now(),checksum3))
+                c.execute("PRAGMA user_version=3")
+        finally:
+            c.execute("PRAGMA foreign_keys=ON")
+
+    def backup(self,version):
+        c=self.conn
         backup_dir = self.root.parent / "backups"
         backup_dir.mkdir(exist_ok=True)
-        backup = backup_dir / ("schema-v1-" + uid() + ".sqlite3")
+        backup = backup_dir / (f"schema-v{version}-" + uid() + ".sqlite3")
         with closing(sqlite3.connect(backup)) as target:
             c.backup(target)
+
+    def migrate_v2(self,migration,checksum2):
+        c=self.conn
+        self.backup(1)
         c.execute("PRAGMA foreign_keys=OFF")
         try:
             with self.tx():

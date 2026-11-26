@@ -15,7 +15,7 @@ def main():
     if args.open_browser and not args.ui:
         parser.error("--open-browser requires --ui")
     cfg = Settings.load()
-    ui = Path(__file__).resolve().parents[2] / "frontend" / "dist-v2" if args.ui else None
+    ui = Path(__file__).resolve().parents[2] / "frontend" / "dist-v3" if args.ui else None
     app = create_app(cfg, ui_dir=ui)
     url = f"http://127.0.0.1:{cfg.port}/"
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=cfg.port,

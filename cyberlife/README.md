@@ -1,6 +1,6 @@
 # CyberLife（赛博生活）
 
-状态：v0.1.0 | 2026-11-27 | P1 CL-104B 兼容模型网关首版（真实供应商待验证）
+状态：v0.2.0 | 2026-11-27 | P2 CL-201 本地 Mock 群聊（真实模型群聊待后续）
 
 ## 1. 背景与依据
 
@@ -25,6 +25,7 @@
 | [ui_design.md](ui_design.md) | 页面、交互、错误和权限状态 |
 | [frontend_design.md](frontend_design.md) | 方案 B：浅紫三栏 UI、组件文件职责、接口字段映射 |
 | [model_gateway_design.md](model_gateway_design.md) | CL-104B 模型网关、授权、迁移及预算设计 |
+| [group_chat_design.md](group_chat_design.md) | CL-201 群聊调度、成员、迁移及验收 |
 | [deployment.md](deployment.md) | Windows开发与发布、数据保护、渠道准入 |
 | [task.md](task.md) | 分阶段任务及依赖 |
 | [validation.md](validation.md) | 验收用例与验证记录 |
@@ -34,7 +35,7 @@
 
 ## 4. 建议实施顺序
 
-先做 Mock 模型可验证的本地聊天闭环，再接入真实模型，之后完成群聊和记忆；外部社交平台与主动行为最后接入。阶段门槛见 task.md。外部调用默认关闭。兼容模型网关首版及模拟协议测试已完成，真实供应商联调和真实群聊调度仍待完成。
+先做 Mock 模型可验证的本地聊天闭环，再接入真实模型，之后完成群聊和记忆；外部社交平台与主动行为最后接入。阶段门槛见 task.md。外部调用默认关闭。兼容模型网关及本地 Mock 群聊已实现并通过基础验证；真实供应商联调、群聊真实模型和 CL-202 完整异常并发验证仍待完成。
 
 ## 5. Windows 一键启动与开发入口
 
@@ -69,7 +70,7 @@ npm.cmd --prefix frontend run dev
 
 ## 7. CL-104B 模型配置
 
-先正常退出旧服务，再双击 Start-CyberLife.bat。新版构建目录为 frontend/dist-v2，旧 dist 保留；首次升级 schema v1→v2 前会在用户数据根目录 backups 生成一致的 SQLite 备份。
+先正常退出旧服务，再双击 Start-CyberLife.bat。当前构建目录为 frontend/dist-v3，旧 dist 和 dist-v2 保留；首次升级 schema v1→v2→v3（或 v2→v3）前会在用户数据根目录 backups 生成一致的 SQLite 备份。
 
 在本地模式“系统设置 → 模型管理 → 添加模型”填名称、供应商公开 HTTPS Base URL（包含相应 /v1 等前缀）、模型 ID、专用密钥环境变量名及参数。密钥环境变量名须以 CYBERLIFE_API_KEY_ 开头；不需要密钥的服务留空。新增后停用，编辑启用后，可在角色库编辑角色并绑定模型。点击获取模型列表需单独确认，只查询 /models；手填模型 ID 也可。发送私聊及失败重试时会确认模型地址及历史数据范围。
 
@@ -83,3 +84,7 @@ try { & .\Start-CyberLife.bat } finally { Remove-Item Env:CYBERLIFE_API_KEY_DEFA
 ```
 
 此方式仅本次进程及子进程可读取环境变量，不持久化到应用数据库；环境变量并非 OS 凭据保险库，图形化安全密钥存储待后续。API 仅支持兼容文本 Chat Completions SSE（要求正常 finish 与 [DONE]，请求 usage），暂不兼容所有供应商或私网、本地模型地址。Token 预算是本地估算/报告结算控制，非供应商账单硬上限；实际金额未知。真实 API 调用会发生外部数据传输及可能费用。
+
+## 8. CL-201 本地群聊
+
+在本地模式（顶部“本地私聊”为当前模式名称），先在角色库创建至少两个启用的 Mock 角色。点击新建会话，选择群聊，勾选2～10个角色，可上下移动调整发言顺序并填写名称。聊天顶部设置1～10条回复（默认3）；@可指定首位发言者。一次发送产生一个有限 run，所有已完成的 AI 回复存入实际群聊数据库。运行中可以停止；已完成回复保留。管理成员需停止运行，新加入或重新加入角色仅读取加入后消息。失败重试只补最近失败运行未完成轮次，不重复写用户消息。非 Mock 模型仍仅可用于明确确认后的私聊；群聊首版不会自动调用外部供应商。Mock 回复为固定测试文本，不代表模型真实思考。详细设计见 group_chat_design.md。

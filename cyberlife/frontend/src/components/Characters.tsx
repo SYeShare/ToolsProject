@@ -1,7 +1,7 @@
 import {useState} from 'react'
 import {Plus,Edit3,Archive,MessageCircle} from 'lucide-react'
 import {Avatar,Empty} from './Shell'
-import type {Character,CharacterDraft,ModelProfile} from '../types'
+import type {Character,CharacterDraft,ModelProfile,Conversation} from '../types'
 import {emptyDraft} from '../types'
 import {errorText} from '../api/client'
 export function Characters({roles,readOnly=false,onSave,onArchive,onChat,models}:{roles:Character[];readOnly?:boolean;onSave?:(draft:CharacterDraft,existing:Character|null)=>Promise<void>;onArchive?:(r:Character)=>Promise<void>;onChat?:(r:Character)=>void;models?:ModelProfile[]}){
@@ -29,11 +29,37 @@ export function Characters({roles,readOnly=false,onSave,onArchive,onChat,models}
     {editing!==undefined&&<div className="modal-backdrop"><form className="modal" onSubmit={e=>{e.preventDefault();void save()}}><h2>{editing?'编辑角色':'新建角色'}</h2>{error&&<p role="alert" className="chat-error">{error}</p>}<label>名称<input required maxLength={64} value={draft.name} onChange={e=>setDraft({...draft,name:e.target.value})}/></label>{(['persona','style','background','boundaries'] as const).map((key,i)=><label key={key}>{['人格','说话风格','背景','边界'][i]}<textarea maxLength={12000} value={draft[key]} onChange={e=>setDraft({...draft,[key]:e.target.value})}/></label>)}{models&&<label>绑定模型<select value={draft.model_profile_id} onChange={e=>setDraft({...draft,model_profile_id:e.target.value})}>{models.map(m=><option key={m.id} value={m.id} disabled={!m.enabled&&m.id!==draft.model_profile_id}>{m.label}{m.enabled?'':'（停用）'}</option>)}</select></label>}<label className="check-label"><input type="checkbox" checked={draft.enabled} onChange={e=>setDraft({...draft,enabled:e.target.checked})}/>启用角色</label><div className="modal-actions"><button type="button" disabled={busy} onClick={()=>setEditing(undefined)}>取消</button><button className="primary" disabled={busy||!draft.name.trim()||draft.persona.length+draft.style.length+draft.background.length+draft.boundaries.length>12000}>保存</button></div></form></div>}
   </section>
 }
-export function NewConversation({roles,onClose,onCreate}:{roles:Character[];onClose:()=>void;onCreate:(r:Character,title:string)=>Promise<void>}){
-  const available=roles.filter(r=>r.enabled&&!r.archived_at)
-  const [id,setId]=useState(available[0]?.id??'')
-  const [title,setTitle]=useState('')
+export function NewConversation({roles,models,existing,initialRole,onClose,onCreate}:{roles:Character[];models:ModelProfile[];existing?:Conversation;initialRole?:string;onClose:()=>void;onCreate:(kind:'private'|'group',ids:string[],title:string)=>Promise<void>}){
+  const available=roles.filter(r=>r.enabled&&!r.archived_at&&models.some(m=>m.id===r.model_profile_id&&m.enabled))
+  const groupAvailable=available.filter(r=>models.some(m=>m.id===r.model_profile_id&&m.provider==='mock'))
+  const [kind,setKind]=useState<'private'|'group'>(existing?'group':'private')
+  const [id,setId]=useState(initialRole&&available.some(r=>r.id===initialRole)?initialRole:available[0]?.id??'')
+  const [ids,setIds]=useState<string[]>(existing?.member_ids??[])
+  const [title,setTitle]=useState(existing?.title??'')
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
-  return <div className="modal-backdrop"><form className="modal" onSubmit={async e=>{e.preventDefault();const role=available.find(r=>r.id===id);if(!role||busy)return;setBusy(true);try{await onCreate(role,title.trim()||role.name);onClose()}catch(e){setError(errorText(e))}finally{setBusy(false)}}}><h2>新建私聊</h2><p className="muted">真实多角色群聊待 P2 阶段开放。</p>{!available.length&&<p>请先创建并启用一个角色。</p>}<label>角色<select value={id} onChange={e=>setId(e.target.value)}>{available.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label><label>会话名称<input maxLength={128} value={title} onChange={e=>setTitle(e.target.value)} placeholder="默认使用角色名称"/></label>{error&&<p role="alert" className="chat-error">{error}</p>}<div className="modal-actions"><button type="button" disabled={busy} onClick={onClose}>取消</button><button className="primary" disabled={!id||busy}>创建</button></div></form></div>
+  const validGroup=ids.length>=2&&ids.length<=10&&ids.every(x=>groupAvailable.some(r=>r.id===x))
+  function move(index:number,direction:number){
+    const next=[...ids],other=index+direction
+    if(other<0||other>=next.length)return
+    ;[next[index],next[other]]=[next[other],next[index]]
+    setIds(next)
+  }
+  async function save(){
+    if(busy||(kind==='private'?!id:!validGroup))return
+    setBusy(true);setError('')
+    try{await onCreate(kind,kind==='private'?[id]:ids,title.trim()||(kind==='private'?available.find(r=>r.id===id)?.name??'私聊':'新群聊'));onClose()}catch(e){setError(errorText(e))}finally{setBusy(false)}
+  }
+  return <div className="modal-backdrop"><form className="modal" onSubmit={e=>{e.preventDefault();void save()}}>
+    <h2>{existing?'管理群成员':'新建会话'}</h2>
+    {!existing&&<label>会话类型<select value={kind} disabled={busy} onChange={e=>setKind(e.target.value as 'private'|'group')}><option value="private">私聊</option><option value="group">群聊</option></select></label>}
+    {kind==='private'?<><label>角色<select value={id} onChange={e=>setId(e.target.value)}>{available.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label>{!available.length&&<p className="muted">请先创建并启用一个角色。</p>}</>:<>
+      <p className="muted">群聊首版支持 2～10 个启用的 Mock 角色。按下方顺序轮转，新加入或重新加入角色仅读取加入后消息。</p>
+      <div className="member-select">{groupAvailable.map(r=><label className="check-label" key={r.id}><input type="checkbox" checked={ids.includes(r.id)} disabled={busy||(!ids.includes(r.id)&&ids.length>=10)} onChange={e=>setIds(old=>e.target.checked?[...old,r.id]:old.filter(x=>x!==r.id))}/>{r.name}</label>)}</div>
+      {groupAvailable.length<2&&<p className="muted">至少创建两个可用的 Mock 角色。</p>}
+      <div className="member-order">{ids.map((member,index)=>{const availableMember=groupAvailable.find(r=>r.id===member);return <div className="member-order-row" key={member}><span>{index+1}. {roles.find(r=>r.id===member)?.name??'未知角色'}{availableMember?'':'（不可用）'}</span><button type="button" className="secondary" disabled={busy||index===0} onClick={()=>move(index,-1)}>↑</button><button type="button" className="secondary" disabled={busy||index===ids.length-1} onClick={()=>move(index,1)}>↓</button><button type="button" className="secondary" disabled={busy} onClick={()=>setIds(old=>old.filter(x=>x!==member))}>移除</button></div>})}</div>
+    </>}
+    {!existing&&<label>会话名称<input maxLength={128} value={title} onChange={e=>setTitle(e.target.value)} placeholder="可留空使用默认名称"/></label>}
+    {error&&<p role="alert" className="chat-error">{error}</p>}<div className="modal-actions"><button type="button" disabled={busy} onClick={onClose}>取消</button><button className="primary" disabled={busy||(kind==='private'?!id:!validGroup)}>{existing?'保存成员':'创建'}</button></div>
+  </form></div>
 }

@@ -4,11 +4,15 @@ import {api,ApiError,errorText,streamRun} from '../api/client'
 import type {Accepted,Character,Conversation,ConversationDetail,Message,Page,Run,ModelProfile} from '../types'
 import {active} from '../types'
 type Approval={approved_model_id?:string;approved_model_revision?:number}
-type Pending=({kind:'send';key:string;content:string}|{kind:'retry';key:string;id:string}) & {approval:Approval}
-export function LocalChat({conversation,role,roles,model,onRun,onUsage,onNavLock}:{conversation:Conversation;role?:Character;roles:Character[];model?:ModelProfile;onRun:(r:Run|null)=>void;onUsage:()=>void;onNavLock:(locked:boolean)=>void}){
+type Pending=({kind:'send';key:string;content:string;maxTurns:number;mention:string}|{kind:'retry';key:string;id:string}) & {approval:Approval}
+export function LocalChat({conversation,role,roles,model,groupReady,onManageMembers,onRun,onUsage,onNavLock}:{conversation:Conversation;role?:Character;roles:Character[];model?:ModelProfile;groupReady?:boolean;onManageMembers?:()=>void;onRun:(r:Run|null)=>void;onUsage:()=>void;onNavLock:(locked:boolean)=>void}){
   const [messages,setMessages]=useState<Message[]>([])
   const [run,setRun]=useState<Run|null>(null)
   const [draft,setDraft]=useState('')
+  const group=conversation.kind==='group'
+  const [maxTurns,setMaxTurns]=useState(group?3:1)
+  const [mention,setMention]=useState('')
+  const committed=useRef(new Set<string>())
   const [partial,setPartial]=useState('')
   const [error,setError]=useState('')
   const [busy,setBusy]=useState(true)
@@ -27,6 +31,7 @@ export function LocalChat({conversation,role,roles,model,onRun,onUsage,onNavLock
   const loadHistory=useCallback(async(signal?:AbortSignal)=>{
     const result=await api<Page<Message,number>>(root+'/messages?limit=50',{signal})
     if(signal?.aborted)return
+    committed.current=new Set(result.items.filter(m=>m.run_id&&m.turn_index).map(m=>m.run_id+':'+m.turn_index))
     setMessages(result.items);setCursor(result.next_cursor)
   },[root])
   const subscribe=useCallback((id:string)=>{
@@ -39,10 +44,24 @@ export function LocalChat({conversation,role,roles,model,onRun,onUsage,onNavLock
       try{
         await streamRun(id,c.signal,event=>{
           if(!valid())return
-          if(event.name==='message.delta')setPartial(old=>old+(event.delta??''))
+          const turn=event.turn_index??1
+          const key=id+':'+turn
+          if(event.name==='message.delta'&&!committed.current.has(key))setPartial(old=>old+(event.delta??''))
           if(event.name==='run.started')setRun(old=>{if(!old||old.id!==id)return old;return {...old,status:'running'}})
-          if(event.name==='turn.started')setRun(old=>{if(!old||old.id!==id)return old;return {...old,current_turn:1}})
-          if(event.name==='message.committed')setPartial('')
+          if(event.name==='turn.started'&&!committed.current.has(key)){
+            setPartial('')
+            setRun(old=>{if(!old||old.id!==id)return old;return {...old,current_turn:turn,current_character_id:event.character_id,status:'running'}})
+          }
+          if(event.name==='message.committed'){
+            committed.current.add(key)
+            if(event.message&&event.message.run_id===id){
+              const message=event.message
+              setMessages(old=>old.some(m=>m.id===message.id)?old:[...old,message].sort((a,b)=>a.seq-b.seq))
+            }
+            setPartial('')
+            setRun(old=>{if(!old||old.id!==id)return old;return {...old,completed_turns:Math.max(old.completed_turns??0,turn)}})
+            onUsage()
+          }
         })
         if(!valid())return
         const snapshot=await api<Run>('/runs/'+id,{signal:c.signal})
@@ -75,10 +94,10 @@ export function LocalChat({conversation,role,roles,model,onRun,onUsage,onNavLock
     if(busyRef.current)return
     setWorking(true);setOperation(operation);setError('')
     try{
-      const result=await api<Accepted>(operation.kind==='send'?root+'/messages':'/runs/'+operation.id+'/retry',{method:'POST',body:operation.kind==='send'?{client_message_id:operation.key,content:operation.content,max_turns:1,...operation.approval}:{client_request_id:operation.key,...operation.approval}})
+      const result=await api<Accepted>(operation.kind==='send'?root+'/messages':'/runs/'+operation.id+'/retry',{method:'POST',body:operation.kind==='send'?{client_message_id:operation.key,content:operation.content,max_turns:operation.maxTurns,mention_ids:operation.mention?[operation.mention]:[],...operation.approval}:{client_request_id:operation.key,...operation.approval}})
       setOperation(null)
       if(operation.kind==='send')setDraft('')
-      setCurrent({id:result.run_id,conversation_id:conversation.id,status:result.status,current_turn:0,max_turns:1,error_code:null})
+      setCurrent({id:result.run_id,conversation_id:conversation.id,status:result.status,current_turn:0,max_turns:result.max_turns??1,completed_turns:0,error_code:null})
       // Accepted writes are never repeated merely because a history read failed.
       try{await loadHistory()}catch(e){setError('已受理，但历史读取失败：'+errorText(e))}
       subscribe(result.run_id);onUsage()
@@ -88,6 +107,7 @@ export function LocalChat({conversation,role,roles,model,onRun,onUsage,onNavLock
     }finally{setWorking(false);onNavLock(pendingRef.current!==null)}
   }
   function approval():Approval|null{
+    if(group){if(!groupReady){setError('群成员必须为启用的 Mock 角色，请管理成员');return null}return {}}
     if(!model||!model.enabled){setError('当前模型不可用，请在设置中启用或更换模型');return null}
     if(model.provider==='mock')return {}
     if(!window.confirm('将角色设定、本会话历史及当前消息发送至 '+model.base_url+'（'+model.model_name+'）。可能产生费用，停止后也可能计费。确认继续？'))return null
@@ -96,7 +116,7 @@ export function LocalChat({conversation,role,roles,model,onRun,onUsage,onNavLock
   function send(){
     if(busyRef.current||active(run)||!ready)return
     if(pendingRef.current){if(pendingRef.current.kind==='send')void dispatch(pendingRef.current);return}
-    if(draft.trim()){const a=approval();if(a)void dispatch({kind:'send',key:crypto.randomUUID(),content:draft,approval:a})}
+    if(draft.trim()){const a=approval();if(a)void dispatch({kind:'send',key:crypto.randomUUID(),content:draft,maxTurns:group?maxTurns:1,mention:group?mention:'',approval:a})}
   }
   function retry(){
     if(busyRef.current||active(run)||!ready)return
@@ -129,5 +149,5 @@ export function LocalChat({conversation,role,roles,model,onRun,onUsage,onNavLock
       const a=document.createElement('a');a.href=url;a.download='cyberlife-'+conversation.id+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
     }catch(e){setError(errorText(e))}
   }
-  return <Chat external={model?.provider==='openai_compatible'} conversation={conversation} roles={roles} messages={messages} run={run} draft={draft} onDraft={setDraft} onSend={send} onStop={()=>void stop()} busy={busy} disabled={!ready||!model?.enabled||!role?.enabled||!!role.archived_at||pending?.kind==='retry'} pending={pending!==null} partial={partial} speaker={role} error={error} onReconnect={()=>{if(pendingRef.current){if(!window.confirm('重新读取服务端状态，不会自动重发。确认放弃当前待确认请求的重试键？'))return;setOperation(null);onNavLock(false)}void synchronize()}} onRetry={ready&&(pending?.kind==='retry'||(!pending&&run&&['failed','interrupted'].includes(run.status)))?retry:undefined} onExport={()=>void exportHistory()} onOlder={()=>void older()} hasOlder={cursor!==null}/>
+  return <Chat maxTurns={maxTurns} onTurns={group?setMaxTurns:undefined} mention={mention} onMention={group?setMention:undefined} onManageMembers={onManageMembers} external={!group&&model?.provider==='openai_compatible'} conversation={conversation} roles={roles} messages={messages} run={run} draft={draft} onDraft={setDraft} onSend={send} onStop={()=>void stop()} busy={busy} disabled={!ready||(group?!groupReady:!model?.enabled||!role?.enabled||!!role.archived_at)||pending?.kind==='retry'} pending={pending!==null} partial={partial} speaker={roles.find(r=>r.id===run?.current_character_id)??role} error={error} onReconnect={()=>{if(pendingRef.current){if(!window.confirm('重新读取服务端状态，不会自动重发。确认放弃当前待确认请求的重试键？'))return;setOperation(null);onNavLock(false)}void synchronize()}} onRetry={ready&&(pending?.kind==='retry'||(!pending&&run&&['failed','interrupted'].includes(run.status)))?retry:undefined} onExport={()=>void exportHistory()} onOlder={()=>void older()} hasOlder={cursor!==null}/>
 }

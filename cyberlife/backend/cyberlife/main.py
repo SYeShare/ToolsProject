@@ -73,16 +73,21 @@ class Archive(StrictModel):
 
 
 class ConversationDraft(StrictModel):
-    kind: Literal["private"]="private"
+    kind: Literal["private","group"]="private"
     title: str=Field(min_length=1,max_length=128)
-    member_ids: list[UUID]=Field(min_length=1,max_length=1)
+    member_ids: list[UUID]=Field(min_length=1,max_length=10)
+
+
+class MemberPatch(StrictModel):
+    member_ids: list[UUID]=Field(min_length=2,max_length=10)
+    expected_revision: int=Field(ge=1)
 
 
 class MessageDraft(StrictModel):
     client_message_id: UUID
     content: str=Field(min_length=1,max_length=8000)
-    mention_ids: list[UUID]=Field(default_factory=list,max_length=0)
-    max_turns: Literal[1]=1
+    mention_ids: list[UUID]=Field(default_factory=list,max_length=1)
+    max_turns: int | None=Field(default=None,ge=1,le=10)
     approved_model_id: str | None = None
     approved_model_revision: int | None = Field(default=None,ge=1)
 
@@ -139,7 +144,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None):
                 finally:
                     db.close()
 
-    app=FastAPI(title="CyberLife",version="0.1.0",lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
+    app=FastAPI(title="CyberLife",version="0.2.0",lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
     app.add_middleware(TrustedHostMiddleware,allowed_hosts=["127.0.0.1","localhost"])
 
     def fail(code,message,status,retryable=False):
@@ -183,7 +188,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None):
 
     @app.get(prefix+"/health")
     async def health(request:Request):
-        return {"version":"0.1.0","readiness":"ready","db_schema":2,"provider":"mock","model_gateway":True}
+        return {"version":"0.2.0","readiness":"ready","db_schema":3,"provider":"mock","model_gateway":True,"group_chat":True}
 
     @app.get(prefix+"/session")
     async def session(request:Request):
@@ -248,31 +253,35 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None):
     async def conversations(svc:Auth,cursor:str="",limit:int=Query(50,ge=1,le=100)):
         rows=svc.db.all("SELECT * FROM conversations WHERE owner_id=? AND archived_at IS NULL AND id>? ORDER BY id LIMIT ?",(OWNER,cursor,limit+1))
         for row in rows[:limit]:
-            row["member_ids"]=[m["character_id"] for m in svc.db.all("SELECT character_id FROM members WHERE conversation_id=? AND left_at IS NULL ORDER BY joined_at,character_id",(row["id"],))]
+            row["member_ids"]=[m["character_id"] for m in svc.members(row["id"])]
         return {"items":rows[:limit],"next_cursor":rows[limit-1]["id"] if len(rows)>limit else None}
 
     @app.get(prefix+"/conversations/{cid}")
     async def conversation_detail(cid:UUID,svc:Auth):
         row=svc.conversation(str(cid))
-        row["member_ids"]=[m["character_id"] for m in svc.db.all("SELECT character_id FROM members WHERE conversation_id=? AND left_at IS NULL ORDER BY joined_at,character_id",(str(cid),))]
+        row["member_ids"]=[m["character_id"] for m in svc.members(str(cid))]
         latest=svc.db.one("SELECT * FROM runs WHERE conversation_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1",(str(cid),))
-        if latest:
-            latest.pop("execution_token",None)
-        row["latest_run"]=latest
+        row["latest_run"]=svc.run_view(latest)
         return row
 
     @app.post(prefix+"/conversations",status_code=201)
     async def add_conversation(body:ConversationDraft,svc:Auth):
         if not body.title.strip():
             raise Problem("INVALID_ARGUMENT","会话标题不能为空")
-        row=svc.create_conversation(body.title,str(body.member_ids[0]))
-        row["member_ids"]=[str(body.member_ids[0])]
+        row=svc.create_conversation(body.title,[str(x) for x in body.member_ids],body.kind)
+        row["member_ids"]=[m["character_id"] for m in svc.members(row["id"])]
+        return row
+
+    @app.patch(prefix+"/conversations/{cid}/members")
+    async def patch_members(cid:UUID,body:MemberPatch,svc:Auth):
+        row=svc.update_members(str(cid),body.expected_revision,[str(x) for x in body.member_ids])
+        row["member_ids"]=[m["character_id"] for m in svc.members(str(cid))]
         return row
 
     @app.get(prefix+"/conversations/{cid}/messages")
     async def messages(cid:UUID,svc:Auth,before_seq:int=Query(2**63-1,ge=1,le=2**63-1),limit:int=Query(50,ge=1,le=100)):
         svc.conversation(str(cid))
-        rows=svc.db.all("SELECT * FROM messages WHERE conversation_id=? AND seq<? ORDER BY seq DESC LIMIT ?",(str(cid),before_seq,limit+1))
+        rows=svc.db.all("SELECT m.*,t.turn_index FROM messages m LEFT JOIN turns t ON t.message_id=m.id WHERE m.conversation_id=? AND m.seq<? ORDER BY m.seq DESC LIMIT ?",(str(cid),before_seq,limit+1))
         return {"items":list(reversed(rows[:limit])),"next_cursor":rows[limit-1]["seq"] if len(rows)>limit else None}
 
     @app.get(prefix+"/conversations/{cid}/export")
@@ -282,20 +291,17 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None):
 
     @app.post(prefix+"/conversations/{cid}/messages",status_code=202)
     async def send(cid:UUID,body:MessageDraft,svc:Auth):
-        return svc.submit(str(cid),str(body.client_message_id),body.content,body.approved_model_id,body.approved_model_revision)
+        return svc.submit(str(cid),str(body.client_message_id),body.content,body.approved_model_id,body.approved_model_revision,body.max_turns,str(body.mention_ids[0]) if body.mention_ids else None)
 
     @app.get(prefix+"/runs/{rid}")
     async def snapshot(rid:UUID,svc:Auth):
-        row=svc.run(str(rid))
-        row.pop("execution_token",None)
+        row=svc.run_view(svc.run(str(rid)))
         row["last_seq"]=svc.db.one("SELECT COALESCE(MAX(seq),0) AS n FROM events WHERE run_id=?",(str(rid),))["n"]
         return row
 
     @app.post(prefix+"/runs/{rid}/cancel")
     async def cancel(rid:UUID,svc:Auth):
-        row=svc.cancel(str(rid))
-        row.pop("execution_token",None)
-        return row
+        return svc.run_view(svc.cancel(str(rid)))
 
     @app.post(prefix+"/runs/{rid}/retry",status_code=202)
     async def retry(rid:UUID,body:RetryDraft,svc:Auth):

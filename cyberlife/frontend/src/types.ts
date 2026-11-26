@@ -1,14 +1,14 @@
 export type CharacterDraft = {name:string; persona:string; style:string; background:string; boundaries:string; model_profile_id:string; enabled:boolean}
 export type Character = Omit<CharacterDraft,'enabled'> & { id:string; enabled:boolean|number; revision:number; archived_at:string|null; color?:string }
-export type Conversation = {id:string; title:string; kind:'private'|'group'; member_ids:string[]}
-export type Message = {id:string; seq:number; sender_kind:'user'|'character'|'system'; character_id:string|null; display_name_snapshot:string; content:string; created_at:string; run_id?:string|null}
+export type Conversation = {id:string; title:string; kind:'private'|'group'; member_ids:string[];revision?:number}
+export type Message = {id:string; seq:number; sender_kind:'user'|'character'|'system'; character_id:string|null; display_name_snapshot:string; content:string; created_at:string; run_id?:string|null;turn_index?:number|null}
 export type RunStatus = 'queued'|'running'|'cancel_requested'|'completed'|'cancelled'|'failed'|'interrupted'
-export type Run = {id:string; conversation_id:string; status:RunStatus; max_turns:number; current_turn:number; error_code:string|null; last_seq?:number; trigger_message_id?:string}
+export type Run = {id:string; conversation_id:string; status:RunStatus; max_turns:number; current_turn:number; error_code:string|null; last_seq?:number; trigger_message_id?:string;current_character_id?:string|null;completed_turns?:number}
 export type ConversationDetail = Conversation & {latest_run:Run|null}
 export type Usage = {daily_reserved:number; monthly_reserved:number; daily_limit:number; monthly_limit:number; unit:string; cost:number|null;input_tokens?:number;output_tokens?:number;reported_count?:number}
 export type Page<T,C=string> = {items:T[];next_cursor:C|null}
-export type Accepted = {message_id:string;run_id:string;status:RunStatus}
-export type StreamEvent = {name:string;run_id:string;seq:number;delta?:string;character_id?:string;status?:RunStatus;error_code?:string|null}
+export type Accepted = {message_id:string;run_id:string;status:RunStatus;max_turns?:number}
+export type StreamEvent = {name:string;run_id:string;seq:number;delta?:string;character_id?:string;status?:RunStatus;error_code?:string|null;turn_index?:number;message?:Message}
 export const active = (r:Run|null) => !!r && ['queued','running','cancel_requested'].includes(r.status)
 export const statusText:Record<RunStatus,string> = {queued:'排队中',running:'运行中',cancel_requested:'停止中',completed:'已完成',cancelled:'已停止',failed:'失败',interrupted:'已中断'}
 export const emptyDraft = ():CharacterDraft => ({name:'',persona:'',style:'',background:'',boundaries:'',model_profile_id:'mock-default',enabled:true})

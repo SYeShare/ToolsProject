@@ -210,3 +210,8 @@ nav {display:flex;flex-direction:column;gap:2px;overflow:auto;min-height:0;scrol
 .model-chip {max-width:210px;overflow:hidden;text-overflow:ellipsis}
 .probe-results {padding:12px;background:#f3f0ff;border:1px solid var(--border);border-radius:10px;margin:10px 0;overflow-wrap:anywhere}
 .probe-results select {display:block;width:100%;margin-top:8px}
+.member-select {display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:6px;padding:10px;background:#f4f1ff;border-radius:10px;max-height:160px;overflow:auto}
+.member-order {display:flex;flex-direction:column;gap:5px}
+.member-order-row {display:flex;align-items:center;gap:5px;padding:5px;border:1px solid var(--border);border-radius:8px}
+.member-order-row span {flex:1;min-width:0;overflow-wrap:anywhere}
+.member-order-row button {padding:4px 6px;min-height:28px}

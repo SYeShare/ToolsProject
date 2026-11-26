@@ -136,9 +136,9 @@ def test_v1_backup_and_migrate(tmp_path):
         db.commit()
     upgraded=Store(target)
     assert upgraded.one("SELECT name FROM characters WHERE id='old-role'")=={"name":"历史角色"}
-    assert upgraded.one("PRAGMA user_version")["user_version"]==2
+    assert upgraded.one("PRAGMA user_version")["user_version"]==3
     assert not upgraded.all("PRAGMA foreign_key_check")
     upgraded.close()
-    with closing(sqlite3.connect(next((target.parent/"backups").glob("*.sqlite3")))) as db:
+    with closing(sqlite3.connect(next((target.parent/"backups").glob("schema-v1-*.sqlite3")))) as db:
         assert db.execute("PRAGMA user_version").fetchone()[0]==1
         assert db.execute("SELECT name FROM characters").fetchone()[0]=="历史角色"

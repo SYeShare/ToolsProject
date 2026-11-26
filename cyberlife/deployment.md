@@ -1,0 +1,35 @@
+# 开发环境、部署与运维
+
+状态：v0.1 | 2026-11-26。本地源码一键启动已编写；实际验证见 validation.md，独立发布包待 P5。
+
+## 1. Windows 独立开发
+
+建议 Windows 10 x64、Python 3.11、Node.js LTS（P0 核对 Windows 10 支持及依赖版本）、Git、VS Code。Qt/C++ 主工程不受影响。使用独立 .venv 与锁定依赖，后续确定包管理器及版本锁，禁止向主工程虚拟环境安装。预期开发步骤（源码完成后才可运行）：
+
+```powershell
+Set-Location D:\Code\ToolsProject\cyberlife
+py -3.11 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".\backend[dev]"
+npm.cmd --prefix frontend ci
+.\.venv\Scripts\python.exe -m uvicorn cyberlife.main:app --host 127.0.0.1 --port 8765
+# 另开终端
+npm.cmd --prefix frontend run dev
+```
+
+前端开发代理 /api 指向默认环回后端 8765，开发/预览代理源码已实现。日常源码版直接使用 Start-CyberLife.bat（python -m cyberlife --ui --open-browser），不需要启动 Node 服务；仅提供 dist/index.html 和 dist/assets，API 不做 SPA 兜底。首次准备使用 Prepare-CyberLife.bat，已经生成 npm 锁文件。服务绑定端口后才初始化数据；端口冲突不杀其他程序，启动失败不开浏览器。浏览器关闭不停止后端，控制台 Ctrl+C 正常退出。默认仅 Mock，无真实提供商。独立发布包及干净机验收仍待 P5。
+
+## 2. 数据隔离
+
+建议 %LOCALAPPDATA%\CyberLife\：config.toml、data/cyberlife.sqlite3、assets/、logs/、backups/。不依赖工作目录，运行数据不进入 Git。已增加工具专属 .gitignore（.venv、node_modules、dist、*.db、.env、本地配置等），不修改主仓库忽略规则。密钥从 Windows Credential Manager/受控环境变量读取，外发前展示提供商和数据范围；不得读取 072Project 的源码、设备信息、内部模型服务或凭据作为默认知识库。
+
+## 3. 发布与恢复
+
+P5 将前端静态产物、Python 后端依赖及启动器打成独立 Windows zip（优先可移植目录或独立安装包，待验证）；不包含 API key、聊天数据库或开发工具。启动器检查端口与数据库版本、启动后端并打开默认浏览器；关闭可停止所有任务。发布包包含 version.json、build-info.json/文件 SHA256 清单、许可证与第三方依赖说明；版本命名待确认，可参考仓库现有工具的日期式标识。更新先备份数据、停服务、替换程序目录、启动迁移；失败回退程序与兼容备份，不跨版本直接覆盖数据库。卸载保留用户数据为默认，彻底清理需确认。
+
+## 4. 运维
+
+日志滚动：建议 5 MiB × 5；默认脱敏；状态页显示模型连通性、队列长度、活跃 run、DB schema、预算和渠道授权。数据库备份建议在用户授权后手动或定时，保留策略可配置（默认7份仅建议），清理仅限 CyberLife 备份目录。对外发送异常时禁用渠道并处理 unknown 记录。API 限流、网络超时、磁盘空间不足、系统重启均要显示明确状态。
+
+## 5. 外部服务准入
+
+P0 只确认模型 API 文档及测试账号；P4 针对 QQ/X/B站逐个记录官方文档 URL、接口/权限范围、机器人身份、回调验签、发帖合规、费用/配额、数据保留与撤销方式。未经确认默认 disabled；无授权合法接口时只实现本地草稿/人工操作。没有计划部署公网 webhook 或后台常驻服务，若需要单独评审网络安全。

@@ -1,0 +1,81 @@
+# 第三方工具：官网可重下，许可不随仓库分发
+/Sysinternals/
+
+# 构建产物：由源码 + 构建脚本重建
+**/dist/
+**/release/
+**/.build-venv/
+**/build/
+**/build-info.json
+
+# Python 缓存与虚拟环境
+**/__pycache__/
+**/*.py[cod]
+**/.venv/
+**/venv/
+
+# 运行态数据：含本机 / 现场路径与会话状态
+**/last_session.json
+**/*.log
+**/logs/
+**/_logs/
+**/state/
+/site-console/runtime/config/
+
+# 源码树内生成的 GUI 宿主；缺失时 SiteConsole.cmd 自动回退 PowerShell
+/site-console/runtime/SiteConsole.exe
+
+# 个人数据
+/办公室锻炼训练记录表.xlsx
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# 本机配置、凭据、数据库与缓存
+*.local
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+**/.pytest_cache/
+**/.mypy_cache/
+**/.ruff_cache/
+**/node_modules/
+**/.cache/
+**/runtime/SiteConsole.building.exe
+**/site-console.json
+
+# 离线依赖与现场更新源目录（实际文件保留本地）
+/site-image-viewers/payload/*.zip
+/site-image-viewers/payload/*.part
+/lan-updater/data/
+/lan-updater/packages/
+/lan-updater-qt/build-python.local
+
+
+# 本地现场资料：含固定默认凭据，整改前禁止纳入历史。
+# 不删除或移动原文件；净化后再逐项解除忽略并审查打包依赖。
+/lan-updater/docs/legacy-scripts/目标机-设置统一密码.bat
+/lan-updater/packaging/工具/目标机-工具.bat
+/lan-updater/packaging/现场部署说明.md
+/lan-updater-qt/packaging/现场部署说明.md
+
+# 私钥、证书私钥容器及本地凭据文件
+*.pem
+*.key
+*.pfx
+*.p12
+credentials.json
+secrets.json

@@ -1,0 +1,85 @@
+# CyberLife（赛博生活）
+
+状态：v0.1.0 | 2026-11-27 | P1 CL-104B 兼容模型网关首版（真实供应商待验证）
+
+## 1. 背景与依据
+
+将单一 AI 伴侣扩展为可配置多个虚拟角色、具有独立记忆、支持群聊和可控主动行为的个人 AI 社交实验平台。以本地聊天为核心，再接入授权的 QQ、X、B站等渠道，逐步扩展信息获取、内容创作与数字生活能力。
+
+原始参考：[用户指定的共享方案](https://chatgpt.com/s/t_6b07dcbfe3308191a53fa3f5e21bac35)。本次只获得共享页外壳，未能获取正文。已知需求来自此前讨论：可设置人格、QQ聊天、查看X信息、B站发帖、多角色群内自行对话。其他细节（技术栈、默认限制、模块结构等）是本轮拟定方案，并非原文或用户已确认决定。需在编码前完成原文对照和技术选型确认。
+
+## 2. 范围
+
+- MVP：本地单用户、角色编辑、私聊、有限轮次的多角色群聊、模型配置、聊天持久化、取消、重试、费用上限。
+- 后续：长期记忆、角色主动消息与日程、可授权渠道、内容草稿与审核、可选图片/语音。
+- 非目标：真实社交账号替代或伪装、绕过平台限制、无审核对外发帖、无限自动对话、生产视觉工程集成。严禁访问主工程、PLC、工控机、内部服务或凭据。
+
+项目物理位置为 D:\Code\ToolsProject\cyberlife，现随独立工具仓库管理，后续仍可独立建库，不与 VisionFlowMaster 链接或共享运行数据。首批前后端及兼容模型网关已建立，具体环境和验证结果见 validation.md；尚未使用真实供应商账号联调。
+
+## 3. 文档入口
+
+| 文件 | 用途 |
+|---|---|
+| [详细设计.md](详细设计.md) | 功能、系统架构、模块、状态机、运行策略 |
+| [data_contract.md](data_contract.md) | 数据库、接口、事件、配置约束 |
+| [ui_design.md](ui_design.md) | 页面、交互、错误和权限状态 |
+| [frontend_design.md](frontend_design.md) | 方案 B：浅紫三栏 UI、组件文件职责、接口字段映射 |
+| [model_gateway_design.md](model_gateway_design.md) | CL-104B 模型网关、授权、迁移及预算设计 |
+| [deployment.md](deployment.md) | Windows开发与发布、数据保护、渠道准入 |
+| [task.md](task.md) | 分阶段任务及依赖 |
+| [validation.md](validation.md) | 验收用例与验证记录 |
+| [decision_log.md](decision_log.md) | 设计取舍与待确认项 |
+| [AGENTS.md](AGENTS.md) | 后续 AI 编码约束 |
+| [Git 本地管理规范](../GIT_WORKFLOW.md) | 每批功能验证、审查、独立本地提交及回退 |
+
+## 4. 建议实施顺序
+
+先做 Mock 模型可验证的本地聊天闭环，再接入真实模型，之后完成群聊和记忆；外部社交平台与主动行为最后接入。阶段门槛见 task.md。外部调用默认关闭。兼容模型网关首版及模拟协议测试已完成，真实供应商联调和真实群聊调度仍待完成。
+
+## 5. Windows 一键启动与开发入口
+
+日常使用：双击 `Start-CyberLife.bat`，保持控制台开启。FastAPI 同时提供网页及 API，默认监听 http://127.0.0.1:8765/，启动成功后自动打开本地私聊。顶部按钮可以切换独立演示模式；刷新保留模式，不自动重发消息。关闭浏览器不会停止服务；在启动控制台按 Ctrl+C 并退出可停止，正常退出保留历史。
+
+首次准备或源码更新后：双击 `Prepare-CyberLife.bat`，需要已安装 Python 3.11 和 Node.js/npm，并允许下载依赖。脚本创建/复用 .venv、安装后端、按 npm 锁文件安装前端依赖并重新构建。启动脚本不自行安装，不杀占用端口的其他程序。自定义端口以用户配置为准，单服务启动无需另改代理。
+
+独立 API 开发或手工准备也可从本目录执行：
+
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".\backend[dev]"
+.\.venv\Scripts\python.exe -m cyberlife
+# 另开终端验证：
+Invoke-RestMethod http://127.0.0.1:8765/api/v1/health
+# 自动化用例：
+.\.venv\Scripts\python.exe -m pytest backend/tests
+```
+
+GET /api/v1/session 获取进程级临时 token，随后业务请求携带 X-Session-Token；写请求必须使用 application/json（取消传空对象）。仅限本地环回，不提供公网部署方案。默认用户数据位于 %LOCALAPPDATA%\CyberLife，配置文件 config.toml 可参考 config.example.toml。Mock 预算采用保守 UTF-8 字节估算，不代表真实模型 token 或费用；真实费用为空。
+
+## 6. 首版 Web 界面
+
+见 [frontend/README.md](frontend/README.md)。先安装适配的 Node.js LTS（建议 22），在本目录执行：
+
+```powershell
+npm.cmd --prefix frontend ci
+npm.cmd --prefix frontend run dev
+```
+
+打开 http://127.0.0.1:5173 ，默认显示独立群聊演示。演示无需后端、不会写数据库，预算为样例；切换顶部“演示模式”按钮进入本地私聊后，才连接已启动的 Mock 后端。前端开发代理使用默认后端端口 8765。已生成 package-lock.json，日常重建依赖使用 npm ci；前端构建及演示浏览器验证通过，详情见 validation.md。
+
+## 7. CL-104B 模型配置
+
+先正常退出旧服务，再双击 Start-CyberLife.bat。新版构建目录为 frontend/dist-v2，旧 dist 保留；首次升级 schema v1→v2 前会在用户数据根目录 backups 生成一致的 SQLite 备份。
+
+在本地模式“系统设置 → 模型管理 → 添加模型”填名称、供应商公开 HTTPS Base URL（包含相应 /v1 等前缀）、模型 ID、专用密钥环境变量名及参数。密钥环境变量名须以 CYBERLIFE_API_KEY_ 开头；不需要密钥的服务留空。新增后停用，编辑启用后，可在角色库编辑角色并绑定模型。点击获取模型列表需单独确认，只查询 /models；手填模型 ID 也可。发送私聊及失败重试时会确认模型地址及历史数据范围。
+
+密钥不填入软件表单或仓库文件。以当前 PowerShell 进程为例，在停止旧服务后执行以下命令（变量名须与模型配置一致）：
+
+```powershell
+cd D:\Code\ToolsProject\cyberlife
+$secret = Read-Host "API Key" -AsSecureString
+$env:CYBERLIFE_API_KEY_DEFAULT = [System.Net.NetworkCredential]::new('', $secret).Password
+try { & .\Start-CyberLife.bat } finally { Remove-Item Env:CYBERLIFE_API_KEY_DEFAULT -ErrorAction SilentlyContinue; Remove-Variable secret -ErrorAction SilentlyContinue }
+```
+
+此方式仅本次进程及子进程可读取环境变量，不持久化到应用数据库；环境变量并非 OS 凭据保险库，图形化安全密钥存储待后续。API 仅支持兼容文本 Chat Completions SSE（要求正常 finish 与 [DONE]，请求 usage），暂不兼容所有供应商或私网、本地模型地址。Token 预算是本地估算/报告结算控制，非供应商账单硬上限；实际金额未知。真实 API 调用会发生外部数据传输及可能费用。

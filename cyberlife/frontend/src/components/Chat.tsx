@@ -1,0 +1,57 @@
+import {useEffect,useLayoutEffect,useRef,useState} from 'react'
+import {AtSign,Send,Square,Users,RefreshCw,Download,ArrowDown,ChevronUp} from 'lucide-react'
+import {Avatar,Empty} from './Shell'
+import type {Character,Conversation,Message,Run} from '../types'
+import {active} from '../types'
+
+type Props={conversation:Conversation;roles:Character[];messages:Message[];run:Run|null;draft:string;onDraft:(text:string)=>void;onSend:()=>void;onStop:()=>void;busy:boolean;disabled?:boolean;pending?:boolean;partial:string;speaker?:Character;demo?:boolean;error?:string;onRetry?:()=>void;onReconnect?:()=>void;onExport?:()=>void;onOlder?:()=>void;hasOlder?:boolean;onMention?:(id:string)=>void;mention?:string;maxTurns?:number;onTurns?:(n:number)=>void;external?:boolean}
+const time=(date:string)=>new Date(date).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false})
+export function Chat(p:Props){
+  const viewport=useRef<HTMLDivElement>(null)
+  const follow=useRef(true)
+  const prepend=useRef<number|null>(null)
+  const [newBelow,setNewBelow]=useState(false)
+  const [mentionOpen,setMentionOpen]=useState(false)
+  const group=p.conversation.kind==='group'
+  const members=p.roles.filter(r=>p.conversation.member_ids.includes(r.id))
+  const running=active(p.run)
+  useLayoutEffect(()=>{
+    const el=viewport.current
+    if(!el)return
+    if(prepend.current!==null){el.scrollTop=el.scrollHeight-prepend.current;prepend.current=null}
+    else if(follow.current){el.scrollTop=el.scrollHeight;setNewBelow(false)}
+    else setNewBelow(true)
+  },[p.messages,p.partial,running])
+  useEffect(()=>{if(!p.hasOlder)prepend.current=null},[p.hasOlder])
+  function send(){if(!p.disabled&&!p.busy&&!running&&p.draft.trim())p.onSend()}
+  return <section className="chat">
+    <div className="chat-header">
+      <div className="chat-heading"><span className="group-avatar large">{group?<Users size={23}/>:<Avatar role={members[0]} size="small"/>}</span><h1>{group?'群聊':'私聊'} · {p.conversation.title}</h1><div className="member-pills">{members.map(r=><span key={r.id}><Avatar role={r} size="small"/>{r.name}</span>)}</div>
+        {group&&<span className="turn-pill">轮次 {p.run?.current_turn??0} / {p.run?.max_turns??p.maxTurns??3}</span>}
+        {p.onExport&&<button className="icon-button" title="导出历史" aria-label="导出历史" onClick={p.onExport}><Download size={18}/></button>}
+      </div>
+      <div className="chat-subtitle">{p.demo?'界面演示 · 对话为本地示例，不使用模型、不写数据库':group?'多角色会话':p.external?'外部模型私聊 · 发送前确认数据范围':'本地 Mock 私聊 · 历史保存于本机'}{p.onTurns&&<label className="turn-setting">回复轮次 <select value={p.maxTurns??3} disabled={running} onChange={e=>p.onTurns?.(Number(e.target.value))}>{Array.from({length:10},(_,i)=><option key={i+1}>{i+1}</option>)}</select></label>}</div>
+    </div>
+    <div className="message-area" ref={viewport} onScroll={()=>{const el=viewport.current!;follow.current=el.scrollHeight-el.scrollTop-el.clientHeight<100;if(follow.current)setNewBelow(false)}}>
+      {p.hasOlder&&<button className="older" disabled={p.busy} onClick={()=>{prepend.current=viewport.current?viewport.current.scrollHeight-viewport.current.scrollTop:null;p.onOlder?.()}}><ChevronUp size={15}/>加载更早消息</button>}
+      {!p.messages.length&&!running&&<Empty title="开始新的对话" description="输入一条消息，与当前角色开始交流。"/>}
+      {p.messages.map(m=><div className={'message '+(m.sender_kind==='user'?'user-message':'ai-message')} key={m.id}>
+        <Avatar role={p.roles.find(r=>r.id===m.character_id)} name={m.display_name_snapshot}/>
+        <div className="message-body"><div className="message-meta"><strong>{m.display_name_snapshot}</strong>{m.sender_kind==='character'&&<span className="ai-badge">AI</span>}<time>{time(m.created_at)}</time></div><div className="bubble">{m.content}</div></div>
+      </div>)}
+      {running&&<div className="message ai-message"><Avatar role={p.speaker??members[0]}/><div className="message-body"><div className="message-meta"><strong>{p.speaker?.name??members[0]?.name??'角色'}</strong><span className="ai-badge">AI</span></div><div className="bubble typing">{p.partial||<><span className="typing-dots"><i/><i/><i/></span>{p.run?.status==='queued'?'等待运行…':'正在输入…'}</>}</div></div></div>}
+      {p.run&&!running&&<div className="run-note">{p.run.status==='completed'?'本轮交流结束':p.run.status==='cancelled'?'已停止 · 未完成回复不会保存':p.run.status==='interrupted'?'运行已中断':'运行失败'}{p.run.error_code&&p.run.status!=='cancelled'?' · '+p.run.error_code:''}</div>}
+    </div>
+    {newBelow&&<button className="jump" onClick={()=>{follow.current=true;const el=viewport.current;if(el)el.scrollTop=el.scrollHeight;setNewBelow(false)}}><ArrowDown size={14}/>最新消息</button>}
+    {p.error&&<div className="chat-error" role="alert"><span>{p.error}</span>{p.onReconnect&&<button onClick={p.onReconnect} disabled={p.busy}><RefreshCw size={14}/>重新同步</button>}</div>}
+    <div className="composer">
+      <div className="mention-wrap"><button className="icon-button mention-button" title={group?'指定首位发言者':'私聊无需 @'} disabled={!group||!p.onMention||running} onClick={()=>setMentionOpen(v=>!v)}><AtSign size={20}/></button>
+        {mentionOpen&&group&&<div className="mention-menu"><button onClick={()=>{p.onMention?.('');setMentionOpen(false)}}>自动轮转</button>{members.map(r=><button key={r.id} onClick={()=>{p.onMention?.(r.id);setMentionOpen(false)}}>{r.name}</button>)}</div>}
+      </div>
+      <textarea aria-label="输入消息" placeholder={p.mention?'@'+members.find(r=>r.id===p.mention)?.name+' 输入消息…':'输入消息…（Enter 发送，Shift + Enter 换行）'} value={p.draft} maxLength={8000} disabled={p.pending} onChange={e=>p.onDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing&&e.keyCode!==229){e.preventDefault();send()}}}/>
+      {p.onRetry&&<button className="secondary" disabled={p.busy||running} onClick={p.onRetry}><RefreshCw size={14}/>重试</button>}
+      <button className="secondary stop" disabled={!running||p.busy} onClick={p.onStop}><Square size={14} fill="currentColor"/>停止</button>
+      <button className="primary" disabled={p.disabled||p.busy||running||!p.draft.trim()} onClick={send}><Send size={16}/>{p.pending?'确认发送':'发送'}</button>
+    </div>
+  </section>
+}

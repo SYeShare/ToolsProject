@@ -1,0 +1,109 @@
+# 数据、配置与接口契约
+
+状态：草案 v0.1 | CL-001 | 2026-11-26。字段为拟定稳定英文 key。业务时间 UTC ISO8601，显示按用户时区。ID 使用 UUID 字符串。所有表默认单本地 owner，仍保留 owner_id 作为授权边界。
+
+## 1. SQLite schema（设计草案，当前实现 v2）
+
+CL-104B 实际增量：model_profiles 允许 mock/openai_compatible，增加 base_url/secret_ref；v1→v2 自动备份及事务迁移。POST /models 默认停用，PATCH /models/{id} 使用 expected_revision/config，POST /models/{id}/probe 使用 approved_revision 返回模型列表（不是聊天探测）。POST messages/retry 外部模型增加 approved_model_id/approved_model_revision，匹配后才允许请求。GET /usage 返回本地占用与日内已报告输入/输出 Token；金额仍为 null。实际范围见 model_gateway_design.md。
+
+| 表 | 主字段（除非标注，非空） | 约束 |
+|---|---|---|
+| owners | id, display_name, created_at | MVP 单 owner |
+| model_profiles | id, owner_id, label, provider, base_url, model_name, context_tokens, secret_ref, temperature, max_output_tokens, enabled, revision | secret_ref 仅引用；不存明文 |
+| characters | id, owner_id, name, avatar_ref?, persona, style, background, boundaries, model_profile_id, enabled, archived_at?, revision, created_at, updated_at | FK，名称1–64字符，persona等合计≤12000字符 |
+| conversations | id, owner_id, kind(private/group), title, created_at, archived_at?, revision | private 仅1个活跃角色 |
+| members | conversation_id, character_id, joined_at, history_from_seq, left_at? | 复合键；重入使用新成员记录或显式修订起点 |
+| messages | id, conversation_id, seq, sender_kind(user/character/system), character_id?, display_name_snapshot, content, status(committed/partial/failed/cancelled), client_message_id?, run_id?, created_at | UNIQUE(conversation_id,seq)，UNIQUE(conversation_id,client_message_id)；只有 committed 可用于上下文 |
+| runs | id, conversation_id, trigger_message_id, status, max_turns, current_turn, execution_token?, error_code?, created_at, started_at?, ended_at? | 同会话至多一个 active run；终态不可逆 |
+| turns | id, run_id, turn_index, character_id, character_revision, model_snapshot_json, status, message_id?, error_code? | UNIQUE(run_id,turn_index)，快照不得含密钥 |
+| usage | id, turn_id, attempt_no, input_tokens?, output_tokens?, estimated_cost?, currency?, status, created_at | UNIQUE(turn_id,attempt_no)；未知为 NULL，不伪造0 |
+| memories (P3) | id, owner_id, character_id?, conversation_id?, scope, type, content, source_message_id?, confidence?, status, created_at, updated_at | scope=private/group/shared，pending/approved/rejected；共享须显式确认 |
+| jobs (P4) | id, owner_id, character_id, conversation_id, rule_json, timezone, next_due_at, enabled, revision | 安静时段，任务上限；occurrences 表 UNIQUE(job_id,scheduled_at) |
+| channel_bindings (P4) | id, owner_id, channel, account_ref, external_conversation_id, conversation_id, enabled | 同一授权账号/外部会话唯一映射 |
+| inbound_events (P4) | channel, account_ref, external_event_id, received_at, status | 组合唯一键；验签后入库 |
+| outbox (P4) | id, owner_id, channel, destination, content, content_hash, status, approved_at?, expires_at?, external_message_id?, idempotency_key, error_code? | 目的地/内容与批准绑定；发送结果未知禁止自动重发 |
+| schema_migrations | version, applied_at, checksum | 单调升级 |
+
+所有 FK 开启；conversation_id+seq 索引、记忆范围索引、任务 due_at 索引；按 owner 检查资源归属。活跃状态 queued/running/cancel_requested 使用部分唯一索引保障每会话唯一。群成员退出保留历史；物理删除按明确依赖顺序事务处理。聊天导出 JSON/Markdown 仅本地用户授权，默认不含密钥；删除会话同时清理其消息、turn、run、usage关联、派生记忆、索引和待发送任务，并告知已导出/平台侧内容无法自动撤回。删除不等于擦除旧备份，另提供备份清理操作。
+
+## 2. API v1
+
+统一 JSON 请求 UTF-8；成功 200/201/202；错误体 {error:{code,message,request_id,retryable}}；资源无权限返回404，不泄露存在性。所有写入携带本地会话授权，revision 冲突409。列表 cursor 分页。下列为规划，未运行。
+
+| 方法及路径 | 输入 | 成功输出 |
+|---|---|---|
+| GET /api/v1/health | - | version, readiness, db_schema |
+| GET/POST /api/v1/characters | cursor / CharacterDraft | page / Character |
+| PATCH /api/v1/characters/{id} | expected_revision, changed_fields | Character |
+| DELETE /api/v1/characters/{id} | 归档意图 | archived |
+| GET/POST /api/v1/models | cursor / ModelDraft | page / ModelProfile（脱敏） |
+| POST /api/v1/models/{id}/probe | 受控测试输入 | latency, capability, error? |
+| GET/POST /api/v1/conversations | cursor / kind,title,member_ids | page / Conversation |
+| PATCH /api/v1/conversations/{id}/members | add/remove, history_access, expected_revision | members |
+| GET /api/v1/conversations/{id}/messages | before_seq,limit | page, next_cursor |
+| POST /api/v1/conversations/{id}/messages | client_message_id,content,mention_ids?,max_turns? | 202: message_id,run_id,status |
+| GET /api/v1/runs/{id} | - | RunSnapshot |
+| GET /api/v1/runs/{id}/events | Last-Event-ID | SSE |
+| POST /api/v1/runs/{id}/cancel | - | 当前状态，幂等 |
+| POST /api/v1/runs/{id}/retry | client_request_id | 新 run_id，引用旧输入；不重复用户消息 |
+| GET /api/v1/usage | from,to | tokens,cost_by_currency,unknown_count |
+| GET/POST /api/v1/memories (P3) | scope / MemoryDraft | page / Memory |
+| PATCH/DELETE /api/v1/memories/{id} (P3) | 状态或内容更新/删除确认 | Memory / deleted |
+| GET/POST /api/v1/jobs (P4) | cursor / JobDraft | page / Job |
+| GET /api/v1/outbox (P4) | status,cursor | page |
+| POST /api/v1/outbox/{id}/approve (P4) | content_hash,expected_destination | approved |
+| POST /api/v1/outbox/{id}/reject (P4) | - | rejected |
+
+示例发送：
+```json
+{"client_message_id":"b3e19d44-749c-4564-875c-1448939241ef","content":"今天想聊电影","mention_ids":[],"max_turns":3}
+```
+重复 client_message_id 且内容一致返回原 run；不同内容冲突409。群聊 max_turns 1–10，私聊固定1。每次 retry 建新 run，仅失败/中断的 run 可重试；已经成功的子 turn 保留，重试只补未完成轮次，不删除成功消息。失败或取消时历史仍可读取。
+
+SSE 事件结构：
+```text
+id: 7
+event: message.delta
+data: {"run_id":"...","seq":7,"turn_index":1,"character_id":"...","delta":"你好"}
+```
+事件名 run.started、turn.started、message.delta、message.committed、turn.failed、run.completed、run.failed、run.cancelled、resync、heartbeat。run_id 内 seq 严格递增；客户端丢弃重复 seq，缺口或 resync 后读取快照并重建未完成显示，最终以数据库消息为准。心跳每15秒（建议），不含聊天内容。错误码 INVALID_ARGUMENT(400), UNAUTHORIZED(401), NOT_FOUND(404), REVISION_CONFLICT/RUN_BUSY(409), CONTEXT_LIMIT(422), BUDGET_EXCEEDED/QUEUE_FULL/RATE_LIMITED(429), PROVIDER_AUTH/PROVIDER_ERROR(502), NETWORK_TIMEOUT(504), STORAGE_ERROR(503), CHANNEL_UNSUPPORTED(422), APPROVAL_REQUIRED(403)。运行错误码也经 SSE 和快照返回。
+
+## 3. 模型网关契约
+
+ModelRequest：request_id、profile_id、model_name、messages[{role,content}]、temperature、max_output_tokens、timeout、可选 tools schema。ModelEvent：kind(delta/usage/finish/error)、delta?、finish_reason?、usage?、error_code?。同一 stream 只能有一个终止事件，缺终止事件按失败处理。能力声明 supports_streaming、supports_tools、supports_vision；缺能力明确禁用 UI 选项。Mock 固定响应/可配置延迟/失败，默认不联网。OpenAI-compatible 适配器优先只实现文本 chat completions SSE（具体厂商差异 P0 验证），其他协议单独适配，不能以兼容名义默默丢字段。
+
+## 4. 配置
+
+拟定 config.example.toml，用户级配置覆盖示例默认值，环境变量只用于密钥；更改 provider/profile/预算即时作用于下一 run；host/port/db_path 重启生效。非法配置启动失败并报告字段，不回退到公网监听。
+
+```toml
+[server]
+host = "127.0.0.1"
+port = 8765
+[runtime]
+max_parallel_runs = 2
+queue_capacity = 32
+max_group_turns = 3
+max_group_turns_limit = 10
+max_input_chars = 8000
+max_output_tokens = 2048
+connect_timeout_sec = 10
+first_token_timeout_sec = 30
+turn_timeout_sec = 120
+run_timeout_sec = 600
+max_retries = 2
+[budget]
+daily_token_limit = 50000
+monthly_token_limit = 1000000
+[features]
+auto_memory = false
+proactive_messages = false
+external_channels = false
+external_posting = false
+```
+
+上述限值是建议初值，P0 确认；并发1–8、队列1–128、超时1–600s（整 run 可至1800s）、重试0–2。预算令牌按请求预留输入估算+最大输出，结束结算真实 usage；跨并发原子预留，未知 usage 保留保守占用，无法核实的金额显示未知。另可配置日/月费用上限及币种，未配置价格时禁用自动付费任务，禁止把不同币种直接合计。模型 key 使用 OS 凭据引用或环境变量；导出不得包含密钥。
+
+## 5. 迁移、备份与恢复
+
+SQLite 启动检查 schema_version；迁移前以 SQLite backup API 生成一致备份（不能直接复制活动 WAL 主文件），迁移与版本写入同一事务，失败回滚并进入只读/维护提示。未知更高版本拒绝写入，旧数据不覆盖。备份包含 DB、必要头像/配置，排除凭据；恢复前验证 schema/文件 hash、路径安全、临时目录空间，关闭写入并保留恢复前备份；导入不得接受绝对路径、..、符号链接逃逸或超额附件。用户需知晓 SQLite 默认非加密，后续若需要磁盘级保密再评估 SQLCipher 或 OS 加密。

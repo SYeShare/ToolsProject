@@ -1,0 +1,137 @@
+import hashlib
+import sqlite3
+from contextlib import contextmanager, closing
+from datetime import datetime, timezone
+from pathlib import Path
+from uuid import uuid4
+import json
+
+OWNER = "local"
+MOCK = "mock-default"
+ACTIVE = ("queued", "running", "cancel_requested")
+TERMINAL = ("completed", "failed", "cancelled", "interrupted")
+
+
+def uid():
+    return str(uuid4())
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def encode(value):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+SCHEMA = """
+CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL, checksum TEXT NOT NULL);
+CREATE TABLE owners(id TEXT PRIMARY KEY, display_name TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE model_profiles(id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES owners(id), label TEXT NOT NULL, provider TEXT NOT NULL CHECK(provider='mock'), model_name TEXT NOT NULL, context_tokens INTEGER NOT NULL, temperature REAL NOT NULL, max_output_tokens INTEGER NOT NULL, enabled INTEGER NOT NULL, revision INTEGER NOT NULL);
+CREATE TABLE characters(id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES owners(id), name TEXT NOT NULL, persona TEXT NOT NULL, style TEXT NOT NULL, background TEXT NOT NULL, boundaries TEXT NOT NULL, model_profile_id TEXT NOT NULL REFERENCES model_profiles(id), enabled INTEGER NOT NULL, archived_at TEXT, revision INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE conversations(id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES owners(id), kind TEXT NOT NULL CHECK(kind='private'), title TEXT NOT NULL, created_at TEXT NOT NULL, archived_at TEXT, revision INTEGER NOT NULL);
+CREATE TABLE members(conversation_id TEXT NOT NULL REFERENCES conversations(id), character_id TEXT NOT NULL REFERENCES characters(id), joined_at TEXT NOT NULL, history_from_seq INTEGER NOT NULL DEFAULT 1, left_at TEXT, PRIMARY KEY(conversation_id,character_id));
+CREATE TABLE messages(id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id), seq INTEGER NOT NULL, sender_kind TEXT NOT NULL, character_id TEXT REFERENCES characters(id), display_name_snapshot TEXT NOT NULL, content TEXT NOT NULL, status TEXT NOT NULL, client_message_id TEXT, run_id TEXT REFERENCES runs(id), created_at TEXT NOT NULL, UNIQUE(conversation_id,seq), UNIQUE(conversation_id,client_message_id));
+CREATE TABLE runs(id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id), trigger_message_id TEXT NOT NULL REFERENCES messages(id), status TEXT NOT NULL, max_turns INTEGER NOT NULL DEFAULT 1, current_turn INTEGER NOT NULL DEFAULT 0, execution_token TEXT, error_code TEXT, created_at TEXT NOT NULL, started_at TEXT, ended_at TEXT, retry_of TEXT REFERENCES runs(id), retry_key TEXT, UNIQUE(retry_of,retry_key));
+CREATE UNIQUE INDEX one_active_run ON runs(conversation_id) WHERE status IN ('queued','running','cancel_requested');
+CREATE TABLE turns(id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id), turn_index INTEGER NOT NULL, character_id TEXT NOT NULL REFERENCES characters(id), character_revision INTEGER NOT NULL, model_snapshot_json TEXT NOT NULL, status TEXT NOT NULL, message_id TEXT REFERENCES messages(id), error_code TEXT, UNIQUE(run_id,turn_index));
+CREATE TABLE usage(id TEXT PRIMARY KEY, turn_id TEXT NOT NULL REFERENCES turns(id), attempt_no INTEGER NOT NULL, input_tokens INTEGER, output_tokens INTEGER, estimated_cost REAL, currency TEXT, status TEXT NOT NULL, reserved_tokens INTEGER NOT NULL, created_at TEXT NOT NULL, UNIQUE(turn_id,attempt_no));
+CREATE TABLE events(run_id TEXT NOT NULL REFERENCES runs(id), seq INTEGER NOT NULL, name TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(run_id,seq));
+"""
+
+
+class Store:
+    def __init__(self, root: Path):
+        root.mkdir(parents=True, exist_ok=True)
+        self.conn = sqlite3.connect(root / "cyberlife.sqlite3", isolation_level=None)
+        self.root = root
+        self.conn.row_factory = sqlite3.Row
+        self.conn.execute("PRAGMA foreign_keys=ON")
+        self.conn.execute("PRAGMA busy_timeout=5000")
+        self.conn.execute("PRAGMA journal_mode=WAL")
+        try:
+            self.migrate()
+        except BaseException:
+            self.conn.close()
+            raise
+
+    def migrate(self):
+        c = self.conn
+        version = c.execute("PRAGMA user_version").fetchone()[0]
+        checksum = hashlib.sha256(SCHEMA.encode()).hexdigest()
+        if version == 0:
+            if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' LIMIT 1").fetchone():
+                raise RuntimeError("Refusing to overwrite an unknown database")
+            with self.tx():
+                for statement in SCHEMA.split(";"):
+                    if statement.strip():
+                        c.execute(statement)
+                c.execute("INSERT INTO schema_migrations VALUES(1,?,?)", (now(),checksum))
+                c.execute("INSERT INTO owners VALUES(?,?,?)", (OWNER,"Local user",now()))
+                c.execute("INSERT INTO model_profiles VALUES(?,?,?,?,?,?,?,?,?,?)",
+                          (MOCK,OWNER,"本地 Mock","mock","mock-v1",32768,0.7,2048,1,1))
+                c.execute("PRAGMA user_version=1")
+            version = 1
+        elif version not in (1,2) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
+            raise RuntimeError("Unsupported or changed database schema; migration required")
+        migration = """CREATE TABLE model_profiles_v2(id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES owners(id), label TEXT NOT NULL, provider TEXT NOT NULL CHECK(provider IN ('mock','openai_compatible')), model_name TEXT NOT NULL, context_tokens INTEGER NOT NULL, temperature REAL NOT NULL, max_output_tokens INTEGER NOT NULL, enabled INTEGER NOT NULL, revision INTEGER NOT NULL, base_url TEXT NOT NULL DEFAULT '', secret_ref TEXT NOT NULL DEFAULT '')"""
+        checksum2 = hashlib.sha256(migration.encode()).hexdigest()
+        if version == 2:
+            if self.one("SELECT checksum FROM schema_migrations WHERE version=2") != {"checksum":checksum2}:
+                raise RuntimeError("Unsupported schema v2 checksum")
+            return
+        backup_dir = self.root.parent / "backups"
+        backup_dir.mkdir(exist_ok=True)
+        backup = backup_dir / ("schema-v1-" + uid() + ".sqlite3")
+        with closing(sqlite3.connect(backup)) as target:
+            c.backup(target)
+        c.execute("PRAGMA foreign_keys=OFF")
+        try:
+            with self.tx():
+                c.execute(migration)
+                c.execute("INSERT INTO model_profiles_v2(id,owner_id,label,provider,model_name,context_tokens,temperature,max_output_tokens,enabled,revision) SELECT id,owner_id,label,provider,model_name,context_tokens,temperature,max_output_tokens,enabled,revision FROM model_profiles")
+                c.execute("DROP TABLE model_profiles")
+                c.execute("ALTER TABLE model_profiles_v2 RENAME TO model_profiles")
+                if c.execute("PRAGMA foreign_key_check").fetchone():
+                    raise RuntimeError("Migration foreign key check failed")
+                c.execute("INSERT INTO schema_migrations VALUES(2,?,?)",(now(),checksum2))
+                c.execute("PRAGMA user_version=2")
+        finally:
+            c.execute("PRAGMA foreign_keys=ON")
+
+    @contextmanager
+    def tx(self):
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+            self.conn.execute("COMMIT")
+        except BaseException:
+            self.conn.execute("ROLLBACK")
+            raise
+
+    def one(self, sql, args=()):
+        row = self.conn.execute(sql,args).fetchone()
+        return dict(row) if row else None
+
+    def all(self, sql, args=()):
+        return [dict(r) for r in self.conn.execute(sql,args)]
+
+    def execute(self, sql, args=()):
+        return self.conn.execute(sql,args)
+
+    def event(self, run_id, name, **payload):
+        seq = self.one("SELECT COALESCE(MAX(seq),0)+1 AS n FROM events WHERE run_id=?", (run_id,))["n"]
+        payload.update(run_id=run_id,seq=seq)
+        self.execute("INSERT INTO events VALUES(?,?,?,?)", (run_id,seq,name,encode(payload)))
+
+    def recover(self):
+        with self.tx():
+            for row in self.all("SELECT id FROM runs WHERE status IN ('queued','running','cancel_requested')"):
+                rid = row["id"]
+                self.execute("UPDATE runs SET status='interrupted',error_code='INTERRUPTED',ended_at=? WHERE id=?", (now(),rid))
+                self.execute("UPDATE turns SET status='failed',error_code='INTERRUPTED' WHERE run_id=? AND status NOT IN ('completed','failed','cancelled')", (rid,))
+                self.execute("UPDATE usage SET status='unknown' WHERE status='reserved' AND turn_id IN (SELECT id FROM turns WHERE run_id=?)", (rid,))
+                self.event(rid,"run.failed",error_code="INTERRUPTED",status="interrupted")
+
+    def close(self):
+        self.conn.close()

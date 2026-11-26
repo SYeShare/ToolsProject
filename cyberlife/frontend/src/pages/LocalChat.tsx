@@ -1,0 +1,133 @@
+import {useCallback,useEffect,useRef,useState} from 'react'
+import {Chat} from '../components/Chat'
+import {api,ApiError,errorText,streamRun} from '../api/client'
+import type {Accepted,Character,Conversation,ConversationDetail,Message,Page,Run,ModelProfile} from '../types'
+import {active} from '../types'
+type Approval={approved_model_id?:string;approved_model_revision?:number}
+type Pending=({kind:'send';key:string;content:string}|{kind:'retry';key:string;id:string}) & {approval:Approval}
+export function LocalChat({conversation,role,roles,model,onRun,onUsage,onNavLock}:{conversation:Conversation;role?:Character;roles:Character[];model?:ModelProfile;onRun:(r:Run|null)=>void;onUsage:()=>void;onNavLock:(locked:boolean)=>void}){
+  const [messages,setMessages]=useState<Message[]>([])
+  const [run,setRun]=useState<Run|null>(null)
+  const [draft,setDraft]=useState('')
+  const [partial,setPartial]=useState('')
+  const [error,setError]=useState('')
+  const [busy,setBusy]=useState(true)
+  const [ready,setReady]=useState(false)
+  const [cursor,setCursor]=useState<number|null>(null)
+  const [pending,setPending]=useState<Pending|null>(null)
+  const pendingRef=useRef<Pending|null>(null)
+  const busyRef=useRef(true)
+  const lifecycle=useRef<AbortController|null>(null)
+  const stream=useRef<AbortController|null>(null)
+  const revision=useRef(0)
+  const root='/conversations/'+conversation.id
+  const setCurrent=useCallback((r:Run|null)=>{setRun(r);onRun(r)},[onRun])
+  const setOperation=(v:Pending|null)=>{pendingRef.current=v;setPending(v);if(v!==null)onNavLock(true)}
+  function setWorking(v:boolean){busyRef.current=v;setBusy(v)}
+  const loadHistory=useCallback(async(signal?:AbortSignal)=>{
+    const result=await api<Page<Message,number>>(root+'/messages?limit=50',{signal})
+    if(signal?.aborted)return
+    setMessages(result.items);setCursor(result.next_cursor)
+  },[root])
+  const subscribe=useCallback((id:string)=>{
+    stream.current?.abort()
+    const c=new AbortController();stream.current=c
+    const version=++revision.current
+    const valid=()=>!c.signal.aborted&&revision.current===version
+    setPartial('')
+    void (async()=>{
+      try{
+        await streamRun(id,c.signal,event=>{
+          if(!valid())return
+          if(event.name==='message.delta')setPartial(old=>old+(event.delta??''))
+          if(event.name==='run.started')setRun(old=>{if(!old||old.id!==id)return old;return {...old,status:'running'}})
+          if(event.name==='turn.started')setRun(old=>{if(!old||old.id!==id)return old;return {...old,current_turn:1}})
+          if(event.name==='message.committed')setPartial('')
+        })
+        if(!valid())return
+        const snapshot=await api<Run>('/runs/'+id,{signal:c.signal})
+        if(!valid())return
+        await loadHistory(c.signal)
+        if(!valid())return
+        setCurrent(snapshot);setPartial('');onUsage()
+        if(active(snapshot))setError('事件流提前结束，请重新同步。')
+      }catch(e){if(valid()){setPartial('');setError('连接中断：'+errorText(e)+'。请重新同步；不会重复提交消息。')}}
+    })()
+  },[loadHistory,onUsage,setCurrent])
+  const synchronize=useCallback(async()=>{
+    stream.current?.abort();revision.current++
+    lifecycle.current?.abort()
+    const c=new AbortController();lifecycle.current=c
+    setWorking(true);setReady(false);setError('');setPartial('')
+    try{
+      const detail=await api<ConversationDetail>(root,{signal:c.signal})
+      await loadHistory(c.signal)
+      if(c.signal.aborted)return
+      setCurrent(detail.latest_run);setReady(true);onUsage()
+      if(active(detail.latest_run)&&detail.latest_run)subscribe(detail.latest_run.id)
+    }catch(e){if(!c.signal.aborted)setError(errorText(e))}
+    finally{if(!c.signal.aborted)setWorking(false)}
+  },[root,loadHistory,onUsage,setCurrent,subscribe])
+  useEffect(()=>{void synchronize();return()=>{lifecycle.current?.abort();stream.current?.abort();revision.current++;onNavLock(false)}},[synchronize,onNavLock])
+  // Publish live state to the right-hand panel without issuing another request.
+  useEffect(()=>{onRun(run)},[run,onRun])
+  async function dispatch(operation:Pending){
+    if(busyRef.current)return
+    setWorking(true);setOperation(operation);setError('')
+    try{
+      const result=await api<Accepted>(operation.kind==='send'?root+'/messages':'/runs/'+operation.id+'/retry',{method:'POST',body:operation.kind==='send'?{client_message_id:operation.key,content:operation.content,max_turns:1,...operation.approval}:{client_request_id:operation.key,...operation.approval}})
+      setOperation(null)
+      if(operation.kind==='send')setDraft('')
+      setCurrent({id:result.run_id,conversation_id:conversation.id,status:result.status,current_turn:0,max_turns:1,error_code:null})
+      // Accepted writes are never repeated merely because a history read failed.
+      try{await loadHistory()}catch(e){setError('已受理，但历史读取失败：'+errorText(e))}
+      subscribe(result.run_id);onUsage()
+    }catch(e){
+      if(e instanceof ApiError&&e.status>=400&&e.status<500){setOperation(null);setError(e.code+'：'+e.message)}
+      else setError('请求结果未知：'+errorText(e)+'。确认发送/重试将复用同一幂等键；也可重新同步。')
+    }finally{setWorking(false);onNavLock(pendingRef.current!==null)}
+  }
+  function approval():Approval|null{
+    if(!model||!model.enabled){setError('当前模型不可用，请在设置中启用或更换模型');return null}
+    if(model.provider==='mock')return {}
+    if(!window.confirm('将角色设定、本会话历史及当前消息发送至 '+model.base_url+'（'+model.model_name+'）。可能产生费用，停止后也可能计费。确认继续？'))return null
+    return {approved_model_id:model.id,approved_model_revision:model.revision}
+  }
+  function send(){
+    if(busyRef.current||active(run)||!ready)return
+    if(pendingRef.current){if(pendingRef.current.kind==='send')void dispatch(pendingRef.current);return}
+    if(draft.trim()){const a=approval();if(a)void dispatch({kind:'send',key:crypto.randomUUID(),content:draft,approval:a})}
+  }
+  function retry(){
+    if(busyRef.current||active(run)||!ready)return
+    if(pendingRef.current){if(pendingRef.current.kind==='retry')void dispatch(pendingRef.current);return}
+    if(run&&(run.status==='failed'||run.status==='interrupted')){const a=approval();if(a)void dispatch({kind:'retry',key:crypto.randomUUID(),id:run.id,approval:a})}
+  }
+  async function stop(){
+    if(!run||!active(run)||busyRef.current)return
+    setWorking(true);onNavLock(true)
+    try{
+      const result=await api<Run>('/runs/'+run.id+'/cancel',{method:'POST',body:{}})
+      stream.current?.abort();revision.current++;setPartial('');setCurrent(result)
+      await loadHistory();onUsage()
+    }catch(e){setError('停止结果未确认：'+errorText(e)+'，请重新同步。')}
+    finally{setWorking(false);onNavLock(pendingRef.current!==null)}
+  }
+  async function older(){
+    if(cursor===null||busyRef.current)return
+    setWorking(true)
+    try{
+      const result=await api<Page<Message,number>>(root+'/messages?limit=50&before_seq='+cursor)
+      setMessages(old=>{const ids=new Set(old.map(x=>x.id));return [...result.items.filter(x=>!ids.has(x.id)),...old]})
+      setCursor(result.next_cursor)
+    }catch(e){setError(errorText(e))}finally{setWorking(false)}
+  }
+  async function exportHistory(){
+    try{
+      const data=await api<unknown>(root+'/export')
+      const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}))
+      const a=document.createElement('a');a.href=url;a.download='cyberlife-'+conversation.id+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
+    }catch(e){setError(errorText(e))}
+  }
+  return <Chat external={model?.provider==='openai_compatible'} conversation={conversation} roles={roles} messages={messages} run={run} draft={draft} onDraft={setDraft} onSend={send} onStop={()=>void stop()} busy={busy} disabled={!ready||!model?.enabled||!role?.enabled||!!role.archived_at||pending?.kind==='retry'} pending={pending!==null} partial={partial} speaker={role} error={error} onReconnect={()=>{if(pendingRef.current){if(!window.confirm('重新读取服务端状态，不会自动重发。确认放弃当前待确认请求的重试键？'))return;setOperation(null);onNavLock(false)}void synchronize()}} onRetry={ready&&(pending?.kind==='retry'||(!pending&&run&&['failed','interrupted'].includes(run.status)))?retry:undefined} onExport={()=>void exportHistory()} onOlder={()=>void older()} hasOlder={cursor!==null}/>
+}

@@ -1,0 +1,34 @@
+from dataclasses import dataclass
+from typing import AsyncIterator, Protocol
+import asyncio
+
+
+@dataclass(frozen=True)
+class ModelRequest:
+    character: dict
+    history: list[dict]
+    max_output_tokens: int
+    model: dict | None = None
+
+
+@dataclass(frozen=True)
+class ModelEvent:
+    kind: str
+    delta: str = ""
+    usage: tuple[int, int] | None = None
+
+
+class Provider(Protocol):
+    def stream(self, request: ModelRequest) -> AsyncIterator[ModelEvent]: ...
+
+
+class MockProvider:
+    """Deterministic offline demo; no network or real token claims."""
+    async def stream(self, request: ModelRequest):
+        name = request.character["name"]
+        text = f"【Mock / {name}】收到你的消息。这是本地模拟回复，未调用真实模型。"
+        text = text.encode("utf-8")[:request.max_output_tokens].decode("utf-8", errors="ignore")
+        for start in range(0,len(text),4):
+            await asyncio.sleep(0.08)
+            yield ModelEvent("delta",text[start:start+4])
+        yield ModelEvent("finish")

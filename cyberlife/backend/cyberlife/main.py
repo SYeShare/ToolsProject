@@ -1,0 +1,358 @@
+from contextlib import asynccontextmanager, contextmanager
+import asyncio
+import secrets
+import sqlite3
+from pathlib import Path
+from typing import Annotated, Literal
+from uuid import UUID
+from fastapi import FastAPI, Request, Depends, Query, Header
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, StreamingResponse, FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field, ConfigDict, model_validator
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from .config import Settings
+from .storage import Store, OWNER, TERMINAL, uid, encode, now
+from .service import ChatService, Problem
+from .gateway import normalize_url, valid_ref, GatewayError
+
+
+@contextmanager
+def instance_lock(root):
+    root.mkdir(parents=True,exist_ok=True)
+    with (root / "instance.lock").open("a+b") as lock:
+        if __import__("os").name=="nt":
+            import msvcrt
+            lock.seek(0,2)
+            if lock.tell()==0:
+                lock.write(b"0")
+                lock.flush()
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
+            try:
+                yield
+            finally:
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(),msvcrt.LK_UNLCK,1)
+        else:
+            import fcntl
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock,fcntl.LOCK_UN)
+
+
+class StrictModel(BaseModel):
+    model_config=ConfigDict(extra="forbid",str_strip_whitespace=False)
+
+
+class CharacterDraft(StrictModel):
+    name: str=Field(min_length=1,max_length=64)
+    persona: str=Field(default="",max_length=12000)
+    style: str=Field(default="",max_length=12000)
+    background: str=Field(default="",max_length=12000)
+    boundaries: str=Field(default="",max_length=12000)
+    model_profile_id: str="mock-default"
+    enabled: bool=True
+
+    @model_validator(mode="after")
+    def check(self):
+        if not self.name.strip() or sum(len(getattr(self,k)) for k in ("persona","style","background","boundaries"))>12000:
+            raise ValueError("Invalid character fields")
+        return self
+
+
+class CharacterPatch(StrictModel):
+    expected_revision: int=Field(ge=1)
+    changed_fields: dict
+
+
+class Archive(StrictModel):
+    expected_revision: int=Field(ge=1)
+
+
+class ConversationDraft(StrictModel):
+    kind: Literal["private"]="private"
+    title: str=Field(min_length=1,max_length=128)
+    member_ids: list[UUID]=Field(min_length=1,max_length=1)
+
+
+class MessageDraft(StrictModel):
+    client_message_id: UUID
+    content: str=Field(min_length=1,max_length=8000)
+    mention_ids: list[UUID]=Field(default_factory=list,max_length=0)
+    max_turns: Literal[1]=1
+    approved_model_id: str | None = None
+    approved_model_revision: int | None = Field(default=None,ge=1)
+
+
+class RetryDraft(StrictModel):
+    client_request_id: UUID
+    approved_model_id: str | None = None
+    approved_model_revision: int | None = Field(default=None,ge=1)
+
+
+class ModelDraft(StrictModel):
+    label: str=Field(min_length=1,max_length=64)
+    model_name: str=Field(min_length=1,max_length=160)
+    base_url: str=Field(min_length=1,max_length=512)
+    secret_ref: str=Field(default="",max_length=82)
+    context_tokens: int=Field(default=32768,ge=1024,le=2000000)
+    temperature: float=Field(default=0.7,ge=0,le=2)
+    max_output_tokens: int=Field(default=1024,ge=128,le=2048)
+    enabled: bool=False
+
+    @model_validator(mode="after")
+    def check(self):
+        self.base_url=normalize_url(self.base_url)
+        if not self.label.strip() or not self.model_name.strip() or not valid_ref(self.secret_ref) or self.max_output_tokens>=self.context_tokens:
+            raise ValueError("Invalid model configuration")
+        return self
+
+
+class ModelPatch(StrictModel):
+    expected_revision: int=Field(ge=1)
+    config: ModelDraft
+
+
+class ModelProbe(StrictModel):
+    approved_revision: int=Field(ge=1)
+
+
+def create_app(settings=None,provider=None,ui_dir=None,gateway=None):
+    @asynccontextmanager
+    async def lifespan(app):
+        cfg=settings or Settings.load()
+        with instance_lock(cfg.data_dir):
+            db=Store(cfg.data_dir / "data")
+            try:
+                db.recover()
+                app.state.chat=ChatService(db,cfg,provider,gateway)
+                app.state.token=secrets.token_urlsafe(32)
+                app.state.settings=cfg
+                yield
+            finally:
+                try:
+                    if hasattr(app.state,"chat"):
+                        await app.state.chat.shutdown()
+                finally:
+                    db.close()
+
+    app=FastAPI(title="CyberLife",version="0.1.0",lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
+    app.add_middleware(TrustedHostMiddleware,allowed_hosts=["127.0.0.1","localhost"])
+
+    def fail(code,message,status,retryable=False):
+        return JSONResponse({"error":{"code":code,"message":message,"request_id":uid(),"retryable":retryable}},status_code=status)
+
+    @app.middleware("http")
+    async def boundary(request,call_next):
+        # No cross-origin browser access or CORS. Loopback host and session token
+        # are independent protections, not an Internet-facing auth scheme.
+        origin=request.headers.get("origin")
+        if origin and origin not in ("http://"+request.headers.get("host",""),):
+            return fail("UNAUTHORIZED","不允许跨源访问",403)
+        if request.headers.get("sec-fetch-site") in ("cross-site","same-site"):
+            return fail("UNAUTHORIZED","不允许跨站访问",403)
+        if request.method in ("POST","PATCH","DELETE") and request.headers.get("content-type","").split(";")[0].lower()!="application/json":
+            return fail("INVALID_ARGUMENT","需要 JSON 请求",415)
+        response=await call_next(request)
+        response.headers["Cache-Control"]="no-store"
+        response.headers["X-Content-Type-Options"]="nosniff"
+        return response
+
+    @app.exception_handler(Problem)
+    async def on_problem(request,exc):
+        return fail(exc.code,exc.message,exc.status,exc.retryable)
+
+    @app.exception_handler(RequestValidationError)
+    async def on_validation(request,exc):
+        return fail("INVALID_ARGUMENT","请求字段无效",400)
+
+    @app.exception_handler(sqlite3.Error)
+    async def on_storage(request,exc):
+        return fail("STORAGE_ERROR","本地存储操作失败",503,True)
+
+    async def local(request: Request, x_session_token: Annotated[str|None,Header()]=None):
+        if not x_session_token or not secrets.compare_digest(x_session_token,request.app.state.token):
+            raise Problem("UNAUTHORIZED","本地会话授权无效",401)
+        return request.app.state.chat
+
+    Auth=Annotated[ChatService,Depends(local)]
+    prefix="/api/v1"
+
+    @app.get(prefix+"/health")
+    async def health(request:Request):
+        return {"version":"0.1.0","readiness":"ready","db_schema":2,"provider":"mock","model_gateway":True}
+
+    @app.get(prefix+"/session")
+    async def session(request:Request):
+        return {"token":request.app.state.token}
+
+    @app.get(prefix+"/characters")
+    async def characters(svc:Auth,cursor:str="",limit:int=Query(50,ge=1,le=100)):
+        rows=svc.db.all("SELECT * FROM characters WHERE owner_id=? AND id>? ORDER BY id LIMIT ?",(OWNER,cursor,limit+1))
+        return {"items":rows[:limit],"next_cursor":rows[limit-1]["id"] if len(rows)>limit else None}
+
+    @app.post(prefix+"/characters",status_code=201)
+    async def add_character(body:CharacterDraft,svc:Auth):
+        return svc.create_character(body.model_dump())
+
+    @app.patch(prefix+"/characters/{cid}")
+    async def patch_character(cid:UUID,body:CharacterPatch,svc:Auth):
+        old=svc.character(str(cid))
+        allowed=set(CharacterDraft.model_fields)
+        if not body.changed_fields or not set(body.changed_fields)<=allowed:
+            raise Problem("INVALID_ARGUMENT","角色字段无效")
+        try:
+            merged=CharacterDraft.model_validate({**{k:old[k] for k in allowed},**body.changed_fields}).model_dump()
+        except ValueError:
+            raise Problem("INVALID_ARGUMENT","角色字段无效")
+        return svc.update_character(str(cid),body.expected_revision,merged)
+
+    @app.delete(prefix+"/characters/{cid}")
+    async def archive_character(cid:UUID,body:Archive,svc:Auth):
+        return svc.archive_character(str(cid),body.expected_revision)
+
+    @app.get(prefix+"/models")
+    async def models(svc:Auth):
+        return {"items":svc.db.all("SELECT * FROM model_profiles WHERE owner_id=?",(OWNER,)),"next_cursor":None}
+
+    @app.post(prefix+"/models",status_code=201)
+    async def add_model(body:ModelDraft,svc:Auth):
+        return svc.create_model(body.model_dump())
+
+    @app.patch(prefix+"/models/{mid}")
+    async def patch_model(mid:UUID,body:ModelPatch,svc:Auth):
+        return svc.update_model(str(mid),body.expected_revision,body.config.model_dump())
+
+    @app.post(prefix+"/models/{mid}/probe")
+    async def probe_model(mid:UUID,body:ModelProbe,svc:Auth):
+        model=svc.model(str(mid))
+        if model["revision"]!=body.approved_revision:
+            raise Problem("REVISION_CONFLICT","模型配置已修改，请刷新",409)
+        if svc.probe_lock.locked():
+            raise Problem("QUEUE_FULL","已有模型连接检查运行中",429,True)
+        async with svc.probe_lock:
+            try:
+                async with asyncio.timeout(20):
+                    ids=await svc.gateway.list_models(model)
+            except TimeoutError:
+                raise Problem("NETWORK_TIMEOUT","模型列表请求超时",504) from None
+            except GatewayError as exc:
+                raise Problem(exc.code,"模型列表获取失败："+exc.code,502) from None
+        return {"model_ids":ids,"configured_model_found":model["model_name"] in ids,
+                "scope":"models_only","revision":model["revision"]}
+
+    @app.get(prefix+"/conversations")
+    async def conversations(svc:Auth,cursor:str="",limit:int=Query(50,ge=1,le=100)):
+        rows=svc.db.all("SELECT * FROM conversations WHERE owner_id=? AND archived_at IS NULL AND id>? ORDER BY id LIMIT ?",(OWNER,cursor,limit+1))
+        for row in rows[:limit]:
+            row["member_ids"]=[m["character_id"] for m in svc.db.all("SELECT character_id FROM members WHERE conversation_id=? AND left_at IS NULL ORDER BY joined_at,character_id",(row["id"],))]
+        return {"items":rows[:limit],"next_cursor":rows[limit-1]["id"] if len(rows)>limit else None}
+
+    @app.get(prefix+"/conversations/{cid}")
+    async def conversation_detail(cid:UUID,svc:Auth):
+        row=svc.conversation(str(cid))
+        row["member_ids"]=[m["character_id"] for m in svc.db.all("SELECT character_id FROM members WHERE conversation_id=? AND left_at IS NULL ORDER BY joined_at,character_id",(str(cid),))]
+        latest=svc.db.one("SELECT * FROM runs WHERE conversation_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1",(str(cid),))
+        if latest:
+            latest.pop("execution_token",None)
+        row["latest_run"]=latest
+        return row
+
+    @app.post(prefix+"/conversations",status_code=201)
+    async def add_conversation(body:ConversationDraft,svc:Auth):
+        if not body.title.strip():
+            raise Problem("INVALID_ARGUMENT","会话标题不能为空")
+        row=svc.create_conversation(body.title,str(body.member_ids[0]))
+        row["member_ids"]=[str(body.member_ids[0])]
+        return row
+
+    @app.get(prefix+"/conversations/{cid}/messages")
+    async def messages(cid:UUID,svc:Auth,before_seq:int=Query(2**63-1,ge=1,le=2**63-1),limit:int=Query(50,ge=1,le=100)):
+        svc.conversation(str(cid))
+        rows=svc.db.all("SELECT * FROM messages WHERE conversation_id=? AND seq<? ORDER BY seq DESC LIMIT ?",(str(cid),before_seq,limit+1))
+        return {"items":list(reversed(rows[:limit])),"next_cursor":rows[limit-1]["seq"] if len(rows)>limit else None}
+
+    @app.get(prefix+"/conversations/{cid}/export")
+    async def export(cid:UUID,svc:Auth):
+        conversation=svc.conversation(str(cid))
+        return {"conversation":conversation,"messages":svc.db.all("SELECT * FROM messages WHERE conversation_id=? ORDER BY seq",(str(cid),))}
+
+    @app.post(prefix+"/conversations/{cid}/messages",status_code=202)
+    async def send(cid:UUID,body:MessageDraft,svc:Auth):
+        return svc.submit(str(cid),str(body.client_message_id),body.content,body.approved_model_id,body.approved_model_revision)
+
+    @app.get(prefix+"/runs/{rid}")
+    async def snapshot(rid:UUID,svc:Auth):
+        row=svc.run(str(rid))
+        row.pop("execution_token",None)
+        row["last_seq"]=svc.db.one("SELECT COALESCE(MAX(seq),0) AS n FROM events WHERE run_id=?",(str(rid),))["n"]
+        return row
+
+    @app.post(prefix+"/runs/{rid}/cancel")
+    async def cancel(rid:UUID,svc:Auth):
+        row=svc.cancel(str(rid))
+        row.pop("execution_token",None)
+        return row
+
+    @app.post(prefix+"/runs/{rid}/retry",status_code=202)
+    async def retry(rid:UUID,body:RetryDraft,svc:Auth):
+        return svc.retry(str(rid),str(body.client_request_id),body.approved_model_id,body.approved_model_revision)
+
+    @app.get(prefix+"/runs/{rid}/events")
+    async def events(rid:UUID,request:Request,svc:Auth,last_event_id:Annotated[str|None,Header()]=None):
+        key=str(rid)
+        svc.run(key)
+        try:
+            pos=int(last_event_id or "0")
+            if pos<0:
+                raise ValueError()
+        except ValueError:
+            raise Problem("INVALID_ARGUMENT","事件序号无效")
+        max_seq=svc.db.one("SELECT COALESCE(MAX(seq),0) AS n FROM events WHERE run_id=?",(key,))["n"]
+        async def stream():
+            nonlocal pos
+            if pos>max_seq:
+                yield "event: resync\ndata: "+encode({"run_id":key,"seq":max_seq})+"\n\n"
+                return
+            ticks=0
+            while not await request.is_disconnected():
+                rows=svc.db.all("SELECT seq,name,payload FROM events WHERE run_id=? AND seq>? ORDER BY seq LIMIT 128",(key,pos))
+                for row in rows:
+                    pos=row["seq"]
+                    yield f"id: {pos}\nevent: {row['name']}\ndata: {row['payload']}\n\n"
+                if not rows and svc.run(key)["status"] in TERMINAL:
+                    return
+                if not rows:
+                    ticks+=1
+                    if ticks>=60:
+                        yield ": heartbeat\n\n"
+                        ticks=0
+                    await asyncio.sleep(0.25)
+        return StreamingResponse(stream(),media_type="text/event-stream",headers={"X-Accel-Buffering":"no"})
+
+    @app.get(prefix+"/usage")
+    async def usage(svc:Auth):
+        stamp=now()
+        def total(prefix):
+            return svc.db.one("SELECT COALESCE(SUM(reserved_tokens),0) AS n FROM usage WHERE created_at LIKE ?",(prefix+"%",))["n"]
+        actual=svc.db.one("SELECT COALESCE(SUM(input_tokens),0) AS input_tokens, COALESCE(SUM(output_tokens),0) AS output_tokens, COUNT(*) AS reported_count FROM usage WHERE status='reported' AND created_at LIKE ?",(stamp[:10]+"%",))
+        return {"daily_reserved":total(stamp[:10]),"monthly_reserved":total(stamp[:7]),"daily_limit":svc.settings.daily_token_limit,"monthly_limit":svc.settings.monthly_token_limit,"unit":"mixed_estimate_and_reported" if svc.db.one("SELECT 1 FROM model_profiles WHERE provider='openai_compatible' LIMIT 1") else "mock_utf8_estimate","cost":None,**actual}
+
+    if ui_dir is not None:
+        ui = Path(ui_dir).resolve()
+        if not (ui / "index.html").is_file() or not (ui / "assets").is_dir():
+            raise RuntimeError("Frontend build missing; run Prepare-CyberLife.bat")
+
+        @app.get("/", include_in_schema=False)
+        async def index():
+            return FileResponse(ui / "index.html", media_type="text/html")
+
+        app.mount("/assets", StaticFiles(directory=ui / "assets"), name="ui-assets")
+
+    return app
+
+
+app=create_app()

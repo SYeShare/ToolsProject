@@ -95,11 +95,13 @@ class MessageDraft(StrictModel):
     approved_model_revision: int | None = Field(default=None,ge=1)
     group_approval: str | None = Field(default=None,pattern="^[0-9a-f]{64}$")
     context_approval: str | None = Field(default=None,pattern="^[0-9a-f]{64}$")
+    include_group_memory: bool=False
 
 
 class DraftRequest(StrictModel):
     kind: Literal["memory","diary"]
     request_key: UUID
+    source_id: UUID | None=None
     approval_token: str | None = Field(default=None,pattern="^[0-9a-f]{64}$")
 
 class RetryDraft(StrictModel):
@@ -108,6 +110,7 @@ class RetryDraft(StrictModel):
     approved_model_revision: int | None = Field(default=None,ge=1)
     group_approval: str | None = Field(default=None,pattern="^[0-9a-f]{64}$")
     context_approval: str | None = Field(default=None,pattern="^[0-9a-f]{64}$")
+    include_group_memory: bool=False
 
 
 class ModelDraft(StrictModel):
@@ -407,13 +410,17 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     async def latest_draft(cid:UUID,kind:Literal["memory","diary"],svc:Auth):
         return {"run":svc.latest_draft(str(cid),kind)}
 
+    @app.get(prefix+"/conversations/{cid}/drafts/sources")
+    async def draft_sources(cid:UUID,kind:Literal["memory","diary"],svc:Auth,before_seq:int=Query(2**63-1,ge=1,le=2**63-1)):
+        return svc.draft_sources(str(cid),kind,before_seq)
+
     @app.post(prefix+"/conversations/{cid}/drafts/preview")
     async def preview_draft(cid:UUID,body:DraftRequest,svc:Auth):
-        return svc.draft_preview(str(cid),body.kind,str(body.request_key))
+        return svc.draft_preview(str(cid),body.kind,str(body.request_key),str(body.source_id) if body.source_id else None)
 
     @app.post(prefix+"/conversations/{cid}/drafts",status_code=202)
     async def start_draft(cid:UUID,body:DraftRequest,svc:Auth):
-        return svc.start_draft(str(cid),body.kind,str(body.request_key),body.approval_token)
+        return svc.start_draft(str(cid),body.kind,str(body.request_key),body.approval_token,str(body.source_id) if body.source_id else None)
 
     @app.get(prefix+"/conversations/{cid}/memories")
     async def memories(cid:UUID,svc:Auth):
@@ -449,11 +456,11 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.post(prefix+"/conversations/{cid}/preview")
     async def preview_send(cid:UUID,body:MessageDraft,svc:Auth):
-        return svc.preview_send(str(cid),str(body.client_message_id),body.content,body.max_turns,str(body.mention_ids[0]) if body.mention_ids else None)
+        return svc.preview_send(str(cid),str(body.client_message_id),body.content,body.max_turns,str(body.mention_ids[0]) if body.mention_ids else None,body.include_group_memory)
 
     @app.post(prefix+"/conversations/{cid}/messages",status_code=202)
     async def send(cid:UUID,body:MessageDraft,svc:Auth):
-        return svc.submit(str(cid),str(body.client_message_id),body.content,body.approved_model_id,body.approved_model_revision,body.max_turns,str(body.mention_ids[0]) if body.mention_ids else None,body.group_approval,body.context_approval)
+        return svc.submit(str(cid),str(body.client_message_id),body.content,body.approved_model_id,body.approved_model_revision,body.max_turns,str(body.mention_ids[0]) if body.mention_ids else None,body.group_approval,body.context_approval,body.include_group_memory)
 
     @app.get(prefix+"/runs/{rid}")
     async def snapshot(rid:UUID,svc:Auth):
@@ -467,11 +474,11 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.post(prefix+"/runs/{rid}/retry/preview")
     async def preview_retry(rid:UUID,body:RetryDraft,svc:Auth):
-        return svc.preview_retry(str(rid),str(body.client_request_id))
+        return svc.preview_retry(str(rid),str(body.client_request_id),body.include_group_memory)
 
     @app.post(prefix+"/runs/{rid}/retry",status_code=202)
     async def retry(rid:UUID,body:RetryDraft,svc:Auth):
-        return svc.retry(str(rid),str(body.client_request_id),body.approved_model_id,body.approved_model_revision,body.group_approval,body.context_approval)
+        return svc.retry(str(rid),str(body.client_request_id),body.approved_model_id,body.approved_model_revision,body.group_approval,body.context_approval,body.include_group_memory)
 
     @app.get(prefix+"/runs/{rid}/events")
     async def events(rid:UUID,request:Request,svc:Auth,last_event_id:Annotated[str|None,Header()]=None):

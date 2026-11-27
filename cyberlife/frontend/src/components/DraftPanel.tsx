@@ -5,8 +5,9 @@ import type {Run} from '../types'
 
 type Kind='memory'|'diary'
 type DraftRun=Run&{draft:{kind:Kind;outcome:string|null;result_id:string|null}}
-type Preview={approval_token:string;kind:Kind;source_text:string;source_seq:number;truncated:boolean;instruction:string;base_url:string;model_name:string;max_output_tokens:number}
+type Preview={approval_token:string;kind:Kind;source_id:string;source_text:string;source_seq:number;truncated:boolean;instruction:string;base_url:string;model_name:string;max_output_tokens:number}
 type Review={request_key:string;preview:Preview}
+type Source={id:string;seq:number;excerpt:string;has_draft:boolean}
 export function DraftPanel({cid,kind,eligible,disabled,onComplete}:{cid:string;kind:Kind;eligible:boolean;disabled?:boolean;onComplete:()=>void}){
   const root='/conversations/'+cid+'/drafts'
   const [run,setRun]=useState<DraftRun|null>(null)
@@ -14,6 +15,9 @@ export function DraftPanel({cid,kind,eligible,disabled,onComplete}:{cid:string;k
   const [uncertain,setUncertain]=useState<Review|null>(null)
   const [busy,setBusy]=useState(false)
   const [loaded,setLoaded]=useState(false)
+  const [sources,setSources]=useState<Source[]>([])
+  const [sourceId,setSourceId]=useState('')
+  const [cursor,setCursor]=useState<number|null>(null)
   const [error,setError]=useState('')
   const lock=useRef(false)
   const mounted=useRef(true)
@@ -26,17 +30,24 @@ export function DraftPanel({cid,kind,eligible,disabled,onComplete}:{cid:string;k
     if(r&&!active(r)&&completed.current!==r.id){
       completed.current=r.id
       callback.current()
+      void loadSources().catch(e=>{if(mounted.current)setError(errorText(e))})
     }
+  }
+  async function loadSources(before?:number){
+    if(!eligible)return
+    const r=await api<{items:Source[];next_cursor:number|null}>(root+'/sources?kind='+kind+(before?'&before_seq='+before:''))
+    if(mounted.current){setSources(old=>before?[...old,...r.items]:r.items);setCursor(r.next_cursor)}
   }
   async function sync(){
     const r=await api<{run:DraftRun|null}>(root+'?kind='+kind)
     if(mounted.current){update(r.run);setLoaded(true)}
+    await loadSources()
   }
   useEffect(()=>{
     mounted.current=true
     void sync().catch(e=>{if(mounted.current)setError(errorText(e))})
     return()=>{mounted.current=false}
-  },[root,kind])
+  },[root,kind,eligible])
   useEffect(()=>{
     if(!active(run))return
     let alive=true
@@ -57,14 +68,14 @@ export function DraftPanel({cid,kind,eligible,disabled,onComplete}:{cid:string;k
   function preview(){
     void action(async()=>{
       const request_key=crypto.randomUUID()
-      const p=await api<Preview>(root+'/preview',{method:'POST',body:{kind,request_key}})
+      const p=await api<Preview>(root+'/preview',{method:'POST',body:{kind,request_key,source_id:sourceId||null}})
       if(mounted.current)setReview({request_key,preview:p})
     })
   }
   function start(r:Review){
     void action(async()=>{
       try{
-        const result=await api<DraftRun>(root,{method:'POST',body:{kind,request_key:r.request_key,approval_token:r.preview.approval_token}})
+        const result=await api<DraftRun>(root,{method:'POST',body:{kind,request_key:r.request_key,source_id:r.preview.source_id,approval_token:r.preview.approval_token}})
         if(mounted.current){setReview(null);setUncertain(null);update(result)}
       }catch(e){
         if(mounted.current){
@@ -78,7 +89,9 @@ export function DraftPanel({cid,kind,eligible,disabled,onComplete}:{cid:string;k
   }
   return <div className="detail-card draft-panel">
     <h3>{kind==='memory'?'AI 提炼记忆':'AI 生成日记'}</h3>
-    <p className="muted">仅当前私聊最近一条{kind==='memory'?'用户消息':'角色回复'}。先预览并确认，单次模型请求，生成待审核草稿，不自动启用或写入聊天。</p>
+    <p className="muted">仅当前私聊选中的历史{kind==='memory'?'用户消息':'角色回复'}。先预览并确认，单次模型请求，生成待审核草稿，不自动启用或写入聊天。</p>
+    {eligible&&<label>历史来源<select aria-label="草稿历史来源" value={sourceId} disabled={busy||active(run)||!!review||!!uncertain} onChange={e=>setSourceId(e.target.value)}><option value="">最近一条（默认）</option>{sources.map(s=><option key={s.id} value={s.id} disabled={s.has_draft}>#{s.seq} {s.excerpt}{s.has_draft?'（已有草稿）':''}</option>)}</select></label>}
+    {eligible&&cursor!==null&&<button disabled={busy||active(run)} onClick={()=>void action(()=>loadSources(cursor))}>加载更早来源</button>}
     {!eligible&&<p className="muted">需要当前角色绑定并启用真实模型。</p>}
     {run&&<p className="draft-status" role="status">最近任务：{statusText[run.status]}{run.error_code?' · '+run.error_code:''}{run.status==='completed'?' · '+({created:'已生成待审核草稿',no_candidate:'没有适合的记忆',duplicate:'内容或来源重复，未新增'}[run.draft.outcome??'']??'已结束'):''}</p>}
     {error&&<p className="chat-error" role="alert">{error}</p>}

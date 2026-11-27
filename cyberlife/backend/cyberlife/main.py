@@ -97,6 +97,11 @@ class MessageDraft(StrictModel):
     context_approval: str | None = Field(default=None,pattern="^[0-9a-f]{64}$")
 
 
+class DraftRequest(StrictModel):
+    kind: Literal["memory","diary"]
+    request_key: UUID
+    approval_token: str | None = Field(default=None,pattern="^[0-9a-f]{64}$")
+
 class RetryDraft(StrictModel):
     client_request_id: UUID
     approved_model_id: str | None = None
@@ -236,7 +241,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/health")
     async def health(request:Request):
-        return {"version":__version__,"readiness":"ready","db_schema":6,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True}
+        return {"version":__version__,"readiness":"ready","db_schema":7,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True}
 
     @app.get(prefix+"/session")
     async def session(request:Request):
@@ -350,7 +355,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     async def conversation_detail(cid:UUID,svc:Auth):
         row=svc.conversation(str(cid))
         row["member_ids"]=[m["character_id"] for m in svc.members(str(cid))]
-        latest=svc.db.one("SELECT * FROM runs WHERE conversation_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1",(str(cid),))
+        latest=svc.db.one("SELECT * FROM runs WHERE conversation_id=? AND NOT EXISTS(SELECT 1 FROM draft_jobs d WHERE d.run_id=runs.id) ORDER BY created_at DESC,rowid DESC LIMIT 1",(str(cid),))
         row["latest_run"]=svc.run_view(latest)
         return row
 
@@ -397,6 +402,18 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     async def delete_diary(cid:UUID,rid:UUID,did:UUID,body:Archive,svc:Auth):
         svc.delete_diary(str(cid),str(rid),str(did),body.expected_revision)
         return {"deleted":True}
+
+    @app.get(prefix+"/conversations/{cid}/drafts")
+    async def latest_draft(cid:UUID,kind:Literal["memory","diary"],svc:Auth):
+        return {"run":svc.latest_draft(str(cid),kind)}
+
+    @app.post(prefix+"/conversations/{cid}/drafts/preview")
+    async def preview_draft(cid:UUID,body:DraftRequest,svc:Auth):
+        return svc.draft_preview(str(cid),body.kind,str(body.request_key))
+
+    @app.post(prefix+"/conversations/{cid}/drafts",status_code=202)
+    async def start_draft(cid:UUID,body:DraftRequest,svc:Auth):
+        return svc.start_draft(str(cid),body.kind,str(body.request_key),body.approval_token)
 
     @app.get(prefix+"/conversations/{cid}/memories")
     async def memories(cid:UUID,svc:Auth):

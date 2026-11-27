@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from 'react'
 import {api,errorText} from '../api/client'
-import type {Character,Conversation} from '../types'
+import type {Character,Conversation,ModelProfile} from '../types'
+import {DraftPanel} from './DraftPanel'
 
 type Relation={id:string;target:string;label:string;affinity:number;note:string;enabled:number;revision:number}
 type Diary={id:string;title:string;content:string;status:'pending'|'approved'|'rejected';source_message_id:string|null;revision:number;updated_at:string}
@@ -8,7 +9,7 @@ type Social={relations:Relation[];diaries:Diary[]}
 const statusNames={pending:'待审核',approved:'已批准',rejected:'已拒绝'}
 const blankRelation={label:'朋友',affinity:50,note:'',enabled:true}
 const blankDiary={title:'',content:'',status:'pending' as Diary['status']}
-export function SocialPage({conversations,roles,initial}:{conversations:Conversation[];roles:Character[];initial:string}){
+export function SocialPage({conversations,roles,models,initial,onUsage}:{conversations:Conversation[];roles:Character[];models:ModelProfile[];initial:string;onUsage:()=>void}){
   const [cid,setCid]=useState(conversations.some(c=>c.id===initial)?initial:conversations[0]?.id??'')
   const [rid,setRid]=useState('')
   const conv=conversations.find(c=>c.id===cid)
@@ -22,10 +23,10 @@ export function SocialPage({conversations,roles,initial}:{conversations:Conversa
       <label>角色<select aria-label="关系日记角色" disabled={locked} value={role?.id??''} onChange={e=>setRid(e.target.value)}>{members.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
       <p className="muted">每个会话及角色独立保存，关系是虚构设定，不代表真实情感；日记仅供本地查看；外部私聊可逐次确认关系设定后使用。</p>
     </section>
-    {role&&conv?<SocialEditor key={conv.id+':'+role.id} cid={conv.id} role={role} members={members} onLock={setLocked}/>:<p className="muted">请先建立包含可用角色的会话。</p>}
+    {role&&conv?<SocialEditor key={conv.id+':'+role.id} cid={conv.id} role={role} members={members} privateChat={conv.kind==='private'} eligible={!!role.enabled&&models.some(m=>m.id===role.model_profile_id&&m.enabled&&m.provider==='openai_compatible')} onUsage={onUsage} onLock={setLocked}/>:<p className="muted">请先建立包含可用角色的会话。</p>}
   </section>
 }
-function SocialEditor({cid,role,members,onLock}:{cid:string;role:Character;members:Character[];onLock:(v:boolean)=>void}){
+function SocialEditor({cid,role,members,privateChat,eligible,onUsage,onLock}:{cid:string;role:Character;members:Character[];privateChat:boolean;eligible:boolean;onUsage:()=>void;onLock:(v:boolean)=>void}){
   const root='/conversations/'+cid+'/social/'+role.id
   const targets=[{id:'user',name:'我（用户）'},...members.filter(r=>r.id!==role.id)]
   const [data,setData]=useState<Social>({relations:[],diaries:[]})
@@ -88,8 +89,9 @@ function SocialEditor({cid,role,members,onLock}:{cid:string;role:Character;membe
     </section>
     <section className="detail-card memory-controls">
       <h2>{role.name} 的日记</h2>
-      <p className="muted">手动写作或从该角色最近一次已保存的回复生成摘录候选。不调用 AI，不自动加入长期记忆。</p>
+      <p className="muted">手动写作或从该角色最近一次已保存的回复生成摘录候选。本地摘录不调用 AI；外部私聊可单次确认 AI 生成，不自动加入长期记忆。</p>
       <div className="role-actions"><button className="primary" disabled={busy||!loaded} onClick={()=>editDiary(null)}>新增日记</button><button className="secondary" disabled={busy||!loaded} onClick={()=>void action(async()=>{const r=await api<{item:Diary|null}>(root+'/diaries/extract',{method:'POST',body:{}});if(r.item){const item=r.item;setData(old=>({...old,diaries:[item,...old.diaries]}));setNotice('已生成待审核日记摘录')}else setNotice('暂无新的角色回复可摘录')})}>从回复摘录</button></div>
+      {privateChat&&<DraftPanel cid={cid} kind="diary" eligible={eligible} disabled={busy||!loaded||editing!==undefined} onComplete={()=>{onUsage();void action(async()=>{const r=await api<Social>(root);setData(old=>({...old,diaries:r.diaries}))})}}/>}
       {data.diaries.length===0&&<p className="muted">暂无日记。</p>}
       {data.diaries.map(d=><article className="diary-card detail-card" key={d.id}><div className="tags"><span>{statusNames[d.status]}</span><span>{d.source_message_id?'回复摘录':'手动记录'}</span></div><h3>{d.title}</h3><p className="memory-content">{d.content}</p><p className="muted">{new Date(d.updated_at).toLocaleString('zh-CN')}</p>{d.source_message_id&&<p className="muted">来源消息：{d.source_message_id}</p>}<div className="role-actions">{d.status==='pending'&&<><button disabled={busy} onClick={()=>review(d,'approved')}>批准日记</button><button disabled={busy} onClick={()=>review(d,'rejected')}>拒绝日记</button></>}<button disabled={busy} onClick={()=>editDiary(d)}>编辑日记</button><button disabled={busy} onClick={()=>{if(window.confirm('删除日记？原聊天记录和备份不会删除。'))void action(async()=>{await api(root+'/diaries/'+d.id,{method:'DELETE',body:{expected_revision:d.revision}});setData(old=>({...old,diaries:old.diaries.filter(x=>x.id!==d.id)}))})}}>删除日记</button></div></article>)}
     </section>

@@ -1,9 +1,10 @@
 import {useEffect,useRef,useState} from 'react'
 import {api,errorText} from '../api/client'
-import type {Conversation,Character} from '../types'
+import type {Conversation,Character,ModelProfile} from '../types'
+import {DraftPanel} from './DraftPanel'
 type Memory={id:string;content:string;status:'pending'|'approved'|'rejected';revision:number;character_id:string|null;source_message_id:string|null;anchor_seq:number;updated_at:string}
 const labels={pending:'待审核',approved:'已启用',rejected:'已拒绝'}
-export function Memories({conversations,roles,initial}:{conversations:Conversation[];roles:Character[];initial:string}){
+export function Memories({conversations,roles,models,initial,onUsage}:{conversations:Conversation[];roles:Character[];models:ModelProfile[];initial:string;onUsage:()=>void}){
   const [cid,setCid]=useState(conversations.some(c=>c.id===initial)?initial:conversations[0]?.id??'')
   const [items,setItems]=useState<Memory[]>([])
   const [query,setQuery]=useState('')
@@ -17,6 +18,8 @@ export function Memories({conversations,roles,initial}:{conversations:Conversati
   const pending=useRef(false)
   const root='/conversations/'+cid+'/memories'
   const conv=conversations.find(c=>c.id===cid)
+  const role=roles.find(r=>r.id===conv?.member_ids[0])
+  const eligible=!!role?.enabled&&!role.archived_at&&models.some(m=>m.id===role.model_profile_id&&m.enabled&&m.provider==='openai_compatible')
   useEffect(()=>{
     const c=new AbortController()
     setItems([]);setError('');setNotice('');setEditing(undefined)
@@ -57,6 +60,7 @@ export function Memories({conversations,roles,initial}:{conversations:Conversati
       <div className="memory-filter"><input aria-label="搜索记忆" placeholder="搜索记忆" value={query} onChange={e=>setQuery(e.target.value)}/><select aria-label="记忆状态" value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">全部</option><option value="pending">待审核</option><option value="approved">已启用</option><option value="rejected">已拒绝</option></select><button className="secondary" disabled={busy||!cid} onClick={()=>void action(async()=>{const r=await api<{items:Memory[]}>(root+'/extract',{method:'POST',body:{}});setItems(old=>[...r.items.reverse(),...old]);setNotice('新增 '+r.items.length+' 条待审核候选')})}>从聊天提炼</button></div>
       <p className="muted">本地规则从最近50条用户消息摘取偏好、习惯等候选，不调用 AI。批准后才参与检索。外部私聊需在聊天顶部勾选使用长期记忆与关系。爱好、习惯等常见问法支持本地类别匹配；不跨会话读取。</p>
     </section>
+    {conv?.kind==='private'&&<DraftPanel key={cid} cid={cid} kind="memory" eligible={eligible} disabled={busy||editing!==undefined} onComplete={()=>{onUsage();void action(async()=>{setItems((await api<{items:Memory[]}>(root)).items)})}}/>}
     {notice&&<p role="status">{notice}</p>}{error&&<p role="alert" className="chat-error">{error}</p>}
     <div className="memory-cards">{shown.map(m=><article className="detail-card memory-card" key={m.id}><div className="tags"><span>{labels[m.status]}</span><span>{m.source_message_id?'聊天提炼':'手动添加'}</span></div><p className="memory-content">{m.content}</p>{m.source_message_id&&<p className="muted" title={m.source_message_id}>来源：消息 #{m.anchor_seq} · {m.source_message_id}</p>}<p className="muted">更新：{new Date(m.updated_at).toLocaleString('zh-CN')}</p><div className="role-actions">{m.status==='pending'&&<><button disabled={busy} onClick={()=>change(m,'approved')}>批准</button><button disabled={busy} onClick={()=>change(m,'rejected')}>拒绝</button></>}<button disabled={busy} onClick={()=>edit(m)}>编辑</button><button disabled={busy} onClick={()=>remove(m)}>删除</button></div></article>)}</div>
     {!shown.length&&<p className="muted">暂无符合条件的记忆。</p>}

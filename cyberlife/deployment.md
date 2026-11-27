@@ -51,3 +51,5 @@ CL-303A 输出 dist-v6-providers，版本0.3.1；构建信息 2026-11-27T06:46:4
 CL-304A 版本0.3.2，输出 dist-v6-context，构建时间2026-11-27T07:29:23.458Z；schema v6 不变，正常重启加载新版。已有 DPAPI 密钥及会话保持兼容；未读取或修改正式库。
 
 v0.3.3 使用 dist-v6-context-fix，schema v6 不变。普通启动发现已运行不同版本不再打开旧服务，提示 Restart-CyberLife.bat；不自动停止。网页检查版本及能力，重启后旧页面需刷新。
+
+CL-304B1 v0.3.4 输出 dist-v7-drafts，构建 UTC 2026-11-27T08:26:50.836Z；首次启动 schema v6→v7 自动一致备份 backups/schema-v6-*.sqlite3。旧版不读 v7，回退必须先停止、保留新库及新增数据，再恢复兼容备份。用户正常执行 Restart-CyberLife.bat 并刷新旧页面。

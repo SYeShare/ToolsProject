@@ -19,6 +19,7 @@
 /frontend/dist-v6-providers/
 /frontend/dist-v6-context/
 /frontend/dist-v6-context-fix/
+/frontend/dist-v7-drafts/
 instance.identity
 instance.lock
 /frontend/logs/

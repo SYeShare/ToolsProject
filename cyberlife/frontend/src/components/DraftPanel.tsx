@@ -1,0 +1,95 @@
+import {useEffect,useRef,useState} from 'react'
+import {api,errorText,ApiError} from '../api/client'
+import {active,statusText} from '../types'
+import type {Run} from '../types'
+
+type Kind='memory'|'diary'
+type DraftRun=Run&{draft:{kind:Kind;outcome:string|null;result_id:string|null}}
+type Preview={approval_token:string;kind:Kind;source_text:string;source_seq:number;truncated:boolean;instruction:string;base_url:string;model_name:string;max_output_tokens:number}
+type Review={request_key:string;preview:Preview}
+export function DraftPanel({cid,kind,eligible,disabled,onComplete}:{cid:string;kind:Kind;eligible:boolean;disabled?:boolean;onComplete:()=>void}){
+  const root='/conversations/'+cid+'/drafts'
+  const [run,setRun]=useState<DraftRun|null>(null)
+  const [review,setReview]=useState<Review|null>(null)
+  const [uncertain,setUncertain]=useState<Review|null>(null)
+  const [busy,setBusy]=useState(false)
+  const [loaded,setLoaded]=useState(false)
+  const [error,setError]=useState('')
+  const lock=useRef(false)
+  const mounted=useRef(true)
+  const completed=useRef('')
+  const callback=useRef(onComplete)
+  callback.current=onComplete
+  function update(r:DraftRun|null){
+    if(!mounted.current)return
+    setRun(r)
+    if(r&&!active(r)&&completed.current!==r.id){
+      completed.current=r.id
+      callback.current()
+    }
+  }
+  async function sync(){
+    const r=await api<{run:DraftRun|null}>(root+'?kind='+kind)
+    if(mounted.current){update(r.run);setLoaded(true)}
+  }
+  useEffect(()=>{
+    mounted.current=true
+    void sync().catch(e=>{if(mounted.current)setError(errorText(e))})
+    return()=>{mounted.current=false}
+  },[root,kind])
+  useEffect(()=>{
+    if(!active(run))return
+    let alive=true
+    const id=run!.id
+    let reading=false
+    const timer=setInterval(()=>{
+      if(reading)return
+      reading=true
+      void api<DraftRun>('/runs/'+id).then(r=>{if(alive){update(r);setError('')}}).catch(e=>{if(alive)setError(errorText(e))}).finally(()=>{reading=false})
+    },700)
+    return()=>{alive=false;clearInterval(timer)}
+  },[run?.id,run?.status])
+  async function action(fn:()=>Promise<void>){
+    if(lock.current)return
+    lock.current=true;setBusy(true);setError('')
+    try{await fn()}catch(e){if(mounted.current)setError(errorText(e))}finally{lock.current=false;if(mounted.current)setBusy(false)}
+  }
+  function preview(){
+    void action(async()=>{
+      const request_key=crypto.randomUUID()
+      const p=await api<Preview>(root+'/preview',{method:'POST',body:{kind,request_key}})
+      if(mounted.current)setReview({request_key,preview:p})
+    })
+  }
+  function start(r:Review){
+    void action(async()=>{
+      try{
+        const result=await api<DraftRun>(root,{method:'POST',body:{kind,request_key:r.request_key,approval_token:r.preview.approval_token}})
+        if(mounted.current){setReview(null);setUncertain(null);update(result)}
+      }catch(e){
+        if(mounted.current){
+          setReview(null)
+          if(!(e instanceof ApiError&&e.status>=400&&e.status<500))setUncertain(r)
+          else setUncertain(null)
+        }
+        throw e
+      }
+    })
+  }
+  return <div className="detail-card draft-panel">
+    <h3>{kind==='memory'?'AI 提炼记忆':'AI 生成日记'}</h3>
+    <p className="muted">仅当前私聊最近一条{kind==='memory'?'用户消息':'角色回复'}。先预览并确认，单次模型请求，生成待审核草稿，不自动启用或写入聊天。</p>
+    {!eligible&&<p className="muted">需要当前角色绑定并启用真实模型。</p>}
+    {run&&<p className="draft-status" role="status">最近任务：{statusText[run.status]}{run.error_code?' · '+run.error_code:''}{run.status==='completed'?' · '+({created:'已生成待审核草稿',no_candidate:'没有适合的记忆',duplicate:'内容或来源重复，未新增'}[run.draft.outcome??'']??'已结束'):''}</p>}
+    {error&&<p className="chat-error" role="alert">{error}</p>}
+    <div className="role-actions">
+      <button className="secondary" disabled={!loaded||!eligible||disabled||busy||active(run)||!!review||!!uncertain} onClick={preview}>{kind==='memory'?'AI 提炼记忆':'AI 生成日记'}</button>
+      {active(run)&&<button disabled={busy} onClick={()=>void action(async()=>{update(await api<DraftRun>('/runs/'+run!.id+'/cancel',{method:'POST',body:{}}))})}>停止生成</button>}
+      <button disabled={busy} onClick={()=>void action(sync)}>刷新任务</button>
+      {uncertain&&<button disabled={busy} onClick={()=>start(uncertain)}>确认同一请求状态</button>}
+      {uncertain&&<button disabled={busy} onClick={()=>void action(async()=>{if(window.confirm('放弃待确认请求键？先查询现有任务，不会自动重发。')){await sync();setUncertain(null)}})}>放弃重试键</button>}
+    </div>
+    {uncertain&&<p className="muted">提交结果未知，确认同一请求使用原幂等键，不会重复已受理的调用。</p>}
+    {review&&<div className="modal-backdrop"><section className="modal" role="dialog" aria-modal="true" aria-label="AI 草稿确认"><h2>确认 AI 草稿生成</h2><p>目标：{review.preview.base_url} · {review.preview.model_name}</p><p className="muted">单次请求，最多 {review.preview.max_output_tokens} 输出 Token，可能计费；HTTP 明文风险适用于 HTTP 网关。来源消息 #{review.preview.source_seq}{review.preview.truncated?'（仅发送以下截断片段）':''}：</p><pre className="context-preview draft-source">{review.preview.source_text}</pre><p className="muted">{review.preview.instruction}</p><div className="modal-actions"><button disabled={busy} onClick={()=>setReview(null)}>取消</button><button className="primary" disabled={busy} onClick={()=>start(review)}>确认生成草稿</button></div></section></div>}
+  </div>
+}

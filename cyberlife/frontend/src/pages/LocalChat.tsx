@@ -94,6 +94,24 @@ export function LocalChat({conversation,role,roles,model,groupReady,groupExterna
     finally{if(!c.signal.aborted)setWorking(false)}
   },[root,loadHistory,onUsage,setCurrent,subscribe])
   useEffect(()=>{void synchronize();return()=>{lifecycle.current?.abort();stream.current?.abort();revision.current++;onNavLock(false)}},[synchronize,onNavLock])
+  // Scheduled local texts do not have run/SSE events. Poll only new texts, preserving older pages.
+  const lastSeq=useRef(0)
+  useEffect(()=>{lastSeq.current=messages.length?messages[messages.length-1].seq:0},[messages])
+  useEffect(()=>{
+    if(!ready||group||active(run))return
+    const c=new AbortController()
+    let reading=false
+    const timer=setInterval(async()=>{
+      if(reading||busyRef.current||pendingRef.current)return
+      reading=true
+      const version=revision.current
+      try{
+        const r=await api<{items:Message[]}>(root+'/scheduled-messages?after_seq='+lastSeq.current,{signal:c.signal})
+        if(!c.signal.aborted&&!busyRef.current&&version===revision.current&&r.items.length)setMessages(old=>[...old,...r.items.filter(m=>!old.some(x=>x.id===m.id))].sort((a,b)=>a.seq-b.seq))
+      }catch{}finally{reading=false}
+    },2000)
+    return()=>{c.abort();clearInterval(timer)}
+  },[ready,group,run?.status,root])
   // Publish live state to the right-hand panel without issuing another request.
   useEffect(()=>{onRun(run)},[run,onRun])
   async function dispatch(operation:Pending){

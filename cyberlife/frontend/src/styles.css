@@ -238,3 +238,4 @@ nav {display:flex;flex-direction:column;gap:2px;overflow:auto;min-height:0;scrol
 .draft-panel{display:grid;gap:8px;margin-top:12px;overflow-wrap:anywhere}
 .draft-panel h3{font-size:14px;color:#51449a}
 .draft-status{font-size:12px;color:#51449a}
+.task-overview{margin-bottom:16px}.task-history{margin-top:20px}.task-occurrence{border-bottom:1px solid var(--border);padding:10px 0;font-size:13px}.task-occurrence>span{margin-left:12px;color:#51449a}.task-card p{max-height:none}.task-card{min-width:0}.task-grid{margin-bottom:16px}

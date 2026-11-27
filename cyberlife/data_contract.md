@@ -2,7 +2,9 @@
 
 状态：草案 v0.1 | CL-001 | 2026-11-26。字段为拟定稳定英文 key。业务时间 UTC ISO8601，显示按用户时区。ID 使用 UUID 字符串。所有表默认单本地 owner，仍保留 owner_id 作为授权边界。
 
-## 1. SQLite schema（设计草案，当前实现 v7）
+## 1. SQLite schema（设计草案，当前实现 v8）
+
+CL-401A：新增 scheduled_jobs（id、owner_id、conversation_id、character_id、title、content、kind greeting/reminder、frequency daily/once、local_date、clock HH:mm、offset_minutes、quiet_start/end、enabled、next_due_at UTC、revision、created_at/updated_at/archived_at）；scheduled_occurrences（job_id+scheduled_at 唯一、recorded_at、character_id、conversation_id、title 快照、status sent/skipped、reason、message_id）；scheduler_state 单行 paused，原全局暂停跨重启恢复。GET /scheduled-jobs 返回 items/history（最近100条）及 global_daily_limit=10 / role_daily_limit=3；POST 同路径 {id UUID,config} 幂等创建，PATCH /{id} {expected_revision,config}，DELETE /{id} revision 归档。GET /conversations/{cid}/scheduled-messages?after_seq=0 返回至多100条新增定时消息。定时文本 sender_kind=character、run_id=null，不插入 run、turn、usage；与 occurrence 及下一次触发同事务。任务一次/角色三次/全局十次每UTC日；启动过期合并跳过，运行延迟>60秒跳过；安静、暂停、忙、角色不可用、限额均不补发。v7→v8 自动备份。
 
 CL-304B2b 无 schema 变更。草稿预览/提交新增互斥 source_ids:UUID[]（2至5条不同来源，仅 memory）；source_id 单条契约保持。批量预览 source_ids、source_text（完整 [{seq,content}] JSON，最多6000 UTF-8字节）、source_seq（第一条）、truncated=false、instruction、目标模型及 max_output_tokens。HMAC 绑定有序来源、摘要、角色/模型版本及请求键；turn.draft_guard 保存来源 ID 列表和摘要，运行前校验。模型输出必须为每个来源序号恰好一项的 [{seq,content:string|null}]，不允许其他字段、未知或重复序号；内容1至1000字符，null 无候选。事务写入每条来源的待审核记忆，规范化重复跳过；无效整批回滚。turn 快照 draft_result 保存 results（source_id/source_seq/outcome/result_id）及 created_count，run_view.draft 返回该摘要；draft_jobs.result_id 兼容保留首个新增 ID。未新增历史消息或表。
 

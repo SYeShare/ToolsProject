@@ -34,7 +34,7 @@ class ChatService:
         self.slots = asyncio.Semaphore(settings.max_parallel_runs)
         self.tasks = {}
         self.closing = False
-        self.paused = False
+        self.paused = bool(store.one("SELECT paused FROM scheduler_state WHERE id=1")["paused"])
         self.storage_fault = False
         self.executing = set()
         self.approval_key = secrets.token_bytes(32)
@@ -467,7 +467,7 @@ class ChatService:
         if kind=="memory":
             sql+=" AND sender_kind='user'"
         else:
-            sql+=" AND sender_kind='character' AND character_id=?"
+            sql+=" AND sender_kind='character' AND character_id=? AND run_id IS NOT NULL"
             args.append(ch["id"])
         if source_id:
             sql+=" AND id=?"
@@ -502,7 +502,7 @@ class ChatService:
         if kind=='memory':
             sql+=" AND sender_kind='user'"
         else:
-            sql+=" AND sender_kind='character' AND character_id=?"
+            sql+=" AND sender_kind='character' AND character_id=? AND run_id IS NOT NULL"
             args.append(snap['character']['id'])
         rows=self.db.all(sql+' ORDER BY seq DESC LIMIT 31',tuple(args))
         return {'items':[{'id':m['id'],'seq':m['seq'],'excerpt':m['content'][:100],'has_draft':bool(self.draft_exists(cid,kind,snap,m))} for m in rows[:30]],'next_cursor':rows[29]['seq'] if len(rows)>30 else None}

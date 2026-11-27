@@ -2,6 +2,7 @@ from contextlib import asynccontextmanager, contextmanager
 import asyncio
 import secrets
 import sqlite3
+from datetime import date
 from pathlib import Path
 from typing import Annotated, Literal
 from uuid import UUID
@@ -14,6 +15,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .config import Settings
 from .storage import Store, OWNER, TERMINAL, uid, encode, now
 from .service import ChatService, Problem
+from .scheduler import Scheduler
 from .gateway import normalize_model_url, valid_ref, GatewayError
 from .presets import PRESETS
 from .lifecycle import IDENTITY, proof
@@ -74,6 +76,37 @@ class CharacterPatch(StrictModel):
 class Archive(StrictModel):
     expected_revision: int=Field(ge=1)
 
+
+class JobConfig(StrictModel):
+    conversation_id: UUID
+    title: str=Field(min_length=1,max_length=80)
+    content: str=Field(min_length=1,max_length=500)
+    kind: Literal["greeting","reminder"]="greeting"
+    frequency: Literal["daily","once"]="daily"
+    local_date: date | None=None
+    clock: str=Field(pattern="^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
+    offset_minutes: int=Field(default=480,ge=-720,le=840,strict=True)
+    quiet_start: str=Field(default="22:00",pattern="^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
+    quiet_end: str=Field(default="08:00",pattern="^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
+    enabled: bool=False
+
+    @model_validator(mode="after")
+    def check(self):
+        if not self.title.strip() or not self.content.strip() or (self.frequency=="once" and self.local_date is None):
+            raise ValueError("Invalid job")
+        if self.local_date and not 2000<=self.local_date.year<=2099:
+            raise ValueError("Invalid date")
+        if self.frequency=="daily":
+            self.local_date=None
+        return self
+
+class JobCreate(StrictModel):
+    id: UUID
+    config: JobConfig
+
+class JobPatch(StrictModel):
+    expected_revision: int=Field(ge=1)
+    config: JobConfig
 
 class ConversationDraft(StrictModel):
     kind: Literal["private","group"]="private"
@@ -175,7 +208,7 @@ class StopDraft(StrictModel):
     instance_proof: str | None=Field(default=None,max_length=64)
 
 
-def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callback=None):
+def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callback=None,scheduler_clock=None):
     @asynccontextmanager
     async def lifespan(app):
         cfg=settings or Settings.load()
@@ -184,14 +217,18 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
             try:
                 db.recover()
                 app.state.chat=ChatService(db,cfg,provider,gateway)
+                app.state.scheduler=Scheduler(app.state.chat,scheduler_clock)
                 app.state.token=secrets.token_urlsafe(32)
                 app.state.settings=cfg
                 app.state.instance_key=secrets.token_bytes(32) if stop_callback else None
                 if stop_callback:
                     (cfg.data_dir/IDENTITY).write_bytes(app.state.instance_key)
+                app.state.scheduler.start()
                 yield
             finally:
                 try:
+                    if hasattr(app.state,"scheduler"):
+                        await app.state.scheduler.stop()
                     if hasattr(app.state,"chat"):
                         await app.state.chat.shutdown()
                 finally:
@@ -245,7 +282,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/health")
     async def health(request:Request):
-        return {"version":__version__,"readiness":"ready","db_schema":7,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True}
+        return {"version":__version__,"readiness":"ready","db_schema":8,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True}
 
     @app.get(prefix+"/session")
     async def session(request:Request):
@@ -264,6 +301,8 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.post(prefix+"/runtime/pause")
     async def pause(body:PauseDraft,svc:Auth):
+        with svc.db.tx():
+            svc.db.execute("UPDATE scheduler_state SET paused=? WHERE id=1",(int(body.paused),))
         svc.paused=body.paused
         return {**svc.runtime(),"managed":stop_callback is not None}
 
@@ -276,9 +315,31 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
             if not secrets.compare_digest(body.instance_proof,expected):
                 raise Problem("UNAUTHORIZED","实例身份已变化",403)
         svc.closing=True
+        await request.app.state.scheduler.stop()
         await svc.shutdown()
         asyncio.get_running_loop().call_later(.2,stop_callback)
         return {"stopping":True}
+
+    @app.get(prefix+"/scheduled-jobs")
+    async def scheduled_jobs(request:Request,svc:Auth):
+        return request.app.state.scheduler.list()
+
+    @app.post(prefix+"/scheduled-jobs",status_code=201)
+    async def create_job(body:JobCreate,request:Request,svc:Auth):
+        return request.app.state.scheduler.save(str(body.id),body.config.model_dump(mode="json"))
+
+    @app.patch(prefix+"/scheduled-jobs/{jid}")
+    async def edit_job(jid:UUID,body:JobPatch,request:Request,svc:Auth):
+        return request.app.state.scheduler.save(str(jid),body.config.model_dump(mode="json"),body.expected_revision)
+
+    @app.delete(prefix+"/scheduled-jobs/{jid}")
+    async def delete_job(jid:UUID,body:Archive,request:Request,svc:Auth):
+        return request.app.state.scheduler.remove(str(jid),body.expected_revision)
+
+    @app.get(prefix+"/conversations/{cid}/scheduled-messages")
+    async def scheduled_messages(cid:UUID,svc:Auth,after_seq:int=Query(0,ge=0,le=2**63-1)):
+        svc.conversation(str(cid))
+        return {"items":svc.db.all("SELECT m.* FROM messages m JOIN scheduled_occurrences o ON o.message_id=m.id WHERE m.conversation_id=? AND m.seq>? ORDER BY m.seq LIMIT 100",(str(cid),after_seq))}
 
     @app.get(prefix+"/characters")
     async def characters(svc:Auth,cursor:str="",limit:int=Query(50,ge=1,le=100)):

@@ -72,7 +72,7 @@ class Store:
                           (MOCK,OWNER,"本地 Mock","mock","mock-v1",32768,0.7,2048,1,1))
                 c.execute("PRAGMA user_version=1")
             version = 1
-        elif version not in (1,2,3,4,5,6,7) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
+        elif version not in (1,2,3,4,5,6,7,8) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
             raise RuntimeError("Unsupported or changed database schema; migration required")
         migration = """CREATE TABLE model_profiles_v2(id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES owners(id), label TEXT NOT NULL, provider TEXT NOT NULL CHECK(provider IN ('mock','openai_compatible')), model_name TEXT NOT NULL, context_tokens INTEGER NOT NULL, temperature REAL NOT NULL, max_output_tokens INTEGER NOT NULL, enabled INTEGER NOT NULL, revision INTEGER NOT NULL, base_url TEXT NOT NULL DEFAULT '', secret_ref TEXT NOT NULL DEFAULT '')"""
         checksum2 = hashlib.sha256(migration.encode()).hexdigest()
@@ -122,17 +122,38 @@ class Store:
             self.migrate_v6(migration6,checksum6)
         migration7="CREATE TABLE draft_jobs(run_id TEXT PRIMARY KEY REFERENCES runs(id),conversation_id TEXT NOT NULL REFERENCES conversations(id),kind TEXT NOT NULL CHECK(kind IN ('memory','diary')),request_key TEXT NOT NULL,outcome TEXT,result_id TEXT,UNIQUE(conversation_id,request_key))"
         checksum7=hashlib.sha256(migration7.encode()).hexdigest()
-        if version==7:
+        if version>=7:
             if self.one("SELECT checksum FROM schema_migrations WHERE version=7") != {"checksum":checksum7}:
                 raise RuntimeError("Unsupported schema v7 checksum")
+        else:
+            self.backup(6)
+            with self.tx():
+                c.execute(migration7)
+                if c.execute("PRAGMA foreign_key_check").fetchone():
+                    raise RuntimeError("Migration foreign key check failed")
+                c.execute("INSERT INTO schema_migrations VALUES(7,?,?)",(now(),checksum7))
+                c.execute("PRAGMA user_version=7")
+        migration8=(
+            "CREATE TABLE scheduled_jobs(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL REFERENCES owners(id),conversation_id TEXT NOT NULL REFERENCES conversations(id),character_id TEXT NOT NULL REFERENCES characters(id),title TEXT NOT NULL,content TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN ('greeting','reminder')),frequency TEXT NOT NULL CHECK(frequency IN ('daily','once')),local_date TEXT,clock TEXT NOT NULL,offset_minutes INTEGER NOT NULL,quiet_start TEXT NOT NULL,quiet_end TEXT NOT NULL,enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),next_due_at TEXT,revision INTEGER NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,archived_at TEXT)",
+            "CREATE TABLE scheduled_occurrences(job_id TEXT NOT NULL REFERENCES scheduled_jobs(id),scheduled_at TEXT NOT NULL,recorded_at TEXT NOT NULL,character_id TEXT NOT NULL REFERENCES characters(id),conversation_id TEXT NOT NULL REFERENCES conversations(id),title TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('sent','skipped')),reason TEXT,message_id TEXT REFERENCES messages(id),PRIMARY KEY(job_id,scheduled_at))",
+            "CREATE INDEX scheduled_due ON scheduled_jobs(enabled,next_due_at)",
+            "CREATE INDEX scheduled_history ON scheduled_occurrences(recorded_at)",
+            "CREATE TABLE scheduler_state(id INTEGER PRIMARY KEY CHECK(id=1),paused INTEGER NOT NULL CHECK(paused IN (0,1)))",
+            "INSERT INTO scheduler_state VALUES(1,0)"
+        )
+        checksum8=hashlib.sha256(";".join(migration8).encode()).hexdigest()
+        if version==8:
+            if self.one("SELECT checksum FROM schema_migrations WHERE version=8") != {"checksum":checksum8}:
+                raise RuntimeError("Unsupported schema v8 checksum")
             return
-        self.backup(6)
+        self.backup(7)
         with self.tx():
-            c.execute(migration7)
+            for sql in migration8:
+                c.execute(sql)
             if c.execute("PRAGMA foreign_key_check").fetchone():
                 raise RuntimeError("Migration foreign key check failed")
-            c.execute("INSERT INTO schema_migrations VALUES(7,?,?)",(now(),checksum7))
-            c.execute("PRAGMA user_version=7")
+            c.execute("INSERT INTO schema_migrations VALUES(8,?,?)",(now(),checksum8))
+            c.execute("PRAGMA user_version=8")
 
     def migrate_v6(self,migration6,checksum6):
         c=self.conn

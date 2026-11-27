@@ -18,6 +18,7 @@
 /frontend/dist-v5-social/
 /frontend/dist-v6-providers/
 /frontend/dist-v6-context/
+/frontend/dist-v6-context-fix/
 instance.identity
 instance.lock
 /frontend/logs/

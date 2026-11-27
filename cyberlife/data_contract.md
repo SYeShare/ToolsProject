@@ -121,3 +121,5 @@ external_posting = false
 ## 5. 迁移、备份与恢复
 
 SQLite 启动检查 schema_version；迁移前以 SQLite backup API 生成一致备份（不能直接复制活动 WAL 主文件），迁移与版本写入同一事务，失败回滚并进入只读/维护提示。未知更高版本拒绝写入，旧数据不覆盖。备份包含 DB、必要头像/配置，排除凭据；恢复前验证 schema/文件 hash、路径安全、临时目录空间，关闭写入并保留恢复前备份；导入不得接受绝对路径、..、符号链接逃逸或超额附件。用户需知晓 SQLite 默认非加密，后续若需要磁盘级保密再评估 SQLCipher 或 OS 加密。
+
+v0.3.3：health 增加 private_context；私聊预览新增 memory_count / relation_included，运行快照增加 context_memory_count / context_relation_included（已批准资料计数，仅完成态显示发送结果）。已批准记忆规范化重复返回 DUPLICATE_MEMORY。无 schema 变更。

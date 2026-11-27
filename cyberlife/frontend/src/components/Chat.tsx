@@ -32,6 +32,7 @@ export function Chat(p:Props){
         {p.onExport&&<button className="icon-button" title="导出历史" aria-label="导出历史" onClick={p.onExport}><Download size={18}/></button>}
       </div>
       <div className="chat-subtitle">{p.demo?'界面演示 · 对话为本地示例，不使用模型、不写数据库':group?(p.external?'多模型群聊 · 外部发言前确认 · 有限轮次':'本地 Mock 群聊 · 有限轮次 · 历史保存于本机'):p.external?'外部模型私聊 · 发送前确认数据范围':'本地 Mock 私聊 · 历史保存于本机'}{p.onTurns&&<label className="turn-setting">回复轮次 <select value={p.maxTurns??3} disabled={running||p.busy||p.pending} onChange={e=>p.onTurns?.(Number(e.target.value))}>{Array.from({length:10},(_,i)=><option key={i+1}>{i+1}</option>)}</select></label>}</div>
+      {!p.demo&&<div className="context-toolbar">{p.useContext!==undefined?<label className="context-toggle"><input type="checkbox" checked={p.useContext} disabled={p.busy||running||p.pending} onChange={e=>p.onUseContext?.(e.target.checked)}/>使用长期记忆与关系（发送前预览）</label>:<span>{group?(p.external?'混合/外部群聊暂不注入长期记忆':'Mock 群聊自动检索本群记忆'):'Mock 私聊自动检索本会话记忆'}</span>}</div>}
     </div>
     <div className="message-area" ref={viewport} onScroll={()=>{const el=viewport.current!;follow.current=el.scrollHeight-el.scrollTop-el.clientHeight<100;if(follow.current)setNewBelow(false)}}>
       {p.hasOlder&&<button className="older" disabled={p.busy} onClick={()=>{prepend.current=viewport.current?viewport.current.scrollHeight-viewport.current.scrollTop:null;p.onOlder?.()}}><ChevronUp size={15}/>加载更早消息</button>}
@@ -41,11 +42,10 @@ export function Chat(p:Props){
         <div className="message-body"><div className="message-meta"><strong>{m.display_name_snapshot}</strong>{m.sender_kind==='character'&&<span className="ai-badge">AI</span>}<time>{time(m.created_at)}</time></div><div className="bubble">{m.content}</div></div>
       </div>)}
       {running&&(p.run?.status==='queued'||p.run?.completed_turns===undefined||p.run.current_turn>p.run.completed_turns)&&<div className="message ai-message"><Avatar role={p.speaker??members[0]}/><div className="message-body"><div className="message-meta"><strong>{p.speaker?.name??members[0]?.name??'角色'}</strong><span className="ai-badge">AI</span></div><div className="bubble typing">{p.partial||<><span className="typing-dots"><i/><i/><i/></span>{p.run?.status==='queued'?'等待运行…':'正在输入…'}</>}</div></div></div>}
-      {p.run&&!running&&<div className="run-note">{p.run.status==='completed'?'本轮交流结束':p.run.status==='cancelled'?'已停止 · 未完成回复不会保存':p.run.status==='interrupted'?'运行已中断':'运行失败'}{p.run.error_code&&p.run.status!=='cancelled'?' · '+p.run.error_code:''}</div>}
+      {p.run&&!running&&<div className="run-note">{p.run.status==='completed'?'本轮交流结束':p.run.status==='cancelled'?'已停止 · 未完成回复不会保存':p.run.status==='interrupted'?'运行已中断':'运行失败'}{p.run.error_code&&p.run.status!=='cancelled'?' · '+p.run.error_code:''}{p.run.status==='completed'&&p.run.context_memory_count!==undefined?' · 已发送记忆 '+p.run.context_memory_count+' 条'+(p.run.context_relation_included?'、关系设定':''):''}</div>}
     </div>
     {newBelow&&<button className="jump" onClick={()=>{follow.current=true;const el=viewport.current;if(el)el.scrollTop=el.scrollHeight;setNewBelow(false)}}><ArrowDown size={14}/>最新消息</button>}
     {p.error&&<div className="chat-error" role="alert"><span>{p.error}</span>{p.onReconnect&&<button onClick={p.onReconnect} disabled={p.busy}><RefreshCw size={14}/>重新同步</button>}</div>}
-    {p.useContext!==undefined&&<label className="context-toggle"><input type="checkbox" checked={p.useContext} disabled={p.busy||running||p.pending} onChange={e=>p.onUseContext?.(e.target.checked)}/>本次使用长期记忆与关系（发送前确认资料）</label>}
     <div className="composer">
       <div className="mention-wrap"><button className="icon-button mention-button" title={group?'指定首位发言者':'私聊无需 @'} disabled={!group||!p.onMention||running||p.busy||p.pending} onClick={()=>setMentionOpen(v=>!v)}><AtSign size={20}/></button>
         {mentionOpen&&group&&<div className="mention-menu"><button onClick={()=>{p.onMention?.('');setMentionOpen(false)}}>自动轮转</button>{members.map(r=><button key={r.id} onClick={()=>{p.onMention?.(r.id);setMentionOpen(false)}}>{r.name}</button>)}</div>}

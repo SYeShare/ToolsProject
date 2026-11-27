@@ -122,3 +122,16 @@ def test_context_counted_in_budget(tmp_path):
         failed,_=finish(c,submit(c,cid,{**data,"context_approval":p["context_approval"]}))
         assert failed["error_code"]=="BUDGET_EXCEEDED"
         assert not calls
+
+def test_broad_preference_query_and_duplicate_guard(tmp_path):
+    calls=[]
+    with client(tmp_path,lambda req:(calls.append(json.loads(req.content)) or response("fake"))) as c:
+        cid,a,b,m=setup(c)
+        add_memory(c,cid,"我喜欢羽毛球")
+        assert c.post(root(cid)+"/memories",json={"content":"我喜欢 羽毛球。"}).status_code==409
+        data=body(m,content="你还记得我的爱好吗？")
+        p=preview(c,cid,data)
+        assert p["memory_count"]==1 and "羽毛球" in p["context_text"]
+        done,_=finish(c,submit(c,cid,{**data,"context_approval":p["context_approval"]}))
+        assert done["status"]=="completed" and done["context_memory_count"]==1
+        assert "羽毛球" in calls[0]["messages"][0]["content"]

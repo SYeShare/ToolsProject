@@ -232,5 +232,6 @@ nav {display:flex;flex-direction:column;gap:2px;overflow:auto;min-height:0;scrol
 .social-page>.detail-card{margin-bottom:12px}
 .diary-card{overflow-wrap:anywhere}
 .social-page textarea{min-height:72px;resize:vertical}
-.context-toggle{display:flex;align-items:center;gap:8px;padding:8px 16px;color:var(--muted,#77778e);font-size:12px;flex-shrink:0}
+.context-toolbar{margin-top:8px;padding:7px 10px;background:#f1edff;border:1px solid #ded7f7;border-radius:8px;color:#54458f;font-size:12px;flex-shrink:0}
+.context-toggle{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;cursor:pointer}
 .context-preview{white-space:pre-wrap;overflow-wrap:anywhere;max-height:45vh;overflow:auto;background:#f5f3fc;border-radius:8px;padding:12px;font:inherit;line-height:1.6;user-select:text}

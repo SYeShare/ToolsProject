@@ -1,5 +1,6 @@
 import type {Page,StreamEvent} from '../types'
 const BASE='/api/v1'
+declare const __CYBERLIFE_BUILD__:{version:string;stage:string;built_at:string;kind:string}
 export class ApiError extends Error {
   constructor(public code:string,message:string,public status:number){super(message)}
 }
@@ -12,6 +13,10 @@ async function checked(res:Response){
 }
 export async function connect(signal?:AbortSignal){
   const health=await checked(await fetch(BASE+'/health',{signal,cache:'no-store'})).then(r=>r.json())
+  if(health.version!==__CYBERLIFE_BUILD__.version||!health.private_context){
+    token=null
+    throw new Error('前后端版本不一致：网页 v'+__CYBERLIFE_BUILD__.version+'，服务 v'+(health.version??'未知')+'。请双击 Restart-CyberLife.bat 后刷新网页（Ctrl+F5）。')
+  }
   const session=await checked(await fetch(BASE+'/session',{signal,cache:'no-store'})).then(r=>r.json())
   if(typeof session.token!=='string'||!session.token||health.provider!=='mock')throw new Error('后端版本或模式不兼容')
   token=session.token

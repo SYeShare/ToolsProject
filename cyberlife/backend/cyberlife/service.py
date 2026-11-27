@@ -8,7 +8,7 @@ from .storage import Store, OWNER, MOCK, ACTIVE, TERMINAL, uid, now, encode
 from .providers import ModelRequest, MockProvider
 from .gateway import OpenAICompatible, GatewayError, allowed_url
 from .credentials import encrypt, decrypt, SecretError
-from .memory import candidate, relevant
+from .memory import candidate, relevant, normalize
 
 
 class Problem(Exception):
@@ -60,6 +60,11 @@ class ChatService:
         turn=self.db.one("SELECT character_id FROM turns WHERE run_id=? AND turn_index=?",(row["id"],row["current_turn"]))
         row["current_character_id"]=turn["character_id"] if turn else None
         row["completed_turns"]=self.db.one("SELECT COUNT(*) AS n FROM turns WHERE run_id=? AND status='completed'",(row["id"],))["n"]
+        context=self.db.one("SELECT model_snapshot_json FROM turns WHERE run_id=? AND turn_index=1",(row["id"],))
+        guard=json.loads(context["model_snapshot_json"]).get("context_guard") if context else None
+        if guard is not None:
+            row["context_memory_count"]=len(guard["memories"])
+            row["context_relation_included"]=guard["relation"] is not None
         return row
 
     def character(self,cid):
@@ -313,7 +318,10 @@ class ChatService:
         text=content.strip()
         if not text or len(text)>1000:
             raise Problem("INVALID_ARGUMENT","记忆正文需要1至1000字符")
-        if len(self.memory_rows(cid))>=500:
+        existing=self.memory_rows(cid)
+        if status=="approved" and any(m["status"]=="approved" and normalize(m["content"])==normalize(text) for m in existing):
+            raise Problem("DUPLICATE_MEMORY","已存在相同的启用记忆",409)
+        if len(existing)>=500:
             raise Problem("INVALID_ARGUMENT","当前会话记忆已达500条")
         mid=uid()
         stamp=now()
@@ -348,6 +356,8 @@ class ChatService:
                 raise Problem("REVISION_CONFLICT","记忆已变化，请刷新",409)
             if not content.strip():
                 raise Problem("INVALID_ARGUMENT","记忆不能为空")
+            if status=="approved" and any(m["id"]!=mid and m["status"]=="approved" and normalize(m["content"])==normalize(content) for m in self.memory_rows(cid)):
+                raise Problem("DUPLICATE_MEMORY","已存在相同的启用记忆",409)
             self.db.execute("UPDATE memories SET content=?,status=?,revision=revision+1,updated_at=? WHERE id=?",(content.strip(),status,now(),mid))
             return self.memory(cid,mid)
 
@@ -426,7 +436,7 @@ class ChatService:
         payload=encode({"cid":cid,"tail":self.next_seq(cid)-1,"snapshot":snap,"operation":operation,"guard":guard})
         token=hmac.new(self.approval_key,payload.encode("utf-8"),hashlib.sha256).hexdigest()
         m=snap["model"]
-        return {"context_approval":token,"context_text":text,"base_url":m["base_url"],
+        return {"context_approval":token,"context_text":text,"memory_count":len(guard["memories"]),"relation_included":guard["relation"] is not None,"base_url":m["base_url"],
                 "model_name":m["model_name"],"model_id":m["id"],"model_revision":m["revision"]}
 
     def approve_context(self,cid,plan,operation,query,token):

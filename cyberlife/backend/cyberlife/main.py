@@ -236,7 +236,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/health")
     async def health(request:Request):
-        return {"version":__version__,"readiness":"ready","db_schema":6,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True}
+        return {"version":__version__,"readiness":"ready","db_schema":6,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True}
 
     @app.get(prefix+"/session")
     async def session(request:Request):

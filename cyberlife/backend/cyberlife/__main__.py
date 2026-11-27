@@ -6,7 +6,8 @@ import webbrowser
 import uvicorn
 from .config import Settings
 from .main import create_app
-from .lifecycle import identify, stop
+from .lifecycle import identify, stop, request
+from . import __version__
 
 def main():
     parser = argparse.ArgumentParser(description="CyberLife local Mock service")
@@ -19,7 +20,7 @@ def main():
     cfg = Settings.load()
     if args.stop:
         return stop(cfg)
-    ui = Path(__file__).resolve().parents[2] / "frontend" / "dist-v6-context" if args.ui else None
+    ui = Path(__file__).resolve().parents[2] / "frontend" / "dist-v6-context-fix" if args.ui else None
     app = create_app(cfg, ui_dir=ui, stop_callback=lambda: setattr(server,"should_exit",True))
     url = f"http://127.0.0.1:{cfg.port}/"
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=cfg.port,
@@ -45,7 +46,12 @@ def main():
         except OSError as exc:
             existing=identify(cfg)
             if args.open_browser and existing and existing.get("ui"):
-                print("CyberLife already running. Opening existing instance; restart to load new code.",flush=True)
+                health=request(cfg.port,"/health")
+                if not health or health.get("version")!=__version__:
+                    running=health.get("version","unknown") if health else "unknown"
+                    print(f"CyberLife version mismatch: running {running}, installed {__version__}. Run Restart-CyberLife.bat to update. No existing process stopped.",flush=True)
+                    return 1
+                print("CyberLife already running. Opening existing instance.",flush=True)
                 webbrowser.open(url+"?mode=local")
                 return 0
             print(f"Cannot bind {url}: {exc}. No existing process will be stopped.", flush=True)

@@ -3,7 +3,7 @@ export type Character = Omit<CharacterDraft,'enabled'> & { id:string; enabled:bo
 export type Conversation = {id:string; title:string; kind:'private'|'group'; member_ids:string[];revision?:number}
 export type Message = {id:string; seq:number; sender_kind:'user'|'character'|'system'; character_id:string|null; display_name_snapshot:string; content:string; created_at:string; run_id?:string|null;turn_index?:number|null}
 export type RunStatus = 'queued'|'running'|'cancel_requested'|'completed'|'cancelled'|'failed'|'interrupted'
-export type Run = {id:string; conversation_id:string; status:RunStatus; max_turns:number; current_turn:number; error_code:string|null; last_seq?:number; trigger_message_id?:string;current_character_id?:string|null;completed_turns?:number}
+export type Run = {id:string; conversation_id:string; status:RunStatus; max_turns:number; current_turn:number; error_code:string|null; last_seq?:number; trigger_message_id?:string;current_character_id?:string|null;completed_turns?:number;context_memory_count?:number;context_relation_included?:boolean}
 export type ConversationDetail = Conversation & {latest_run:Run|null}
 export type Usage = {daily_reserved:number; monthly_reserved:number; daily_limit:number; monthly_limit:number; unit:string; cost:number|null;input_tokens?:number;output_tokens?:number;reported_count?:number}
 export type Page<T,C=string> = {items:T[];next_cursor:C|null}
@@ -16,4 +16,4 @@ export type ModelDraft={label:string;model_name:string;base_url:string;secret_re
 export type ModelProfile=Omit<ModelDraft,'enabled'|'include_usage'>&{id:string;provider:'mock'|'openai_compatible';enabled:boolean|number;include_usage?:boolean|number;revision:number;secret_source?:'env'|'dpapi';credential_status?:'stored'|'available'|'missing'|'none'}
 export type RuntimeState={paused:boolean;closing:boolean;storage_fault:boolean;executing:number;queued:number;max_parallel_runs:number;queue_capacity:number;queue_timeout_sec:number;run_timeout_sec:number;managed:boolean}
 export type GroupPreview={approval_token:string;requires_confirmation:boolean;external_requests:number;max_external_output_tokens:number;turns:{character_id:string;character_name:string;model_id:string;model_label:string;provider:'mock'|'openai_compatible';model_name:string;base_url:string;model_revision:number;history_from_seq:number;max_output_tokens:number}[]}
-export type ContextPreview={context_approval:string;context_text:string;base_url:string;model_name:string;model_id:string;model_revision:number}
+export type ContextPreview={context_approval:string;context_text:string;memory_count:number;relation_included:boolean;base_url:string;model_name:string;model_id:string;model_revision:number}

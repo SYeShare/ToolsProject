@@ -49,3 +49,5 @@ CL-302 输出 dist-v5-social，新增构建元数据 build-info.json（version�
 CL-303A 输出 dist-v6-providers，版本0.3.1；构建信息 2026-11-27T06:46:46.029Z。首次启动 v5→v6 自动生成 backups/schema-v5-*.sqlite3，旧程序不支持 v6，回退先备份新库并恢复兼容旧备份。DPAPI 密文保存在独立表，备份也可能含密文；同机同 Windows 用户可解密，跨机器/账户需重设，不将数据目录纳入发布。局域网白名单仅在用户数据根目录 config.toml 配置，修改需重启；本轮未改正式配置。
 
 CL-304A 版本0.3.2，输出 dist-v6-context，构建时间2026-11-27T07:29:23.458Z；schema v6 不变，正常重启加载新版。已有 DPAPI 密钥及会话保持兼容；未读取或修改正式库。
+
+v0.3.3 使用 dist-v6-context-fix，schema v6 不变。普通启动发现已运行不同版本不再打开旧服务，提示 Restart-CyberLife.bat；不自动停止。网页检查版本及能力，重启后旧页面需刷新。

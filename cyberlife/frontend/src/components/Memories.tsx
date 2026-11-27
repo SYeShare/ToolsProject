@@ -1,0 +1,65 @@
+import {useEffect,useRef,useState} from 'react'
+import {api,errorText} from '../api/client'
+import type {Conversation,Character} from '../types'
+type Memory={id:string;content:string;status:'pending'|'approved'|'rejected';revision:number;character_id:string|null;source_message_id:string|null;anchor_seq:number;updated_at:string}
+const labels={pending:'待审核',approved:'已启用',rejected:'已拒绝'}
+export function Memories({conversations,roles,initial}:{conversations:Conversation[];roles:Character[];initial:string}){
+  const [cid,setCid]=useState(conversations.some(c=>c.id===initial)?initial:conversations[0]?.id??'')
+  const [items,setItems]=useState<Memory[]>([])
+  const [query,setQuery]=useState('')
+  const [filter,setFilter]=useState('all')
+  const [editing,setEditing]=useState<Memory|null|undefined>(undefined)
+  const [content,setContent]=useState('')
+  const [status,setStatus]=useState<Memory['status']>('approved')
+  const [busy,setBusy]=useState(false)
+  const [error,setError]=useState('')
+  const [notice,setNotice]=useState('')
+  const pending=useRef(false)
+  const root='/conversations/'+cid+'/memories'
+  const conv=conversations.find(c=>c.id===cid)
+  useEffect(()=>{
+    const c=new AbortController()
+    setItems([]);setError('');setNotice('');setEditing(undefined)
+    if(!cid)return
+    setBusy(true);pending.current=true
+    void api<{items:Memory[]}>(root,{signal:c.signal}).then(r=>{if(!c.signal.aborted)setItems(r.items)}).catch(e=>{if(!c.signal.aborted)setError(errorText(e))}).finally(()=>{if(!c.signal.aborted){pending.current=false;setBusy(false)}})
+    return()=>c.abort()
+  },[root,cid])
+  async function action(fn:()=>Promise<void>){
+    if(pending.current||!cid)return
+    pending.current=true;setBusy(true);setError('');setNotice('')
+    try{await fn()}catch(e){setError(errorText(e))}finally{pending.current=false;setBusy(false)}
+  }
+  function edit(m:Memory|null){setEditing(m);setContent(m?.content??'');setStatus(m?.status??'approved')}
+  async function save(){
+    if(!content.trim()||editing===undefined)return
+    const m=editing
+    await action(async()=>{
+      if(m&&status==='approved'&&!window.confirm('确认将此记忆用于后续本地对话检索？'))return
+      const result=await api<Memory>(root+(m?'/'+m.id:''),{method:m?'PATCH':'POST',body:m?{content,status,expected_revision:m.revision}:{content}})
+      setItems(old=>[result,...old.filter(x=>x.id!==result.id)]);setEditing(undefined)
+    })
+  }
+  function change(m:Memory,target:Memory['status']){
+    if(target==='approved'&&!window.confirm('批准此候选用于后续本地对话？'))return
+    void action(async()=>{const r=await api<Memory>(root+'/'+m.id,{method:'PATCH',body:{content:m.content,status:target,expected_revision:m.revision}});setItems(old=>old.map(x=>x.id===r.id?r:x))})
+  }
+  function remove(m:Memory){
+    if(!window.confirm('删除记忆？聊天原文和旧备份不会删除；再次提炼可能重新生成。'))return
+    void action(async()=>{await api(root+'/'+m.id,{method:'DELETE',body:{expected_revision:m.revision}});setItems(old=>old.filter(x=>x.id!==m.id))})
+  }
+  const shown=items.filter(m=>(filter==='all'||m.status===filter)&&m.content.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
+  return <section className="page memory-page">
+    <div className="page-heading"><div><h1>长期记忆</h1><p>本地存储 · 会话隔离 · 外部模型不自动读取</p></div><button className="primary" disabled={busy||!cid} onClick={()=>edit(null)}>新增记忆</button></div>
+    <section className="detail-card memory-controls">
+      <label>会话<select value={cid} disabled={busy||editing!==undefined} onChange={e=>setCid(e.target.value)}>{conversations.map(c=><option key={c.id} value={c.id}>{c.kind==='group'?'群聊':'私聊'} · {c.title}</option>)}</select></label>
+      <p className="muted">{conv?.kind==='group'?'仅本群可用；新成员不直接读取加入前记忆。':conv?'仅此私聊及角色 '+(roles.find(r=>r.id===conv.member_ids[0])?.name??'')+' 可用。':'请先创建会话。'}</p>
+      <div className="memory-filter"><input aria-label="搜索记忆" placeholder="搜索记忆" value={query} onChange={e=>setQuery(e.target.value)}/><select aria-label="记忆状态" value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">全部</option><option value="pending">待审核</option><option value="approved">已启用</option><option value="rejected">已拒绝</option></select><button className="secondary" disabled={busy||!cid} onClick={()=>void action(async()=>{const r=await api<{items:Memory[]}>(root+'/extract',{method:'POST',body:{}});setItems(old=>[...r.items.reverse(),...old]);setNotice('新增 '+r.items.length+' 条待审核候选')})}>从聊天提炼</button></div>
+      <p className="muted">本地规则从最近50条用户消息摘取偏好、习惯等候选，不调用 AI。批准后才进入本地关键词检索。</p>
+    </section>
+    {notice&&<p role="status">{notice}</p>}{error&&<p role="alert" className="chat-error">{error}</p>}
+    <div className="memory-cards">{shown.map(m=><article className="detail-card memory-card" key={m.id}><div className="tags"><span>{labels[m.status]}</span><span>{m.source_message_id?'聊天提炼':'手动添加'}</span></div><p className="memory-content">{m.content}</p>{m.source_message_id&&<p className="muted" title={m.source_message_id}>来源：消息 #{m.anchor_seq} · {m.source_message_id}</p>}<p className="muted">更新：{new Date(m.updated_at).toLocaleString('zh-CN')}</p><div className="role-actions">{m.status==='pending'&&<><button disabled={busy} onClick={()=>change(m,'approved')}>批准</button><button disabled={busy} onClick={()=>change(m,'rejected')}>拒绝</button></>}<button disabled={busy} onClick={()=>edit(m)}>编辑</button><button disabled={busy} onClick={()=>remove(m)}>删除</button></div></article>)}</div>
+    {!shown.length&&<p className="muted">暂无符合条件的记忆。</p>}
+    {editing!==undefined&&<div className="modal-backdrop"><form className="modal" onSubmit={e=>{e.preventDefault();void save()}}><h2>{editing?'编辑记忆':'新增记忆'}</h2><label>记忆内容<textarea aria-label="记忆内容" required maxLength={1000} value={content} onChange={e=>setContent(e.target.value)}/></label>{editing&&<label>状态<select value={status} onChange={e=>setStatus(e.target.value as Memory['status'])}>{Object.entries(labels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>}<p className="muted">记忆是参考资料，不改变角色权限。仅全 Mock 会话自动检索。</p>{error&&<p className="chat-error">{error}</p>}<div className="modal-actions"><button type="button" disabled={busy} onClick={()=>setEditing(undefined)}>取消</button><button className="primary" disabled={busy||!content.trim()}>保存</button></div></form></div>}
+  </section>
+}

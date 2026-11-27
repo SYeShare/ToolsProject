@@ -130,6 +130,13 @@ class ModelProbe(StrictModel):
 class PauseDraft(StrictModel):
     paused: bool
 
+class MemoryDraft(StrictModel):
+    content: str=Field(min_length=1,max_length=1000)
+
+class MemoryPatch(MemoryDraft):
+    expected_revision: int=Field(ge=1)
+    status: Literal["pending","approved","rejected"]
+
 class StopDraft(StrictModel):
     instance_proof: str | None=Field(default=None,max_length=64)
 
@@ -204,7 +211,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/health")
     async def health(request:Request):
-        return {"version":"0.2.0","readiness":"ready","db_schema":3,"provider":"mock","model_gateway":True,"group_chat":True}
+        return {"version":"0.2.0","readiness":"ready","db_schema":4,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True}
 
     @app.get(prefix+"/session")
     async def session(request:Request):
@@ -322,6 +329,27 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
         row=svc.update_members(str(cid),body.expected_revision,[str(x) for x in body.member_ids])
         row["member_ids"]=[m["character_id"] for m in svc.members(str(cid))]
         return row
+
+    @app.get(prefix+"/conversations/{cid}/memories")
+    async def memories(cid:UUID,svc:Auth):
+        return {"items":svc.memory_rows(str(cid))}
+
+    @app.post(prefix+"/conversations/{cid}/memories",status_code=201)
+    async def add_memory(cid:UUID,body:MemoryDraft,svc:Auth):
+        return svc.create_memory(str(cid),body.content)
+
+    @app.post(prefix+"/conversations/{cid}/memories/extract")
+    async def extract_memories(cid:UUID,body:StrictModel,svc:Auth):
+        return {"items":svc.extract_memories(str(cid))}
+
+    @app.patch(prefix+"/conversations/{cid}/memories/{mid}")
+    async def edit_memory(cid:UUID,mid:UUID,body:MemoryPatch,svc:Auth):
+        return svc.edit_memory(str(cid),str(mid),body.expected_revision,body.content,body.status)
+
+    @app.delete(prefix+"/conversations/{cid}/memories/{mid}")
+    async def delete_memory(cid:UUID,mid:UUID,body:Archive,svc:Auth):
+        svc.delete_memory(str(cid),str(mid),body.expected_revision)
+        return {"deleted":True}
 
     @app.get(prefix+"/conversations/{cid}/messages")
     async def messages(cid:UUID,svc:Auth,before_seq:int=Query(2**63-1,ge=1,le=2**63-1),limit:int=Query(50,ge=1,le=100)):

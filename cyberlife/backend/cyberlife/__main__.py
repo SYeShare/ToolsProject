@@ -19,7 +19,7 @@ def main():
     cfg = Settings.load()
     if args.stop:
         return stop(cfg)
-    ui = Path(__file__).resolve().parents[2] / "frontend" / "dist-v3-group-gateway" if args.ui else None
+    ui = Path(__file__).resolve().parents[2] / "frontend" / "dist-v4-memory" if args.ui else None
     app = create_app(cfg, ui_dir=ui, stop_callback=lambda: setattr(server,"should_exit",True))
     url = f"http://127.0.0.1:{cfg.port}/"
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=cfg.port,

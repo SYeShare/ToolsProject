@@ -6,6 +6,7 @@ import secrets
 from .storage import Store, OWNER, MOCK, ACTIVE, TERMINAL, uid, now, encode
 from .providers import ModelRequest, MockProvider
 from .gateway import OpenAICompatible, GatewayError
+from .memory import candidate, relevant
 
 
 class Problem(Exception):
@@ -152,6 +153,70 @@ class ChatService:
 
     def next_seq(self,cid):
         return self.db.one("SELECT COALESCE(MAX(seq),0)+1 AS n FROM messages WHERE conversation_id=?",(cid,))["n"]
+
+    def memory_rows(self,cid):
+        self.conversation(cid)
+        return self.db.all("SELECT * FROM memories WHERE owner_id=? AND conversation_id=? ORDER BY updated_at DESC,id",(OWNER,cid))
+
+    def memory_insert(self,cid,content,status="approved",source=None):
+        conv=self.conversation(cid)
+        text=content.strip()
+        if not text or len(text)>1000:
+            raise Problem("INVALID_ARGUMENT","记忆正文需要1至1000字符")
+        if len(self.memory_rows(cid))>=500:
+            raise Problem("INVALID_ARGUMENT","当前会话记忆已达500条")
+        mid=uid()
+        stamp=now()
+        character=self.members(cid)[0]["character_id"] if conv["kind"]=="private" else None
+        self.db.execute("INSERT INTO memories VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            (mid,OWNER,cid,character,text,status,source["id"] if source else None,source["seq"] if source else self.next_seq(cid)-1,1,stamp,stamp))
+        return self.memory(cid,mid)
+
+    def memory(self,cid,mid):
+        self.conversation(cid)
+        return require(self.db.one("SELECT * FROM memories WHERE owner_id=? AND conversation_id=? AND id=?",(OWNER,cid,mid)))
+
+    def create_memory(self,cid,content):
+        with self.db.tx():
+            return self.memory_insert(cid,content)
+
+    def extract_memories(self,cid):
+        with self.db.tx():
+            self.conversation(cid)
+            known={m["source_message_id"] for m in self.memory_rows(cid)}
+            created=[]
+            rows=self.db.all("SELECT * FROM messages WHERE conversation_id=? AND sender_kind='user' AND status='committed' ORDER BY seq DESC LIMIT 50",(cid,))
+            for row in reversed(rows):
+                if row["id"] not in known and (text:=candidate(row["content"])):
+                    created.append(self.memory_insert(cid,text,"pending",row))
+            return created
+
+    def edit_memory(self,cid,mid,revision,content,status):
+        with self.db.tx():
+            row=self.memory(cid,mid)
+            if row["revision"]!=revision:
+                raise Problem("REVISION_CONFLICT","记忆已变化，请刷新",409)
+            if not content.strip():
+                raise Problem("INVALID_ARGUMENT","记忆不能为空")
+            self.db.execute("UPDATE memories SET content=?,status=?,revision=revision+1,updated_at=? WHERE id=?",(content.strip(),status,now(),mid))
+            return self.memory(cid,mid)
+
+    def delete_memory(self,cid,mid,revision):
+        with self.db.tx():
+            row=self.memory(cid,mid)
+            if row["revision"]!=revision:
+                raise Problem("REVISION_CONFLICT","记忆已变化，请刷新",409)
+            self.db.execute("DELETE FROM memories WHERE id=?",(mid,))
+
+    def recall(self,cid,ch,model,query,history_from_seq):
+        if model["provider"]!="mock" or any(self.model(self.character(m["character_id"])["model_profile_id"])["provider"]!="mock" for m in self.members(cid)):
+            return []
+        group=self.conversation(cid)["kind"]=="group"
+        member=next((m for m in self.members(cid) if m["character_id"]==ch["id"]),None)
+        if member is None:
+            return []
+        rows=[m for m in self.memory_rows(cid) if m["status"]=="approved" and (m["character_id"] is None if group else m["character_id"]==ch["id"]) and (not group or (m["anchor_seq"]>=history_from_seq if m["source_message_id"] else m["created_at"]>=member["joined_at"]))]
+        return relevant(rows,query)
 
     def snapshot(self,cid,member=None):
         members=self.members(cid)
@@ -400,7 +465,7 @@ class ChatService:
                     cid=run["conversation_id"]
                     if "group_guard" in snap and self.group_guard(cid)!=snap["group_guard"]:
                         raise Problem("REVISION_CONFLICT","群聊配置已变化，请重新确认",409)
-                    trigger=require(self.db.one("SELECT seq FROM messages WHERE id=?",(run["trigger_message_id"],)))
+                    trigger=require(self.db.one("SELECT seq,content FROM messages WHERE id=?",(run["trigger_message_id"],)))
                     group=self.conversation(cid)["kind"]=="group"
                     history=list(reversed(self.db.all("SELECT sender_kind,content,character_id,display_name_snapshot,seq FROM messages WHERE conversation_id=? AND status='committed' AND seq>=? AND seq<=? ORDER BY seq DESC LIMIT 100",(cid,snap.get("history_from_seq",1),self.next_seq(cid)-1 if group else trigger["seq"]))))
                     if group:
@@ -411,6 +476,9 @@ class ChatService:
                     limit=min(model["max_output_tokens"],self.settings.max_output_tokens)
                     size=lambda x:len(x.encode("utf-8"))
                     base=sum(size(ch[k]) for k in ("name","persona","style","background","boundaries"))+256
+                    recalled=self.recall(cid,ch,model,trigger["content"],snap.get("history_from_seq",1)) if "group_guard" not in snap else []
+                    memories=tuple(m["content"] for m in recalled)
+                    base+=sum(size(m)+16 for m in memories)
                     estimate=lambda:base+sum(size(x["content"])+16 for x in history)+limit
                     while len(history)>1 and estimate()>model["context_tokens"]:
                         remove=next((i for i,m in enumerate(history) if m["seq"]!=trigger["seq"]),None)
@@ -432,7 +500,7 @@ class ChatService:
                 usage=None
                 adapter=self.provider if model["provider"]=="mock" else self.gateway
                 async with asyncio.timeout(self.settings.turn_timeout_sec):
-                    async for event in adapter.stream(ModelRequest(ch,history,limit,model)):
+                    async for event in adapter.stream(ModelRequest(ch,history,limit,model,memories)):
                         if finished:
                             raise Problem("PROVIDER_ERROR","终止事件后出现额外数据",502)
                         if event.kind=="finish":

@@ -2,7 +2,9 @@
 
 状态：草案 v0.1 | CL-001 | 2026-11-26。字段为拟定稳定英文 key。业务时间 UTC ISO8601，显示按用户时区。ID 使用 UUID 字符串。所有表默认单本地 owner，仍保留 owner_id 作为授权边界。
 
-## 1. SQLite schema（设计草案，当前实现 v3）
+## 1. SQLite schema（设计草案，当前实现 v4）
+
+CL-301 新增 memories 表：id、owner_id、conversation_id、character_id（群聊为空）、content、status、source_message_id、anchor_seq、revision、created_at、updated_at。每会话最多500条；内容1–1000字符；同一会话同一源消息唯一。GET/POST /conversations/{id}/memories，POST /conversations/{id}/memories/extract，PATCH/DELETE /conversations/{id}/memories/{memory_id}（expected_revision）。仅批准的同作用域记忆进入全 Mock 轮次，外部模型不注入；schema v3→v4 一致备份与事务迁移。详见 memory_design.md。
 
 CL-202B 不新增 schema。POST /conversations/{id}/preview 与 POST /runs/{id}/retry/preview 使用对应发送/重试请求结构，仅返回本次计划：approval_token、requires_confirmation、turns（角色、模型、地址、模型版本、history_from_seq、max_output_tokens）、external_requests、max_external_output_tokens。外部群聊发送/重试提交 group_approval（64位十六进制 HMAC）；绑定客户端幂等键、消息、@、轮次、成员及角色/模型版本、历史尾序号或重试目标。事务内重新计算，不匹配拒绝 403。外部计划的 turns 快照内新增 group_guard，后续每轮核对成员与配置版本。私聊原有 approved_model_id/revision 兼容。
 

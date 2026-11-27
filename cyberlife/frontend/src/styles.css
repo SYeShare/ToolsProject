@@ -215,3 +215,10 @@ nav {display:flex;flex-direction:column;gap:2px;overflow:auto;min-height:0;scrol
 .member-order-row {display:flex;align-items:center;gap:5px;padding:5px;border:1px solid var(--border);border-radius:8px}
 .member-order-row span {flex:1;min-width:0;overflow-wrap:anywhere}
 .member-order-row button {padding:4px 6px;min-height:28px}
+.memory-controls{display:grid;gap:12px}
+.memory-controls label{display:grid;gap:6px}
+.memory-filter{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.memory-filter input{flex:1;min-width:120px}
+.memory-cards{display:grid;gap:12px;margin-top:12px}
+.memory-content{white-space:pre-wrap;overflow-wrap:anywhere}
+.memory-card .muted{overflow-wrap:anywhere}

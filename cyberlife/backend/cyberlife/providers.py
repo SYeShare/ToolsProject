@@ -9,6 +9,7 @@ class ModelRequest:
     history: list[dict]
     max_output_tokens: int
     model: dict | None = None
+    memories: tuple[str,...] = ()
 
 
 @dataclass(frozen=True)
@@ -27,6 +28,8 @@ class MockProvider:
     async def stream(self, request: ModelRequest):
         name = request.character["name"]
         text = f"【Mock / {name}】收到你的消息。这是本地模拟回复，未调用真实模型。"
+        if request.memories:
+            text += f"（本地检索命中 {len(request.memories)} 条记忆）"
         text = text.encode("utf-8")[:request.max_output_tokens].decode("utf-8", errors="ignore")
         for start in range(0,len(text),4):
             await asyncio.sleep(0.08)

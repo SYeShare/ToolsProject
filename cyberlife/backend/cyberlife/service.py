@@ -158,6 +158,96 @@ class ChatService:
         self.conversation(cid)
         return self.db.all("SELECT * FROM memories WHERE owner_id=? AND conversation_id=? ORDER BY updated_at DESC,id",(OWNER,cid))
 
+    def social_member(self,cid,rid):
+        self.conversation(cid)
+        member=require(next((m for m in self.members(cid) if m["character_id"]==rid),None))
+        if self.character(rid)["archived_at"]:
+            raise Problem("INVALID_ARGUMENT","角色已归档")
+        return member
+
+    def social_target(self,cid,rid,target):
+        if target=="user":
+            return ""
+        if target==rid:
+            raise Problem("INVALID_ARGUMENT","不能设置与自己的关系")
+        return self.social_member(cid,target)["joined_at"]
+
+    def social_view(self,cid,rid):
+        member=self.social_member(cid,rid)
+        relations=self.db.all("SELECT * FROM relations WHERE owner_id=? AND conversation_id=? AND character_id=? AND member_epoch=? ORDER BY target",(OWNER,cid,rid,member["joined_at"]))
+        members={m["character_id"]:m["joined_at"] for m in self.members(cid) if not self.character(m["character_id"])["archived_at"]}
+        relations=[r for r in relations if r["target"]=="user" or members.get(r["target"])==r["target_epoch"]]
+        diaries=self.db.all("SELECT * FROM diaries WHERE owner_id=? AND conversation_id=? AND character_id=? AND member_epoch=? ORDER BY updated_at DESC,id",(OWNER,cid,rid,member["joined_at"]))
+        return {"relations":relations,"diaries":diaries}
+
+    def save_relation(self,cid,rid,target,draft):
+        with self.db.tx():
+            member=self.social_member(cid,rid)
+            epoch=self.social_target(cid,rid,target)
+            args=(OWNER,cid,rid,target,member["joined_at"],epoch)
+            old=self.db.one("SELECT * FROM relations WHERE owner_id=? AND conversation_id=? AND character_id=? AND target=? AND member_epoch=? AND target_epoch=?",args)
+            if (old["revision"] if old else 0)!=draft["expected_revision"]:
+                raise Problem("REVISION_CONFLICT","关系已变化，请刷新",409)
+            if not draft["label"].strip():
+                raise Problem("INVALID_ARGUMENT","关系名称不能为空")
+            fields=(draft["label"].strip(),draft["affinity"],draft["note"],int(draft["enabled"]))
+            mid=old["id"] if old else uid()
+            if old:
+                self.db.execute("UPDATE relations SET label=?,affinity=?,note=?,enabled=?,revision=revision+1,updated_at=? WHERE id=?",fields+(now(),mid))
+            else:
+                self.db.execute("INSERT INTO relations VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",(mid,)+args+fields+(1,now()))
+            return self.db.one("SELECT * FROM relations WHERE id=?",(mid,))
+
+    def delete_relation(self,cid,rid,target,revision):
+        with self.db.tx():
+            old=require(next((r for r in self.social_view(cid,rid)["relations"] if r["target"]==target),None))
+            if old["revision"]!=revision:
+                raise Problem("REVISION_CONFLICT","关系已变化，请刷新",409)
+            self.db.execute("DELETE FROM relations WHERE id=?",(old["id"],))
+
+    def diary(self,cid,rid,did):
+        member=self.social_member(cid,rid)
+        return require(self.db.one("SELECT * FROM diaries WHERE owner_id=? AND conversation_id=? AND character_id=? AND member_epoch=? AND id=?",(OWNER,cid,rid,member["joined_at"],did)))
+
+    def diary_insert(self,cid,rid,title,content,source=None):
+        member=self.social_member(cid,rid)
+        if not title.strip() or not content.strip():
+            raise Problem("INVALID_ARGUMENT","日记标题和正文不能为空")
+        if self.db.one("SELECT COUNT(*) AS n FROM diaries WHERE conversation_id=? AND character_id=?",(cid,rid))["n"]>=200:
+            raise Problem("INVALID_ARGUMENT","该会话角色日记已达200篇")
+        did=uid();stamp=now()
+        self.db.execute("INSERT INTO diaries VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",(did,OWNER,cid,rid,member["joined_at"],title.strip(),content.strip(),"pending",source,1,stamp,stamp))
+        return self.diary(cid,rid,did)
+
+    def create_diary(self,cid,rid,title,content):
+        with self.db.tx():
+            return self.diary_insert(cid,rid,title,content)
+
+    def extract_diary(self,cid,rid):
+        with self.db.tx():
+            member=self.social_member(cid,rid)
+            source=self.db.one("SELECT id,content,seq FROM messages WHERE conversation_id=? AND character_id=? AND sender_kind='character' AND status='committed' AND seq>=? ORDER BY seq DESC LIMIT 1",(cid,rid,member["history_from_seq"]))
+            if not source or self.db.one("SELECT id FROM diaries WHERE conversation_id=? AND character_id=? AND source_message_id=?",(cid,rid,source["id"])):
+                return None
+            return self.diary_insert(cid,rid,"聊天摘录 · #"+str(source["seq"]),source["content"][:2000],source["id"])
+
+    def edit_diary(self,cid,rid,did,draft):
+        with self.db.tx():
+            old=self.diary(cid,rid,did)
+            if old["revision"]!=draft["expected_revision"]:
+                raise Problem("REVISION_CONFLICT","日记已变化，请刷新",409)
+            if not draft["title"].strip() or not draft["content"].strip():
+                raise Problem("INVALID_ARGUMENT","日记标题和正文不能为空")
+            self.db.execute("UPDATE diaries SET title=?,content=?,status=?,revision=revision+1,updated_at=? WHERE id=?",(draft["title"].strip(),draft["content"].strip(),draft["status"],now(),did))
+            return self.diary(cid,rid,did)
+
+    def delete_diary(self,cid,rid,did,revision):
+        with self.db.tx():
+            old=self.diary(cid,rid,did)
+            if old["revision"]!=revision:
+                raise Problem("REVISION_CONFLICT","日记已变化，请刷新",409)
+            self.db.execute("DELETE FROM diaries WHERE id=?",(did,))
+
     def memory_insert(self,cid,content,status="approved",source=None):
         conv=self.conversation(cid)
         text=content.strip()

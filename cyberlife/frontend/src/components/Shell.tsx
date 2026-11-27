@@ -1,10 +1,14 @@
 import type {ReactNode} from 'react'
 import {Box,Database,Settings,MessageCircle,Users,Layers,ListTodo,Link2,ShieldCheck,Plus,ChevronDown,UserRound,PanelRight,Power} from 'lucide-react'
 import type {Character,Conversation,Usage} from '../types'
+declare const __CYBERLIFE_BUILD__:{version:string;stage:string;built_at:string;kind:string}
+const build=__CYBERLIFE_BUILD__
+const buildDate=new Date(build.built_at)
+const dateTime=new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false,timeZoneName:'short'}).format(buildDate)
 
 export const number=(n:number)=>n.toLocaleString('zh-CN')
 export const percentage=(used:number,limit:number)=>limit>0?Math.max(0,Math.min(100,Math.round(used/limit*100))):0
-export const navItems=[{id:'roles',label:'角色库',Icon:Users},{id:'memory',label:'记忆',Icon:Layers},{id:'tasks',label:'任务',Icon:ListTodo},{id:'channels',label:'渠道',Icon:Link2},{id:'review',label:'审核中心',Icon:ShieldCheck},{id:'settings',label:'系统设置',Icon:Settings}] as const
+export const navItems=[{id:'roles',label:'角色库',Icon:Users},{id:'memory',label:'记忆',Icon:Layers},{id:'social',label:'关系与日记',Icon:MessageCircle},{id:'tasks',label:'任务',Icon:ListTodo},{id:'channels',label:'渠道',Icon:Link2},{id:'review',label:'审核中心',Icon:ShieldCheck},{id:'settings',label:'系统设置',Icon:Settings}] as const
 export function Avatar({role,name,size='normal'}:{role?:Character;name?:string;size?:'small'|'normal'|'large'}){
   const label=name??role?.name??'我'
   const color=role?.color??'#8a83df'
@@ -35,7 +39,7 @@ export function Shell(p:Props){
         <button className="new-session" onClick={p.onNew}><Plus size={19}/>新建会话</button>
         <div className="side-divider"/>
         <nav>{navItems.map(({id,label,Icon})=><button key={id} className={'nav-item '+(p.page===id?'selected':'')} onClick={()=>p.onPage(id)}><Icon size={19}/>{label}</button>)}</nav>
-        <City/><span className="side-footer">CYBERLIFE · LOCAL FIRST</span>
+        <City/><footer className="side-footer" title={build.stage+' · UTC '+build.built_at}><strong className="version-number">CyberLife v{build.version}</strong><span className="version-date">{build.kind==='build'?'构建时间':'开发启动时间'}：<time dateTime={build.built_at}>{dateTime}</time></span><span className="version-stage">开发版 · {build.stage.match(/CL\d+/)?.[0]?.replace('CL','CL-')??build.stage}</span></footer>
       </aside>
       <main className="main-panel">{p.children}</main>
       {p.details&&<aside className="details">{p.details}</aside>}

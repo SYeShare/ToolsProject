@@ -72,7 +72,7 @@ class Store:
                           (MOCK,OWNER,"本地 Mock","mock","mock-v1",32768,0.7,2048,1,1))
                 c.execute("PRAGMA user_version=1")
             version = 1
-        elif version not in (1,2,3,4) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
+        elif version not in (1,2,3,4,5) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
             raise RuntimeError("Unsupported or changed database schema; migration required")
         migration = """CREATE TABLE model_profiles_v2(id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES owners(id), label TEXT NOT NULL, provider TEXT NOT NULL CHECK(provider IN ('mock','openai_compatible')), model_name TEXT NOT NULL, context_tokens INTEGER NOT NULL, temperature REAL NOT NULL, max_output_tokens INTEGER NOT NULL, enabled INTEGER NOT NULL, revision INTEGER NOT NULL, base_url TEXT NOT NULL DEFAULT '', secret_ref TEXT NOT NULL DEFAULT '')"""
         checksum2 = hashlib.sha256(migration.encode()).hexdigest()
@@ -93,10 +93,32 @@ class Store:
         migration4 = "CREATE TABLE memories(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL REFERENCES owners(id),conversation_id TEXT NOT NULL REFERENCES conversations(id),character_id TEXT REFERENCES characters(id),content TEXT NOT NULL CHECK(length(content) BETWEEN 1 AND 1000),status TEXT NOT NULL CHECK(status IN ('pending','approved','rejected')),source_message_id TEXT REFERENCES messages(id),anchor_seq INTEGER NOT NULL,revision INTEGER NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,UNIQUE(conversation_id,source_message_id))"
         index4 = "CREATE INDEX memory_scope ON memories(conversation_id,status,anchor_seq)"
         checksum4=hashlib.sha256((migration4+";"+index4).encode()).hexdigest()
-        if version==4:
+        if version>=4:
             if self.one("SELECT checksum FROM schema_migrations WHERE version=4") != {"checksum":checksum4}:
                 raise RuntimeError("Unsupported schema v4 checksum")
+        else:
+            self.migrate_v4(migration4,index4,checksum4)
+        migration5 = (
+            "CREATE TABLE relations(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL REFERENCES owners(id),conversation_id TEXT NOT NULL REFERENCES conversations(id),character_id TEXT NOT NULL REFERENCES characters(id),target TEXT NOT NULL,member_epoch TEXT NOT NULL,target_epoch TEXT NOT NULL,label TEXT NOT NULL,affinity INTEGER NOT NULL CHECK(affinity BETWEEN 0 AND 100),note TEXT NOT NULL,enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),revision INTEGER NOT NULL,updated_at TEXT NOT NULL,UNIQUE(conversation_id,character_id,target,member_epoch,target_epoch))",
+            "CREATE TABLE diaries(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL REFERENCES owners(id),conversation_id TEXT NOT NULL REFERENCES conversations(id),character_id TEXT NOT NULL REFERENCES characters(id),member_epoch TEXT NOT NULL,title TEXT NOT NULL,content TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('pending','approved','rejected')),source_message_id TEXT REFERENCES messages(id),revision INTEGER NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,UNIQUE(conversation_id,character_id,source_message_id))",
+            "CREATE INDEX diary_scope ON diaries(conversation_id,character_id,member_epoch,updated_at)"
+        )
+        checksum5=hashlib.sha256(";".join(migration5).encode()).hexdigest()
+        if version==5:
+            if self.one("SELECT checksum FROM schema_migrations WHERE version=5") != {"checksum":checksum5}:
+                raise RuntimeError("Unsupported schema v5 checksum")
             return
+        self.backup(4)
+        with self.tx():
+            for sql in migration5:
+                c.execute(sql)
+            if c.execute("PRAGMA foreign_key_check").fetchone():
+                raise RuntimeError("Migration foreign key check failed")
+            c.execute("INSERT INTO schema_migrations VALUES(5,?,?)",(now(),checksum5))
+            c.execute("PRAGMA user_version=5")
+
+    def migrate_v4(self,migration4,index4,checksum4):
+        c=self.conn
         self.backup(3)
         with self.tx():
             c.execute(migration4)

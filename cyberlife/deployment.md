@@ -43,3 +43,5 @@ P0 只确认模型 API 文档及测试账号；P4 针对 QQ/X/B站逐个记录�
 CL-202B 输出 dist-v3-group-gateway，旧前端目录保留。安全重启即可加载新版；schema v3 不变，真实密钥环境变量需要在新启动进程中设置。未执行正式用户服务重启及真实供应商联调。
 
 CL-301 输出 dist-v4-memory，首次启动将 schema v3→v4，并生成 backups/schema-v3-*.sqlite3 一致备份；旧版代码无法读取 v4，回退必须先备份新版数据、停止服务并恢复兼容旧库，不能直接覆盖。记忆内容及来源属于私有数据，不入 Git。当前未触及正式数据。
+
+CL-302 输出 dist-v5-social，新增构建元数据 build-info.json（version、stage、built_at UTC、kind），与前端内嵌显示使用相同值；不用系统启动时间冒充构建时间。源代码版本统一 0.3.0 开发版。v4→v5 迁移前生成 backups/schema-v4-*.sqlite3；旧版不能读新库，回退需先保留新库及迁移后数据，再恢复兼容备份。未重启正式服务。

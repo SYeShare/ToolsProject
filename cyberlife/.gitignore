@@ -15,6 +15,7 @@
 /frontend/dist-v3-runtime-fix/
 /frontend/dist-v3-group-gateway/
 /frontend/dist-v4-memory/
+/frontend/dist-v5-social/
 instance.identity
 instance.lock
 /frontend/logs/

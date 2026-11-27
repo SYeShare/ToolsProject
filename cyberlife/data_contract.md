@@ -2,7 +2,9 @@
 
 状态：草案 v0.1 | CL-001 | 2026-11-26。字段为拟定稳定英文 key。业务时间 UTC ISO8601，显示按用户时区。ID 使用 UUID 字符串。所有表默认单本地 owner，仍保留 owner_id 作为授权边界。
 
-## 1. SQLite schema（设计草案，当前实现 v4）
+## 1. SQLite schema（设计草案，当前实现 v5）
+
+CL-302 新增 relations（id、owner_id、conversation_id、character_id、target、member_epoch、target_epoch、label、affinity、note、enabled、revision、updated_at）与 diaries（id、owner_id、conversation_id、character_id、member_epoch、title、content、status、source_message_id、revision、created_at、updated_at）。GET /conversations/{cid}/social/{rid} 返回 relations/diaries，POST/DELETE /relations/{target}（相对于该路径；target 为 user 或同群其他角色ID）；新增关系 expected_revision=0，更新/删除校验版本。POST /diaries、POST /diaries/extract、PATCH/DELETE /diaries/{did}；草稿 pending，审核可 approved/rejected。关系方向独立，成员入群 epoch 限制范围；旧 scope 不在当前列表显示。没有自动提示注入或模型请求。v4→v5 自动备份迁移。
 
 CL-301 新增 memories 表：id、owner_id、conversation_id、character_id（群聊为空）、content、status、source_message_id、anchor_seq、revision、created_at、updated_at。每会话最多500条；内容1–1000字符；同一会话同一源消息唯一。GET/POST /conversations/{id}/memories，POST /conversations/{id}/memories/extract，PATCH/DELETE /conversations/{id}/memories/{memory_id}（expected_revision）。仅批准的同作用域记忆进入全 Mock 轮次，外部模型不注入；schema v3→v4 一致备份与事务迁移。详见 memory_design.md。
 

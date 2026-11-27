@@ -16,6 +16,7 @@ from .storage import Store, OWNER, TERMINAL, uid, encode, now
 from .service import ChatService, Problem
 from .gateway import normalize_url, valid_ref, GatewayError
 from .lifecycle import IDENTITY, proof
+from . import __version__
 
 
 @contextmanager
@@ -137,6 +138,21 @@ class MemoryPatch(MemoryDraft):
     expected_revision: int=Field(ge=1)
     status: Literal["pending","approved","rejected"]
 
+class RelationDraft(StrictModel):
+    expected_revision: int=Field(ge=0)
+    label: str=Field(min_length=1,max_length=64)
+    affinity: int=Field(ge=0,le=100)
+    note: str=Field(default="",max_length=1000)
+    enabled: bool=True
+
+class DiaryDraft(StrictModel):
+    title: str=Field(min_length=1,max_length=128)
+    content: str=Field(min_length=1,max_length=2000)
+
+class DiaryPatch(DiaryDraft):
+    expected_revision: int=Field(ge=1)
+    status: Literal["pending","approved","rejected"]
+
 class StopDraft(StrictModel):
     instance_proof: str | None=Field(default=None,max_length=64)
 
@@ -167,7 +183,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
                     finally:
                         db.close()
 
-    app=FastAPI(title="CyberLife",version="0.2.0",lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
+    app=FastAPI(title="CyberLife",version=__version__,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
     app.add_middleware(TrustedHostMiddleware,allowed_hosts=["127.0.0.1","localhost"])
 
     def fail(code,message,status,retryable=False):
@@ -211,7 +227,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/health")
     async def health(request:Request):
-        return {"version":"0.2.0","readiness":"ready","db_schema":4,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True}
+        return {"version":__version__,"readiness":"ready","db_schema":5,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True}
 
     @app.get(prefix+"/session")
     async def session(request:Request):
@@ -329,6 +345,36 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
         row=svc.update_members(str(cid),body.expected_revision,[str(x) for x in body.member_ids])
         row["member_ids"]=[m["character_id"] for m in svc.members(str(cid))]
         return row
+
+    @app.get(prefix+"/conversations/{cid}/social/{rid}")
+    async def social(cid:UUID,rid:UUID,svc:Auth):
+        return svc.social_view(str(cid),str(rid))
+
+    @app.post(prefix+"/conversations/{cid}/social/{rid}/relations/{target}")
+    async def save_relation(cid:UUID,rid:UUID,target:str,body:RelationDraft,svc:Auth):
+        return svc.save_relation(str(cid),str(rid),target,body.model_dump())
+
+    @app.delete(prefix+"/conversations/{cid}/social/{rid}/relations/{target}")
+    async def delete_relation(cid:UUID,rid:UUID,target:str,body:Archive,svc:Auth):
+        svc.delete_relation(str(cid),str(rid),target,body.expected_revision)
+        return {"deleted":True}
+
+    @app.post(prefix+"/conversations/{cid}/social/{rid}/diaries",status_code=201)
+    async def add_diary(cid:UUID,rid:UUID,body:DiaryDraft,svc:Auth):
+        return svc.create_diary(str(cid),str(rid),body.title,body.content)
+
+    @app.post(prefix+"/conversations/{cid}/social/{rid}/diaries/extract")
+    async def extract_diary(cid:UUID,rid:UUID,body:StrictModel,svc:Auth):
+        return {"item":svc.extract_diary(str(cid),str(rid))}
+
+    @app.patch(prefix+"/conversations/{cid}/social/{rid}/diaries/{did}")
+    async def edit_diary(cid:UUID,rid:UUID,did:UUID,body:DiaryPatch,svc:Auth):
+        return svc.edit_diary(str(cid),str(rid),str(did),body.model_dump())
+
+    @app.delete(prefix+"/conversations/{cid}/social/{rid}/diaries/{did}")
+    async def delete_diary(cid:UUID,rid:UUID,did:UUID,body:Archive,svc:Auth):
+        svc.delete_diary(str(cid),str(rid),str(did),body.expected_revision)
+        return {"deleted":True}
 
     @app.get(prefix+"/conversations/{cid}/memories")
     async def memories(cid:UUID,svc:Auth):

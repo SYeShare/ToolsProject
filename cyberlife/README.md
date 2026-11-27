@@ -1,6 +1,6 @@
 # CyberLife（赛博生活）
 
-状态：v0.2.0 开发版 | 2026-11-27 | CL-301 本地长期记忆（Mock 检索验证通过，真实供应商待验）
+状态：v0.3.0 开发版 | 2026-11-27 | CL-302 本地角色关系与日记（基础验证通过，真实供应商待验）
 
 ## 1. 背景与依据
 
@@ -29,6 +29,7 @@
 | [runtime_design.md](runtime_design.md) | CL-202A 并发、暂停、超时及启动退出管理 |
 | [group_gateway_design.md](group_gateway_design.md) | CL-202B 多模型群聊、发言计划及授权 |
 | [memory_design.md](memory_design.md) | CL-301 本地长期记忆、检索与隐私边界 |
+| [social_design.md](social_design.md) | CL-302 角色关系、日记、构建版本标识 |
 | [provider_compatibility.md](provider_compatibility.md) | 后续统一供应商兼容候选及验证计划 |
 | [deployment.md](deployment.md) | Windows开发与发布、数据保护、渠道准入 |
 | [task.md](task.md) | 分阶段任务及依赖 |
@@ -45,7 +46,7 @@
 
 日常使用：双击 `Start-CyberLife.bat`，保持控制台开启。FastAPI 同时提供网页及 API，默认监听 http://127.0.0.1:8765/，启动成功后自动打开本地私聊。顶部按钮可以切换独立演示模式；刷新保留模式，不自动重发消息。关闭浏览器不会停止服务；在启动控制台按 Ctrl+C 并退出可停止，正常退出保留历史。
 
-CL-202A 起，重复双击启动会验证同一数据目录的管理实例身份，通过后打开已有网页，不启动第二个服务。退出可在系统设置的“调度与服务”中点击“退出软件”，或双击 Stop-CyberLife.bat。Restart-CyberLife.bat 先安全停止已验证实例，成功后启动；端口空闲时直接启动，端口被未知实例占用或停止失败则中止，不强杀进程。退出后网页显示已退出，双击 Start-CyberLife.bat 或 Restart-CyberLife.bat 启动，再打开新网页或点击“启动后重新连接”；浏览器不能直接启动本机脚本。首次从 CL-201 或更旧版本升级仍需先用原控制台 Ctrl+C 退出。新版构建目录为 frontend/dist-v4-memory，保留旧资源，数据库首次启动时自动备份并迁移至 schema v4。
+CL-202A 起，重复双击启动会验证同一数据目录的管理实例身份，通过后打开已有网页，不启动第二个服务。退出可在系统设置的“调度与服务”中点击“退出软件”，或双击 Stop-CyberLife.bat。Restart-CyberLife.bat 先安全停止已验证实例，成功后启动；端口空闲时直接启动，端口被未知实例占用或停止失败则中止，不强杀进程。退出后网页显示已退出，双击 Start-CyberLife.bat 或 Restart-CyberLife.bat 启动，再打开新网页或点击“启动后重新连接”；浏览器不能直接启动本机脚本。首次从 CL-201 或更旧版本升级仍需先用原控制台 Ctrl+C 退出。新版构建目录为 frontend/dist-v5-social，保留旧资源，数据库首次启动时自动备份并迁移至 schema v5。
 
 默认允许2个会话运行并发，额外等待队列32个，排队超时60秒，整个执行运行超时300秒，单轮超时120秒；可在用户数据目录 config.toml 的 runtime 段配置，参考 config.example.toml。全局暂停只拒绝新任务，已有运行和排队任务继续。停止服务取消全部活动及排队运行，保留已提交消息。设置页显示运行与等待数量。
 
@@ -78,7 +79,7 @@ npm.cmd --prefix frontend run dev
 
 ## 7. CL-104B 模型配置
 
-先正常退出旧服务，再双击 Start-CyberLife.bat。当前构建目录为 frontend/dist-v4-memory，旧 dist、dist-v2、dist-v3 保留；旧库逐级迁移至 schema v4，各阶段在用户数据根目录 backups 生成一致的 SQLite 备份。
+先正常退出旧服务，再双击 Start-CyberLife.bat。当前构建目录为 frontend/dist-v5-social，旧 dist、dist-v2、dist-v3 保留；旧库逐级迁移至 schema v5，各阶段在用户数据根目录 backups 生成一致的 SQLite 备份。
 
 在本地模式“系统设置 → 模型管理 → 添加模型”填名称、供应商公开 HTTPS Base URL（包含相应 /v1 等前缀）、模型 ID、专用密钥环境变量名及参数。密钥环境变量名须以 CYBERLIFE_API_KEY_ 开头；不需要密钥的服务留空。新增后停用，编辑启用后，可在角色库编辑角色并绑定模型。点击获取模型列表需单独确认，只查询 /models；手填模型 ID 也可。发送私聊及失败重试时会确认模型地址及历史数据范围。
 
@@ -104,3 +105,9 @@ try { & .\Start-CyberLife.bat } finally { Remove-Item Env:CYBERLIFE_API_KEY_DEFA
 ## 10. CL-301 长期记忆
 
 本地模式左侧“记忆”进入管理页，选择私聊或群聊，手动新增记忆或点击“从聊天提炼”。本地规则扫描最近50条用户消息，候选经批准才参与关键词检索。每会话最多500条，单条最多1000字符，每轮最多检索3条、合计2048 UTF-8字节。私聊按角色和会话隔离，群聊新成员按来源消息序号或手工记忆创建时间隔离。全 Mock 会话才自动使用长期记忆，外部及混合模型暂不注入。Mock 显示命中数量，不代表真实模型理解；删除不擦除聊天原文、历史回复或旧备份。供应商兼容留待独立阶段，见 provider_compatibility.md。
+
+## 11. CL-302 角色关系与日记
+
+本地模式左侧点击“关系与日记”，选择会话、角色及关系对象（用户或同群其他角色）。可手工设置关系名称、亲密度0–100、备注和启用状态，关系方向独立，支持删除；不自动增减亲密度，不影响对话授权或模型提示。日记可手动创建或从当前角色最近一条已提交回复摘录待审核草稿，支持编辑、批准、拒绝和删除，不调用 AI、不自动转为记忆、不外发。离群后旧作用域隐藏，重新加入使用新作用域；旧记录留在数据库，当前页不提供历史作用域管理。详见 social_design.md。
+
+左下角显示 CyberLife 版本、构建日期时间（浏览器当地时区）和阶段。构建读取 version.json 并产生 dist-v5-social/build-info.json，内含 UTC 时间；重启不改变构建时间。开发预览标记开发启动时间。更新版本时同步后端 __version__、pyproject.toml 与前端 package/lock 版本；不手填界面时间。软件版本 0.3.0 为开发版，正式发布标签尚未创建。

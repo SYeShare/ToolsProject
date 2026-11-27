@@ -128,3 +128,10 @@
 - pytest：64 passed，1项原有 Starlette/AnyIO 弃用警告，新增15项参数化/独立用例，验证预设与空模型ID停用、9类非法 LAN 地址、精确白名单与禁止重定向、模拟公网 DNS 固定和私网拒绝、流式用量兼容及模型列表不支持、Windows DPAPI 实际加密与重启解密（仅测试字符串）、v5→v6 备份及旧模型保留。
 - TypeScript/Vite 构建通过，dist-v6-providers（JS 270.30 kB、CSS 19.19 kB），build-info.json version=0.3.1、built_at=2026-11-27T06:46:46.029Z。Edge --local 79项 PASS（74+5），新增供应商预设、DeepSeek/LongCat 填充、DPAPI 保存不回显、清除及全量旧功能回归。截图 frontend/logs/ui-smoke/model-settings-1280x800.png。
 - 未调用真实供应商、未访问实际局域网网关、未读取正式数据或密钥；所有模型接口验证为 MockTransport。公网固定地址和 SNI 检查为模拟，真实 TLS/网络、具体模型协议、真实费用及正式数据库升级待用户确认。未增加依赖或重启正式服务。
+
+## CL-304A 私聊记忆及关系授权验证
+
+- 用户人工报告 DeepSeek 普通聊天返回数据；无具体模型 ID、用量或供应商调用日志证据，未访问真实账户。
+- pytest 68 passed，1项原有 Starlette/AnyIO 弃用警告；新增4项，验证默认不额外注入、准确预览、已批准相关记忆及关系、其他私聊/待审核/无关资料/日记隔离、篡改及版本失效、重试重新确认、幂等、排队期间删除后拒绝、额外资料预算不足拒绝。供应商请求均 MockTransport。
+- TypeScript/Vite 构建通过，dist-v6-context（JS 272.76 kB、CSS 19.53 kB），构建时间 2026-11-27T07:29:23.458Z。Edge --local 82项 PASS（原79+3），验证默认不选、额外资料预览、取消无消息及旧功能回归。
+- 本轮未真实外发资料、未验证真实模型理解、AI语义提炼、日记生成、群聊资料外发或金额上限；未操作正式数据库、不重启正式服务。

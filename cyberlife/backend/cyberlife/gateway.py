@@ -148,6 +148,8 @@ class OpenAICompatible:
         headers["Accept"] = "text/event-stream"
         ch = request.character
         system = "\n".join(f"{k}: {ch[k]}" for k in ("name", "persona", "style", "background", "boundaries"))
+        if request.extra_context:
+            system += "\n\n" + request.extra_context
         messages = [{"role": "system", "content": system}]
         messages.extend({"role": "assistant" if m["sender_kind"] == "character" else "user",
                          "content": m["content"]} for m in request.history if m["sender_kind"] in ("character", "user"))

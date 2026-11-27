@@ -4,6 +4,8 @@
 
 ## 1. SQLite schema（设计草案，当前实现 v6）
 
+CL-304A 无 schema 变更。私聊 POST /conversations/{cid}/preview、POST /runs/{rid}/retry/preview 返回 context_approval、context_text、base_url、model_name、model_id、model_revision；原群聊契约不变。发送/重试可选 context_approval（64位十六进制 HMAC），仍必须确认模型 ID 与 revision。绑定正文/重试目标、幂等键、历史尾序号、角色/模型快照和资料版本。turn 快照 context_guard 保存相关记忆/关系 ID 与 revision、角色 revision、member_epoch 与资料摘要；执行前重算并检查，变化拒绝。只对外部私聊生效，资料作为 JSON 参考数据加到系统提示且计入预算；未提供授权则不增加额外资料。
+
 CL-303A：model_profiles 增加 include_usage（默认1）、secret_source（env/dpapi，默认 env）；model_credentials 独立保存 model_id、ciphertext（Windows DPAPI BLOB）。GET /model-presets 返回公网模板、当前本机可信 LAN 地址、local_encryption；模型 API 仅增加来源、配置状态，不返回 Key 或密文。POST /models/{mid}/credential（expected_revision、key），DELETE 同路径（expected_revision）；修改/清除停用模型并增加 revision。已加密密钥需先清除才能修改地址或环境变量。GET 模型列表允许停用且未填写模型 ID 的配置，启用时必填模型 ID。POST /models/{mid}/probe 仍需批准 revision，仅 GET /models；不支持列表返回 MODELS_UNSUPPORTED；402 聊天返回 PROVIDER_BALANCE；LAN 非白名单 ENDPOINT_BLOCKED。配置 [gateway] trusted_lan_base_urls 默认空列表，启动时规范化，每次请求校验。v5→v6 备份迁移，旧配置保留。
 
 CL-302 新增 relations（id、owner_id、conversation_id、character_id、target、member_epoch、target_epoch、label、affinity、note、enabled、revision、updated_at）与 diaries（id、owner_id、conversation_id、character_id、member_epoch、title、content、status、source_message_id、revision、created_at、updated_at）。GET /conversations/{cid}/social/{rid} 返回 relations/diaries，POST/DELETE /relations/{target}（相对于该路径；target 为 user 或同群其他角色ID）；新增关系 expected_revision=0，更新/删除校验版本。POST /diaries、POST /diaries/extract、PATCH/DELETE /diaries/{did}；草稿 pending，审核可 approved/rejected。关系方向独立，成员入群 epoch 限制范围；旧 scope 不在当前列表显示。没有自动提示注入或模型请求。v4→v5 自动备份迁移。

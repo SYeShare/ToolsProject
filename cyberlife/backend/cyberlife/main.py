@@ -94,6 +94,7 @@ class MessageDraft(StrictModel):
     approved_model_id: str | None = None
     approved_model_revision: int | None = Field(default=None,ge=1)
     group_approval: str | None = Field(default=None,pattern="^[0-9a-f]{64}$")
+    context_approval: str | None = Field(default=None,pattern="^[0-9a-f]{64}$")
 
 
 class RetryDraft(StrictModel):
@@ -101,6 +102,7 @@ class RetryDraft(StrictModel):
     approved_model_id: str | None = None
     approved_model_revision: int | None = Field(default=None,ge=1)
     group_approval: str | None = Field(default=None,pattern="^[0-9a-f]{64}$")
+    context_approval: str | None = Field(default=None,pattern="^[0-9a-f]{64}$")
 
 
 class ModelDraft(StrictModel):
@@ -434,7 +436,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.post(prefix+"/conversations/{cid}/messages",status_code=202)
     async def send(cid:UUID,body:MessageDraft,svc:Auth):
-        return svc.submit(str(cid),str(body.client_message_id),body.content,body.approved_model_id,body.approved_model_revision,body.max_turns,str(body.mention_ids[0]) if body.mention_ids else None,body.group_approval)
+        return svc.submit(str(cid),str(body.client_message_id),body.content,body.approved_model_id,body.approved_model_revision,body.max_turns,str(body.mention_ids[0]) if body.mention_ids else None,body.group_approval,body.context_approval)
 
     @app.get(prefix+"/runs/{rid}")
     async def snapshot(rid:UUID,svc:Auth):
@@ -452,7 +454,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.post(prefix+"/runs/{rid}/retry",status_code=202)
     async def retry(rid:UUID,body:RetryDraft,svc:Auth):
-        return svc.retry(str(rid),str(body.client_request_id),body.approved_model_id,body.approved_model_revision,body.group_approval)
+        return svc.retry(str(rid),str(body.client_request_id),body.approved_model_id,body.approved_model_revision,body.group_approval,body.context_approval)
 
     @app.get(prefix+"/runs/{rid}/events")
     async def events(rid:UUID,request:Request,svc:Auth,last_event_id:Annotated[str|None,Header()]=None):

@@ -4,7 +4,7 @@ import {Avatar,Empty} from './Shell'
 import type {Character,Conversation,Message,Run} from '../types'
 import {active} from '../types'
 
-type Props={conversation:Conversation;roles:Character[];messages:Message[];run:Run|null;draft:string;onDraft:(text:string)=>void;onSend:()=>void;onStop:()=>void;busy:boolean;disabled?:boolean;pending?:boolean;partial:string;speaker?:Character;demo?:boolean;error?:string;onRetry?:()=>void;onReconnect?:()=>void;onExport?:()=>void;onOlder?:()=>void;hasOlder?:boolean;onMention?:(id:string)=>void;mention?:string;maxTurns?:number;onTurns?:(n:number)=>void;external?:boolean;onManageMembers?:()=>void}
+type Props={conversation:Conversation;roles:Character[];messages:Message[];run:Run|null;draft:string;onDraft:(text:string)=>void;onSend:()=>void;onStop:()=>void;busy:boolean;disabled?:boolean;pending?:boolean;partial:string;speaker?:Character;demo?:boolean;error?:string;onRetry?:()=>void;onReconnect?:()=>void;onExport?:()=>void;onOlder?:()=>void;hasOlder?:boolean;onMention?:(id:string)=>void;mention?:string;maxTurns?:number;onTurns?:(n:number)=>void;external?:boolean;onManageMembers?:()=>void;useContext?:boolean;onUseContext?:(v:boolean)=>void}
 const time=(date:string)=>new Date(date).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false})
 export function Chat(p:Props){
   const viewport=useRef<HTMLDivElement>(null)
@@ -45,6 +45,7 @@ export function Chat(p:Props){
     </div>
     {newBelow&&<button className="jump" onClick={()=>{follow.current=true;const el=viewport.current;if(el)el.scrollTop=el.scrollHeight;setNewBelow(false)}}><ArrowDown size={14}/>最新消息</button>}
     {p.error&&<div className="chat-error" role="alert"><span>{p.error}</span>{p.onReconnect&&<button onClick={p.onReconnect} disabled={p.busy}><RefreshCw size={14}/>重新同步</button>}</div>}
+    {p.useContext!==undefined&&<label className="context-toggle"><input type="checkbox" checked={p.useContext} disabled={p.busy||running||p.pending} onChange={e=>p.onUseContext?.(e.target.checked)}/>本次使用长期记忆与关系（发送前确认资料）</label>}
     <div className="composer">
       <div className="mention-wrap"><button className="icon-button mention-button" title={group?'指定首位发言者':'私聊无需 @'} disabled={!group||!p.onMention||running||p.busy||p.pending} onClick={()=>setMentionOpen(v=>!v)}><AtSign size={20}/></button>
         {mentionOpen&&group&&<div className="mention-menu"><button onClick={()=>{p.onMention?.('');setMentionOpen(false)}}>自动轮转</button>{members.map(r=><button key={r.id} onClick={()=>{p.onMention?.(r.id);setMentionOpen(false)}}>{r.name}</button>)}</div>}

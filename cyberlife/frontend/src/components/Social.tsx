@@ -20,7 +20,7 @@ export function SocialPage({conversations,roles,initial}:{conversations:Conversa
     <section className="detail-card memory-controls">
       <label>会话<select aria-label="关系日记会话" disabled={locked} value={cid} onChange={e=>{setCid(e.target.value);setRid('')}}>{conversations.map(c=><option key={c.id} value={c.id}>{c.kind==='group'?'群聊':'私聊'} · {c.title}</option>)}</select></label>
       <label>角色<select aria-label="关系日记角色" disabled={locked} value={role?.id??''} onChange={e=>setRid(e.target.value)}>{members.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
-      <p className="muted">每个会话及角色独立保存，关系是虚构设定，不代表真实情感；日记仅供本地查看。</p>
+      <p className="muted">每个会话及角色独立保存，关系是虚构设定，不代表真实情感；日记仅供本地查看；外部私聊可逐次确认关系设定后使用。</p>
     </section>
     {role&&conv?<SocialEditor key={conv.id+':'+role.id} cid={conv.id} role={role} members={members} onLock={setLocked}/>:<p className="muted">请先建立包含可用角色的会话。</p>}
   </section>
@@ -83,7 +83,7 @@ function SocialEditor({cid,role,members,onLock}:{cid:string;role:Character;membe
         <label>备注<textarea maxLength={1000} disabled={busy||!loaded} value={rel.note} onChange={e=>setRel({...rel,note:e.target.value})}/></label>
         <label className="check-label"><input type="checkbox" checked={rel.enabled} disabled={busy||!loaded} onChange={e=>setRel({...rel,enabled:e.target.checked})}/>启用关系设定</label>
         <div className="role-actions"><button className="primary" disabled={busy||!loaded||!rel.label.trim()}>保存关系</button><button type="button" disabled={busy||!relRevision} onClick={removeRel}>删除关系</button></div>
-        <p className="muted">{relRevision?'已保存 · 修订 '+relRevision:'尚未设置'}。亲密度仅为手动设定，不自动增长，也不改变模型权限。</p>
+        <p className="muted">{relRevision?'已保存 · 修订 '+relRevision:'尚未设置'}。亲密度仅为手动设定，不自动增长，也不改变模型权限。外部私聊须确认后才发送关系资料。</p>
       </form>
     </section>
     <section className="detail-card memory-controls">

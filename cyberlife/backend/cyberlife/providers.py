@@ -10,6 +10,7 @@ class ModelRequest:
     max_output_tokens: int
     model: dict | None = None
     memories: tuple[str,...] = ()
+    extra_context: str = ""
 
 
 @dataclass(frozen=True)

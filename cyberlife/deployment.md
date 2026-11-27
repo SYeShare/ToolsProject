@@ -47,3 +47,5 @@ CL-301 输出 dist-v4-memory，首次启动将 schema v3→v4，并生成 backup
 CL-302 输出 dist-v5-social，新增构建元数据 build-info.json（version、stage、built_at UTC、kind），与前端内嵌显示使用相同值；不用系统启动时间冒充构建时间。源代码版本统一 0.3.0 开发版。v4→v5 迁移前生成 backups/schema-v4-*.sqlite3；旧版不能读新库，回退需先保留新库及迁移后数据，再恢复兼容备份。未重启正式服务。
 
 CL-303A 输出 dist-v6-providers，版本0.3.1；构建信息 2026-11-27T06:46:46.029Z。首次启动 v5→v6 自动生成 backups/schema-v5-*.sqlite3，旧程序不支持 v6，回退先备份新库并恢复兼容旧备份。DPAPI 密文保存在独立表，备份也可能含密文；同机同 Windows 用户可解密，跨机器/账户需重设，不将数据目录纳入发布。局域网白名单仅在用户数据根目录 config.toml 配置，修改需重启；本轮未改正式配置。
+
+CL-304A 版本0.3.2，输出 dist-v6-context，构建时间2026-11-27T07:29:23.458Z；schema v6 不变，正常重启加载新版。已有 DPAPI 密钥及会话保持兼容；未读取或修改正式库。

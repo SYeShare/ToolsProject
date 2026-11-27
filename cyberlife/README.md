@@ -1,6 +1,6 @@
 # CyberLife（赛博生活）
 
-状态：v0.3.1 开发版 | 2026-11-27 | CL-303A 供应商预设、密钥管理及接口兼容（模拟验证通过，真实供应商待验）
+状态：v0.3.2 开发版 | 2026-11-27 | CL-304A 私聊受控记忆及关系上下文（模拟验证通过，DeepSeek 用户已报告普通聊天成功）
 
 ## 1. 背景与依据
 
@@ -14,7 +14,7 @@
 - 后续：长期记忆、角色主动消息与日程、可授权渠道、内容草稿与审核、可选图片/语音。
 - 非目标：真实社交账号替代或伪装、绕过平台限制、无审核对外发帖、无限自动对话、生产视觉工程集成。严禁访问主工程、PLC、工控机、内部服务或凭据。
 
-项目物理位置为 D:\Code\ToolsProject\cyberlife，现随独立工具仓库管理，后续仍可独立建库，不与 VisionFlowMaster 链接或共享运行数据。首批前后端及兼容模型网关已建立，具体环境和验证结果见 validation.md；尚未使用真实供应商账号联调。
+项目物理位置为 D:\Code\ToolsProject\cyberlife，现随独立工具仓库管理，后续仍可独立建库，不与 VisionFlowMaster 链接或共享运行数据。首批前后端及兼容模型网关已建立，具体环境和验证结果见 validation.md；DeepSeek 普通聊天已由用户人工确认返回内容；本轮自动化不调用真实供应商。
 
 ## 3. 文档入口
 
@@ -32,6 +32,7 @@
 | [social_design.md](social_design.md) | CL-302 角色关系、日记、构建版本标识 |
 | [provider_compatibility.md](provider_compatibility.md) | 供应商兼容候选及验证计划 |
 | [provider_gateway_design.md](provider_gateway_design.md) | CL-303A 供应商预设、局域网白名单、DPAPI 密钥与协议兼容 |
+| [context_design.md](context_design.md) | CL-304A 私聊记忆、关系外发授权及预算 |
 | [deployment.md](deployment.md) | Windows开发与发布、数据保护、渠道准入 |
 | [task.md](task.md) | 分阶段任务及依赖 |
 | [validation.md](validation.md) | 验收用例与验证记录 |
@@ -47,7 +48,7 @@
 
 日常使用：双击 `Start-CyberLife.bat`，保持控制台开启。FastAPI 同时提供网页及 API，默认监听 http://127.0.0.1:8765/，启动成功后自动打开本地私聊。顶部按钮可以切换独立演示模式；刷新保留模式，不自动重发消息。关闭浏览器不会停止服务；在启动控制台按 Ctrl+C 并退出可停止，正常退出保留历史。
 
-CL-202A 起，重复双击启动会验证同一数据目录的管理实例身份，通过后打开已有网页，不启动第二个服务。退出可在系统设置的“调度与服务”中点击“退出软件”，或双击 Stop-CyberLife.bat。Restart-CyberLife.bat 先安全停止已验证实例，成功后启动；端口空闲时直接启动，端口被未知实例占用或停止失败则中止，不强杀进程。退出后网页显示已退出，双击 Start-CyberLife.bat 或 Restart-CyberLife.bat 启动，再打开新网页或点击“启动后重新连接”；浏览器不能直接启动本机脚本。首次从 CL-201 或更旧版本升级仍需先用原控制台 Ctrl+C 退出。新版构建目录为 frontend/dist-v6-providers，保留旧资源，数据库首次启动时自动备份并迁移至 schema v6。
+CL-202A 起，重复双击启动会验证同一数据目录的管理实例身份，通过后打开已有网页，不启动第二个服务。退出可在系统设置的“调度与服务”中点击“退出软件”，或双击 Stop-CyberLife.bat。Restart-CyberLife.bat 先安全停止已验证实例，成功后启动；端口空闲时直接启动，端口被未知实例占用或停止失败则中止，不强杀进程。退出后网页显示已退出，双击 Start-CyberLife.bat 或 Restart-CyberLife.bat 启动，再打开新网页或点击“启动后重新连接”；浏览器不能直接启动本机脚本。首次从 CL-201 或更旧版本升级仍需先用原控制台 Ctrl+C 退出。新版构建目录为 frontend/dist-v6-context，保留旧资源，数据库首次启动时自动备份并迁移至 schema v6。
 
 默认允许2个会话运行并发，额外等待队列32个，排队超时60秒，整个执行运行超时300秒，单轮超时120秒；可在用户数据目录 config.toml 的 runtime 段配置，参考 config.example.toml。全局暂停只拒绝新任务，已有运行和排队任务继续。停止服务取消全部活动及排队运行，保留已提交消息。设置页显示运行与等待数量。
 
@@ -80,7 +81,7 @@ npm.cmd --prefix frontend run dev
 
 ## 7. CL-104B 模型配置
 
-先正常退出旧服务，再双击 Start-CyberLife.bat。当前构建目录为 frontend/dist-v6-providers，旧 dist、dist-v2、dist-v3 保留；旧库逐级迁移至 schema v6，各阶段在用户数据根目录 backups 生成一致的 SQLite 备份。
+先正常退出旧服务，再双击 Start-CyberLife.bat。当前构建目录为 frontend/dist-v6-context，旧 dist、dist-v2、dist-v3 保留；旧库逐级迁移至 schema v6，各阶段在用户数据根目录 backups 生成一致的 SQLite 备份。
 
 在本地模式“系统设置 → 模型管理 → 添加模型”填名称、供应商公开 HTTPS Base URL（包含相应 /v1 等前缀）、模型 ID、专用密钥环境变量名及参数。密钥环境变量名须以 CYBERLIFE_API_KEY_ 开头；不需要密钥的服务留空。新增后停用，编辑启用后，可在角色库编辑角色并绑定模型。点击获取模型列表需单独确认，只查询 /models；手填模型 ID 也可。发送私聊及失败重试时会确认模型地址及历史数据范围。
 
@@ -120,3 +121,7 @@ try { & .\Start-CyberLife.bat } finally { Remove-Item Env:CYBERLIFE_API_KEY_DEFA
 局域网需在 %LOCALAPPDATA%/CyberLife/config.toml（或 CYBERLIFE_HOME 对应目录）中配置 [gateway] trusted_lan_base_urls，填实际 RFC1918 IPv4 字面地址、端口及 API Base URL（非 /keys 管理页），重启后选择预设或填精确地址；默认空白名单。HTTP 明文传输，须在可信网络内使用；不要在 Git 中保存实际地址、密钥或数据。公网固定已验证的 DNS 地址，TLS Host/SNI 仍使用原域名；不跟随重定向。当前只支持 Chat Completions 文本 SSE，未承诺所有模型和协议可用。
 
 DPAPI 密钥与模型地址绑定，修改密钥增加 revision 并停用，改地址须先清除；不会返回明文或密文。旧备份可能保留密文；跨机器/账号迁移须重新设置。此机制不防同 Windows 账户恶意进程。真实供应商尚未请求，详细边界见 provider_gateway_design.md。
+
+## 13. CL-304A 私聊记忆及关系上下文
+
+外部模型私聊输入区新增“本次使用长期记忆与关系（发送前确认资料）”，默认未选中。先在记忆页选该私聊新增或批准记忆，在关系与日记页设置当前角色对用户的启用关系；输入相关问题，勾选后发送，先确认原历史和模型目的地，再查看额外资料预览并确认。取消不提交。仅该私聊该角色已批准且关键词相关的记忆（最多3条、合计2048字节）及启用的用户关系设定进入系统提示；未批准、其他会话、群聊、日记不额外外发。预览绑定消息、模型和资料版本，排队期间修改/删除后拒绝执行；重试重新确认，原历史回复可能已转述资料。额外内容计入预算，不自动省略已批准资料。未勾选时行为不变。实际真实模型使用记忆的效果待用户体验，AI 自动语义提炼和日记生成待 CL-304B。schema v6 不变。

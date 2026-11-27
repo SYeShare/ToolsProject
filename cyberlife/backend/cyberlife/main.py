@@ -16,6 +16,7 @@ from .config import Settings
 from .storage import Store, OWNER, TERMINAL, uid, encode, now
 from .service import ChatService, Problem
 from .scheduler import Scheduler
+from .channels import Channels
 from .gateway import normalize_model_url, valid_ref, GatewayError
 from .presets import PRESETS
 from .lifecycle import IDENTITY, proof
@@ -118,6 +119,62 @@ class JobPatch(StrictModel):
     config: JobConfig
     approval_token: str | None=Field(default=None,pattern="^[0-9a-f]{64}$")
 
+class ChannelConfig(StrictModel):
+    platform: Literal["qq","x","bilibili"]
+    mode: Literal["mock","manual","x_api"]
+    label: str=Field(min_length=1,max_length=80)
+    account_id: str=Field(pattern="^[A-Za-z0-9_.:-]{1,128}$")
+    destination: str=Field(pattern="^[A-Za-z0-9_.:-]{1,128}$")
+    enabled: bool=False
+    allow_read: bool=False
+    allow_write: bool=False
+
+class ChannelCreate(StrictModel):
+    id: UUID
+    config: ChannelConfig
+
+class ChannelPatch(StrictModel):
+    expected_revision: int=Field(ge=1)
+    config: ChannelConfig
+
+class InboundDraft(StrictModel):
+    event_id: str=Field(pattern="^[A-Za-z0-9_.:-]{1,128}$")
+    actor_id: str=Field(pattern="^[A-Za-z0-9_.:-]{1,128}$")
+    destination: str=Field(pattern="^[A-Za-z0-9_.:-]{1,128}$")
+    content: str=Field(min_length=1,max_length=4000)
+
+class XLookup(StrictModel):
+    post_id: str=Field(pattern="^[0-9]{1,24}$")
+    expected_revision: int=Field(ge=1)
+    confirm: Literal[True]
+
+class OutboxCreate(StrictModel):
+    id: UUID
+    channel_id: UUID
+    title: str=Field(default="",max_length=80)
+    content: str=Field(min_length=1,max_length=40000)
+    source_id: UUID | None=None
+
+class OutboxPatch(StrictModel):
+    expected_revision: int=Field(ge=1)
+    title: str=Field(default="",max_length=80)
+    content: str=Field(min_length=1,max_length=40000)
+
+class OutboxReview(StrictModel):
+    expected_revision: int=Field(ge=1)
+    decision: Literal["approve","reject"]
+    review_digest: str=Field(pattern="^[0-9a-f]{64}$")
+
+class OutboxSend(StrictModel):
+    expected_revision: int=Field(ge=1)
+    confirm: Literal[True]
+    mock_outcome: Literal["sent","failed","unknown"]="sent"
+
+class OutboxResolve(StrictModel):
+    expected_revision: int=Field(ge=1)
+    decision: Literal["confirmed_sent","confirmed_failed","manual_done"]
+    note: str=Field(min_length=1,max_length=500)
+
 class ConversationDraft(StrictModel):
     kind: Literal["private","group"]="private"
     title: str=Field(min_length=1,max_length=128)
@@ -218,7 +275,7 @@ class StopDraft(StrictModel):
     instance_proof: str | None=Field(default=None,max_length=64)
 
 
-def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callback=None,scheduler_clock=None):
+def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callback=None,scheduler_clock=None,channel_adapter=None):
     @asynccontextmanager
     async def lifespan(app):
         cfg=settings or Settings.load()
@@ -228,6 +285,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
                 db.recover()
                 app.state.chat=ChatService(db,cfg,provider,gateway)
                 app.state.scheduler=Scheduler(app.state.chat,scheduler_clock)
+                app.state.channels=Channels(app.state.chat,channel_adapter)
                 app.state.token=secrets.token_urlsafe(32)
                 app.state.settings=cfg
                 app.state.instance_key=secrets.token_bytes(32) if stop_callback else None
@@ -292,7 +350,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/health")
     async def health(request:Request):
-        return {"version":__version__,"readiness":"ready","db_schema":9,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True}
+        return {"version":__version__,"readiness":"ready","db_schema":10,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
 
     @app.get(prefix+"/session")
     async def session(request:Request):
@@ -361,6 +419,55 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     async def characters(svc:Auth,cursor:str="",limit:int=Query(50,ge=1,le=100)):
         rows=svc.db.all("SELECT * FROM characters WHERE owner_id=? AND id>? ORDER BY id LIMIT ?",(OWNER,cursor,limit+1))
         return {"items":rows[:limit],"next_cursor":rows[limit-1]["id"] if len(rows)>limit else None}
+
+    @app.get(prefix+"/channels")
+    async def channels(request:Request,svc:Auth):
+        return request.app.state.channels.list()
+
+    @app.post(prefix+"/channels",status_code=201)
+    async def create_channel(body:ChannelCreate,request:Request,svc:Auth):
+        return request.app.state.channels.save(str(body.id),body.config.model_dump(mode="json"))
+
+    @app.patch(prefix+"/channels/{cid}")
+    async def edit_channel(cid:UUID,body:ChannelPatch,request:Request,svc:Auth):
+        return request.app.state.channels.save(str(cid),body.config.model_dump(mode="json"),body.expected_revision)
+
+    @app.get(prefix+"/channels/{cid}/inbox")
+    async def inbox(cid:UUID,request:Request,svc:Auth):
+        return request.app.state.channels.inbox(str(cid))
+
+    @app.post(prefix+"/channels/{cid}/mock-event")
+    async def mock_event(cid:UUID,body:InboundDraft,request:Request,svc:Auth):
+        return request.app.state.channels.mock_event(str(cid),body.event_id,body.actor_id,body.destination,body.content)
+
+    @app.post(prefix+"/channels/{cid}/read-x")
+    async def read_x(cid:UUID,body:XLookup,request:Request,svc:Auth):
+        return await request.app.state.channels.read_x(str(cid),body.post_id,body.expected_revision)
+
+    @app.get(prefix+"/outbox")
+    async def outbox(request:Request,svc:Auth):
+        return request.app.state.channels.drafts()
+
+    @app.post(prefix+"/outbox",status_code=201)
+    async def create_outbox(body:OutboxCreate,request:Request,svc:Auth):
+        return request.app.state.channels.create(str(body.id),str(body.channel_id),body.title,body.content,str(body.source_id) if body.source_id else None)
+
+    @app.patch(prefix+"/outbox/{oid}")
+    async def edit_outbox(oid:UUID,body:OutboxPatch,request:Request,svc:Auth):
+        return request.app.state.channels.edit(str(oid),body.expected_revision,body.title,body.content)
+
+    @app.post(prefix+"/outbox/{oid}/review")
+    async def review_outbox(oid:UUID,body:OutboxReview,request:Request,svc:Auth):
+        return request.app.state.channels.review(str(oid),body.expected_revision,body.decision,body.review_digest)
+
+    @app.post(prefix+"/outbox/{oid}/send")
+    async def send_outbox(oid:UUID,body:OutboxSend,request:Request,svc:Auth):
+        return await request.app.state.channels.send(str(oid),body.expected_revision,body.mock_outcome)
+
+    @app.post(prefix+"/outbox/{oid}/resolve")
+    async def resolve_outbox(oid:UUID,body:OutboxResolve,request:Request,svc:Auth):
+        return request.app.state.channels.resolve(str(oid),body.expected_revision,body.decision,body.note)
+
 
     @app.post(prefix+"/characters",status_code=201)
     async def add_character(body:CharacterDraft,svc:Auth):

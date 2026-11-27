@@ -24,6 +24,7 @@
 /frontend/dist-v7-batch-memory/
 /frontend/dist-v8-scheduler/
 /frontend/dist-v9-proactive/
+/frontend/dist-v10-channels/
 instance.identity
 instance.lock
 /frontend/logs/

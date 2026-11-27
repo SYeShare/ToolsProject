@@ -2,7 +2,9 @@
 
 状态：草案 v0.1 | CL-001 | 2026-11-26。字段为拟定稳定英文 key。业务时间 UTC ISO8601，显示按用户时区。ID 使用 UUID 字符串。所有表默认单本地 owner，仍保留 owner_id 作为授权边界。
 
-## 1. SQLite schema（设计草案，当前实现 v9）
+## 1. SQLite schema（设计草案，当前实现 v10）
+
+CL-402～404 新增 channels、inbound_events、outbox、channel_reads；v9→v10 备份迁移。渠道按账号/目标/模式绑定，默认停用、读写关闭，修改采用 expected_revision。GET/POST /channels、PATCH /channels/{id}；GET /channels/{id}/inbox、POST /channels/{id}/mock-event、POST /channels/{id}/read-x（post_id、expected_revision、confirm=true）。GET/POST /outbox、PATCH /outbox/{id}、POST /outbox/{id}/review（decision、review_digest、expected_revision）、/send（confirm=true、expected_revision）、/resolve（decision、note、expected_revision）。批准十分钟有效，正文与绑定版本固定；发送领取事务标记 sending，随后 sent/failed/unknown；启动恢复 sending 为 unknown。终态禁止重发。手工提交标记不代表平台回执。X 令牌只从环境变量读取；模拟收件和公开帖子内容不自动进入聊天或记忆。详见 channel_design.md。
 
 CL-401B/C 增加 scheduled_jobs generation(text/ai), window_end(可空), idle_minutes, turns, approval_json；新增 proactive_runs(run_id,job_id,scheduled_at,job_revision)，外键关联 occurrence。POST /scheduled-jobs/preview 接 JobConfig，返回 approval_token、topic、instruction、roles、authorization_days、daily_calls、daily_tokens；启用 AI 的 POST/PATCH 需要该令牌。授权绑定角色/模型/会话版本及具体配置，7日有效。主动运行使用 system 触发消息（非用户）、现有 run/turn/usage；历史 occurrence 关联 run_status,error_code，run_view.proactive=true；禁止聊天重试。队列延迟>60秒拒绝，暂停或编辑取消；独立每日6次/12000Token及每角色3次，估算非金额硬上限。v8→v9备份迁移。
 

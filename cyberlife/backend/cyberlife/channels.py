@@ -1,0 +1,326 @@
+import hashlib
+import json
+import os
+import re
+from datetime import datetime,timedelta,timezone
+import httpx
+from .storage import OWNER,uid,now,encode
+from .service import Problem,require
+
+PREFIX="[AI辅助] "
+ID=re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
+NUM=re.compile(r"^[0-9]{1,24}$")
+MAX_CHANNELS=20
+
+def stamp_after(minutes):
+    return (datetime.now(timezone.utc)+timedelta(minutes=minutes)).isoformat()
+
+def digest(row):
+    return hashlib.sha256(encode([row[k] for k in ("id","channel_id","channel_revision","platform","mode","account_id","destination","title","content","source_id")]).encode()).hexdigest()
+
+class ChannelError(Exception):
+    def __init__(self,code,unknown=False):
+        self.code=code;self.unknown=unknown
+
+class XAdapter:
+    def __init__(self,transport=None,token_loader=None):
+        self.transport=transport
+        self.token_loader=token_loader or (lambda:os.environ.get("CYBERLIFE_X_USER_TOKEN",""))
+
+    async def request(self,method,path,token,body=None):
+        try:
+            async with httpx.AsyncClient(transport=self.transport,trust_env=False,follow_redirects=False,timeout=httpx.Timeout(20,connect=8)) as client:
+                async with client.stream(method,"https://api.x.com/2/"+path,headers={"Authorization":"Bearer "+token,"Accept":"application/json"},json=body) as r:
+                    if r.status_code not in (200,201):
+                        raise ChannelError("HTTP_"+str(r.status_code),method=="POST" and (r.status_code>=500 or r.status_code in (408,409) or 300<=r.status_code<400))
+                    buf=bytearray()
+                    async for chunk in r.aiter_bytes():
+                        if len(buf)+len(chunk)>1048576:
+                            raise ChannelError("RESPONSE_LIMIT",method=="POST")
+                        buf.extend(chunk)
+                    obj=json.loads(buf)
+                    if not isinstance(obj,dict) or not isinstance(obj.get("data"),dict):
+                        raise ChannelError("INVALID_RESPONSE",method=="POST")
+                    return obj["data"]
+        except (httpx.HTTPError,ValueError,TypeError):
+            raise ChannelError("NETWORK_OR_RESPONSE",method=="POST") from None
+
+    def token(self):
+        key=self.token_loader()
+        if not key or len(key)>8192 or any(not 33<=ord(c)<=126 for c in key):
+            raise ChannelError("X_TOKEN_REQUIRED")
+        return key
+
+    async def identity(self,account):
+        token=self.token()
+        me=await self.request("GET","users/me",token)
+        if me.get("id")!=account:
+            raise ChannelError("ACCOUNT_MISMATCH")
+        return token
+
+    async def lookup(self,post_id,token):
+        result=await self.request("GET","tweets/"+post_id+"?tweet.fields=author_id,created_at",token)
+        if result.get("id")!=post_id or not isinstance(result.get("text"),str) or not 1<=len(result["text"])<=40000:
+            raise ChannelError("INVALID_RESPONSE")
+        author=result.get("author_id","")
+        if not isinstance(author,str) or not NUM.fullmatch(author):
+            raise ChannelError("INVALID_RESPONSE")
+        return result
+
+    async def publish(self,text,token):
+        result=await self.request("POST","tweets",token,{"text":text})
+        mid=result.get("id")
+        if not isinstance(mid,str) or not NUM.fullmatch(mid):
+            raise ChannelError("INVALID_RESPONSE",True)
+        return mid
+
+class Channels:
+    def __init__(self,svc,adapter=None):
+        self.svc=svc
+        self.db=svc.db
+        self.x=adapter or XAdapter()
+
+    def channel(self,cid):
+        return require(self.db.one("SELECT * FROM channels WHERE id=? AND owner_id=?",(cid,OWNER)))
+
+    def outbox(self,oid):
+        return require(self.db.one("SELECT o.* FROM outbox o JOIN channels c ON c.id=o.channel_id WHERE o.id=? AND c.owner_id=?",(oid,OWNER)))
+
+    def check(self):
+        if self.svc.closing or self.svc.storage_fault:
+            raise Problem("STORAGE_ERROR","渠道不可用",503)
+        if self.svc.paused:
+            raise Problem("PAUSED","全局暂停中",409)
+
+    def live(self,cid,write=False):
+        c=self.channel(cid)
+        if not c["enabled"] or not c["allow_write" if write else "allow_read"]:
+            raise Problem("CHANNEL_DISABLED","渠道或对应权限未启用",409)
+        return c
+
+    def list(self):
+        return {"items":self.db.all("SELECT * FROM channels WHERE owner_id=? ORDER BY created_at DESC,id",(OWNER,)),
+                "x_token_configured":bool(os.environ.get("CYBERLIFE_X_USER_TOKEN"))}
+
+    def save(self,cid,config,revision=None):
+        if self.svc.closing or self.svc.storage_fault:
+            raise Problem("STORAGE_ERROR","渠道不可用",503)
+        if config["mode"]=="x_api" and (config["platform"]!="x" or not NUM.fullmatch(config["account_id"]) or config["destination"]!="public"):
+            raise Problem("INVALID_ARGUMENT","X API 模式需要数字账号ID，目标为 public")
+        if config["platform"]=="bilibili" and config["mode"]!="manual":
+            raise Problem("INVALID_ARGUMENT","B站当前仅手工草稿模式")
+        if config["platform"]=="qq" and config["mode"]!="mock":
+            raise Problem("INVALID_ARGUMENT","QQ当前仅模拟模式")
+        if config["platform"]=="x" and config["mode"] not in ("mock","x_api"):
+            raise Problem("INVALID_ARGUMENT","X 模式无效")
+        if config["platform"]=="bilibili" and config["allow_read"]:
+            raise Problem("INVALID_ARGUMENT","B站草稿不支持读取")
+        with self.db.tx():
+            existing=self.db.one("SELECT * FROM channels WHERE id=? AND owner_id=?",(cid,OWNER))
+            if revision is None and existing:
+                if any(existing[k]!=v for k,v in config.items()):
+                    raise Problem("IDEMPOTENCY_CONFLICT","渠道ID已使用",409)
+                return existing
+            if revision is not None:
+                old=self.channel(cid)
+                if old["revision"]!=revision:
+                    raise Problem("REVISION_CONFLICT","渠道已修改",409)
+                # Platform/target changes invalidate old draft snapshots.
+                self.db.execute("UPDATE channels SET "+",".join(k+"=?" for k in config)+",revision=revision+1,updated_at=? WHERE id=?",(*config.values(),now(),cid))
+            else:
+                if self.db.one("SELECT COUNT(*) n FROM channels WHERE owner_id=?",(OWNER,))["n"]>=MAX_CHANNELS:
+                    raise Problem("INVALID_ARGUMENT","最多20个渠道")
+                values={**config,"id":cid,"owner_id":OWNER,"revision":1,"created_at":now(),"updated_at":now()}
+                self.db.execute("INSERT INTO channels("+",".join(values)+") VALUES("+",".join("?" for _ in values)+")",tuple(values.values()))
+            return self.channel(cid)
+
+    def inbox(self,cid):
+        self.channel(cid)
+        return {"items":self.db.all("SELECT * FROM inbound_events WHERE channel_id=? ORDER BY received_at DESC,id LIMIT 100",(cid,))}
+
+    def ingest(self,cid,event_id,actor,destination,text,source):
+        c=self.live(cid)
+        if destination!=c["destination"]:
+            raise Problem("CHANNEL_SCOPE","不在绑定目标范围内",403)
+        if not isinstance(text,str) or not text.strip() or len(text)>40000:
+            raise Problem("INVALID_ARGUMENT","来源文本无效")
+        with self.db.tx():
+            old=self.db.one("SELECT * FROM inbound_events WHERE channel_id=? AND external_id=?",(cid,event_id))
+            if old:
+                if old["channel_revision"]!=c["revision"] or old["actor_id"]!=actor or old["destination"]!=destination or old["content"]!=text or old["source"]!=source:
+                    raise Problem("IDEMPOTENCY_CONFLICT","重复事件正文不同",409)
+                return old
+            mid=uid()
+            self.db.execute("INSERT INTO inbound_events VALUES(?,?,?,?,?,?,?,?,?)",(mid,cid,event_id,actor,destination,text,source,now(),c["revision"]))
+            return require(self.db.one("SELECT * FROM inbound_events WHERE id=?",(mid,)))
+
+    def mock_event(self,cid,event_id,actor,destination,text):
+        self.check()
+        c=self.live(cid)
+        if c["mode"]!="mock":
+            raise Problem("INVALID_ARGUMENT","仅模拟渠道可注入测试事件")
+        return self.ingest(cid,event_id,actor,destination,text,"mock")
+
+    async def read_x(self,cid,post_id,revision):
+        self.check()
+        c=self.live(cid)
+        if c["mode"]!="x_api" or c["revision"]!=revision:
+            raise Problem("REVISION_CONFLICT","X渠道配置已变化",409)
+        old=self.db.one("SELECT * FROM inbound_events WHERE channel_id=? AND external_id=?",(cid,post_id))
+        if old:
+            if old["channel_revision"]!=revision:
+                raise Problem("REVISION_CONFLICT","旧来源绑定已变化，请创建新渠道",409)
+            return old
+        with self.db.tx():
+            count=self.db.one("SELECT COUNT(*) n FROM channel_reads WHERE created_at LIKE ?",(now()[:10]+"%",))["n"]
+            if count>=5:
+                raise Problem("CHANNEL_LIMIT","每日X读取尝试已达上限",429)
+            self.db.execute("INSERT INTO channel_reads VALUES(?,?,?,?)",(uid(),cid,post_id,now()))
+        try:
+            token=await self.x.identity(c["account_id"])
+            self.check()
+            if self.live(cid)["revision"]!=revision:
+                raise Problem("REVISION_CONFLICT","渠道已变化",409)
+            post=await self.x.lookup(post_id,token)
+            self.check()
+            if self.live(cid)["revision"]!=revision:
+                raise Problem("REVISION_CONFLICT","渠道已变化",409)
+            return self.ingest(cid,post_id,post["author_id"],c["destination"],post["text"],"x_api")
+        except ChannelError as e:
+            raise Problem(e.code,"X读取失败；请检查官方权限或费用",502) from None
+
+    def validate_source(self,c,source_id,require_fresh=False):
+        if c["platform"]=="qq" and not source_id:
+            raise Problem("INVALID_ARGUMENT","QQ仅支持关联收件事件的被动回复")
+        if not source_id:
+            return
+        source=require(self.db.one("SELECT * FROM inbound_events WHERE id=? AND channel_id=?",(source_id,c["id"])))
+        if source["channel_revision"]!=c["revision"] or source["destination"]!=c["destination"]:
+            raise Problem("REVISION_CONFLICT","来源绑定已变化",409)
+        if require_fresh and c["platform"]=="qq" and datetime.fromisoformat(source["received_at"])+timedelta(minutes=5)<=datetime.now(timezone.utc):
+            raise Problem("SOURCE_EXPIRED","QQ回复来源已过期",409)
+
+    def check_text(self,c,title,content):
+        if not content.strip():
+            raise Problem("INVALID_ARGUMENT","草稿不能为空")
+        if c["platform"]=="x" and sum(1 if ord(x)<128 else 2 for x in PREFIX+content)>280:
+            raise Problem("INVALID_ARGUMENT","X草稿含AI标识超过保守280字符权重")
+        if c["platform"]=="qq" and len(content)>1000:
+            raise Problem("INVALID_ARGUMENT","QQ草稿最多1000字符")
+        if c["platform"]=="bilibili" and not title.strip():
+            raise Problem("INVALID_ARGUMENT","B站文章需要标题")
+
+    def drafts(self):
+        rows=self.db.all("SELECT o.* FROM outbox o JOIN channels c ON c.id=o.channel_id WHERE c.owner_id=? ORDER BY o.created_at DESC,o.id LIMIT 100",(OWNER,))
+        return {"items":[self.view(r) for r in rows]}
+
+    def view(self,row):
+        return {**row,"review_digest":digest(row),"send_text":PREFIX+row["content"],"current_channel_revision":self.channel(row["channel_id"])["revision"]}
+
+    def create(self,oid,cid,title,content,source_id):
+        c=self.channel(cid)
+        self.check_text(c,title,content)
+        self.validate_source(c,source_id)
+        with self.db.tx():
+            existing=self.db.one("SELECT * FROM outbox WHERE id=?",(oid,))
+            if existing:
+                if any(existing[k]!=v for k,v in {"channel_id":cid,"title":title,"content":content,"source_id":source_id}.items()):
+                    raise Problem("IDEMPOTENCY_CONFLICT","草稿ID已使用",409)
+                return self.view(existing)
+            if c["platform"]=="qq" and self.db.one("SELECT id FROM outbox WHERE channel_id=? AND source_id=?",(cid,source_id)):
+                raise Problem("DUPLICATE_DRAFT","此QQ来源已有草稿",409)
+            self.db.execute("INSERT INTO outbox(id,channel_id,channel_revision,platform,mode,account_id,destination,title,content,source_id,status,revision,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,'pending',1,?,?)",(oid,cid,c["revision"],c["platform"],c["mode"],c["account_id"],c["destination"],title,content,source_id,now(),now()))
+            return self.view(self.outbox(oid))
+
+    def edit(self,oid,revision,title,content):
+        with self.db.tx():
+            r=self.outbox(oid)
+            if r["revision"]!=revision or r["status"] not in ("pending","approved","rejected"):
+                raise Problem("REVISION_CONFLICT","草稿状态或版本已变化",409)
+            c=self.channel(r["channel_id"])
+            if c["revision"]!=r["channel_revision"]:
+                raise Problem("REVISION_CONFLICT","目标已变化，请新建草稿",409)
+            self.check_text(c,title,content)
+            self.db.execute("UPDATE outbox SET title=?,content=?,status='pending',approved_digest=NULL,approved_until=NULL,revision=revision+1,updated_at=? WHERE id=?",(title,content,now(),oid))
+        return self.view(self.outbox(oid))
+
+    def review(self,oid,revision,decision,review_digest):
+        with self.db.tx():
+            r=self.outbox(oid)
+            if r["revision"]!=revision or r["status"] not in ("pending","approved","rejected") or review_digest!=digest(r):
+                raise Problem("REVISION_CONFLICT","草稿内容或审核版本已变化",409)
+            if decision=="approve":
+                self.check()
+                c=self.live(r["channel_id"],True)
+                if c["revision"]!=r["channel_revision"]:
+                    raise Problem("REVISION_CONFLICT","目标已变化，请新建草稿",409)
+                self.validate_source(c,r["source_id"],True)
+                if c["platform"]=="bilibili" and len(r["content"].strip())<200:
+                    raise Problem("INVALID_ARGUMENT","B站纯文本文章正文至少200字符")
+            self.db.execute("UPDATE outbox SET status=?,approved_digest=?,approved_until=?,revision=revision+1,updated_at=? WHERE id=?",("approved" if decision=="approve" else "rejected",review_digest if decision=="approve" else None,stamp_after(10) if decision=="approve" else None,now(),oid))
+        return self.view(self.outbox(oid))
+
+    def validate_send(self,r,revision=None):
+        self.check()
+        c=self.live(r["channel_id"],True)
+        if revision is not None and r["revision"]!=revision:
+            raise Problem("REVISION_CONFLICT","草稿版本变化",409)
+        if c["revision"]!=r["channel_revision"] or r["approved_digest"]!=digest(r) or not r["approved_until"] or r["approved_until"]<=now():
+            raise Problem("APPROVAL_REQUIRED","授权已变化或过期",409)
+        self.validate_source(c,r["source_id"],True)
+        return c
+
+    async def send(self,oid,revision,mock_outcome):
+        with self.db.tx():
+            r=self.outbox(oid)
+            if r["status"]!="approved":
+                raise Problem("APPROVAL_REQUIRED","仅已审核草稿可发送；已尝试的请求不可重试",409)
+            c=self.validate_send(r,revision)
+            if c["mode"]=="manual":
+                raise Problem("CHANNEL_MANUAL","此渠道仅支持手工提交",409)
+            if mock_outcome!="sent" and c["mode"]!="mock":
+                raise Problem("INVALID_ARGUMENT","真实渠道不能注入模拟结果")
+            day=now()[:10]+"%"
+            count=self.db.one("SELECT COUNT(*) n FROM outbox WHERE attempted_at LIKE ?",(day,))["n"]
+            if count>=5:
+                raise Problem("CHANNEL_LIMIT","每日发送尝试已达上限",429)
+            self.db.execute("UPDATE outbox SET status='sending',attempted_at=?,revision=revision+1,updated_at=? WHERE id=?",(now(),now(),oid))
+        status="sent";external=None;error=None
+        try:
+            if c["mode"]=="mock":
+                status=mock_outcome
+                external="mock-"+uid() if status=="sent" else None
+                error=None if status=="sent" else "MOCK_"+status.upper()
+            else:
+                token=await self.x.identity(c["account_id"])
+                self.validate_send(self.outbox(oid))
+                external=await self.x.publish(PREFIX+r["content"],token)
+        except ChannelError as e:
+            status="unknown" if e.unknown else "failed";error=e.code
+        except Problem as e:
+            status="failed";error=e.code
+        except BaseException:
+            # A cancellation or process exit after claim is never safe to replay.
+            with self.db.tx():
+                self.db.execute("UPDATE outbox SET status='unknown',error_code='INTERRUPTED',revision=revision+1,updated_at=? WHERE id=? AND status='sending'",(now(),oid))
+            raise
+        with self.db.tx():
+            self.db.execute("UPDATE outbox SET status=?,external_id=?,error_code=?,revision=revision+1,updated_at=? WHERE id=? AND status='sending'",(status,external,error,now(),oid))
+        return self.view(self.outbox(oid))
+
+    def resolve(self,oid,revision,decision,note):
+        with self.db.tx():
+            r=self.outbox(oid)
+            if r["revision"]!=revision:
+                raise Problem("REVISION_CONFLICT","草稿状态变化",409)
+            if r["status"]=="unknown" and decision in ("confirmed_sent","confirmed_failed"):
+                target=decision
+            elif r["mode"]=="manual" and r["status"]=="approved" and decision=="manual_done":
+                self.validate_send(r,revision)
+                target="manual_done"
+            else:
+                raise Problem("INVALID_ARGUMENT","当前状态不能人工标记",409)
+            if not note.strip():
+                raise Problem("INVALID_ARGUMENT","请填写人工核实说明")
+            self.db.execute("UPDATE outbox SET status=?,resolution_note=?,revision=revision+1,updated_at=? WHERE id=?",(target,note,now(),oid))
+        return self.view(self.outbox(oid))

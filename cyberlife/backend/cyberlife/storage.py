@@ -72,7 +72,7 @@ class Store:
                           (MOCK,OWNER,"本地 Mock","mock","mock-v1",32768,0.7,2048,1,1))
                 c.execute("PRAGMA user_version=1")
             version = 1
-        elif version not in (1,2,3,4,5,6,7,8,9) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
+        elif version not in (1,2,3,4,5,6,7,8,9,10) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
             raise RuntimeError("Unsupported or changed database schema; migration required")
         migration = """CREATE TABLE model_profiles_v2(id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES owners(id), label TEXT NOT NULL, provider TEXT NOT NULL CHECK(provider IN ('mock','openai_compatible')), model_name TEXT NOT NULL, context_tokens INTEGER NOT NULL, temperature REAL NOT NULL, max_output_tokens INTEGER NOT NULL, enabled INTEGER NOT NULL, revision INTEGER NOT NULL, base_url TEXT NOT NULL DEFAULT '', secret_ref TEXT NOT NULL DEFAULT '')"""
         checksum2 = hashlib.sha256(migration.encode()).hexdigest()
@@ -163,18 +163,38 @@ class Store:
             "CREATE TABLE proactive_runs(run_id TEXT PRIMARY KEY REFERENCES runs(id),job_id TEXT NOT NULL REFERENCES scheduled_jobs(id),scheduled_at TEXT NOT NULL,job_revision INTEGER NOT NULL,UNIQUE(job_id,scheduled_at),FOREIGN KEY(job_id,scheduled_at) REFERENCES scheduled_occurrences(job_id,scheduled_at))"
         )
         checksum9=hashlib.sha256(";".join(migration9).encode()).hexdigest()
-        if version==9:
+        if version>=9:
             if self.one("SELECT checksum FROM schema_migrations WHERE version=9") != {"checksum":checksum9}:
                 raise RuntimeError("Unsupported schema v9 checksum")
+        else:
+            self.backup(8)
+            with self.tx():
+                for sql in migration9:
+                    c.execute(sql)
+                if c.execute("PRAGMA foreign_key_check").fetchone():
+                    raise RuntimeError("Migration foreign key check failed")
+                c.execute("INSERT INTO schema_migrations VALUES(9,?,?)",(now(),checksum9))
+                c.execute("PRAGMA user_version=9")
+        migration10=(
+            "CREATE TABLE channels(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL REFERENCES owners(id),platform TEXT NOT NULL CHECK(platform IN ('qq','x','bilibili')),mode TEXT NOT NULL CHECK(mode IN ('mock','manual','x_api')),label TEXT NOT NULL,account_id TEXT NOT NULL,destination TEXT NOT NULL,enabled INTEGER NOT NULL,allow_read INTEGER NOT NULL,allow_write INTEGER NOT NULL,revision INTEGER NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL)",
+            "CREATE TABLE inbound_events(id TEXT PRIMARY KEY,channel_id TEXT NOT NULL REFERENCES channels(id),external_id TEXT NOT NULL,actor_id TEXT NOT NULL,destination TEXT NOT NULL,content TEXT NOT NULL,source TEXT NOT NULL,received_at TEXT NOT NULL,channel_revision INTEGER NOT NULL,UNIQUE(channel_id,external_id))",
+            "CREATE TABLE outbox(id TEXT PRIMARY KEY,channel_id TEXT NOT NULL REFERENCES channels(id),channel_revision INTEGER NOT NULL,platform TEXT NOT NULL,mode TEXT NOT NULL,account_id TEXT NOT NULL,destination TEXT NOT NULL,title TEXT NOT NULL,content TEXT NOT NULL,source_id TEXT REFERENCES inbound_events(id),status TEXT NOT NULL CHECK(status IN ('pending','approved','rejected','sending','sent','failed','unknown','confirmed_sent','confirmed_failed','manual_done')),revision INTEGER NOT NULL,approved_digest TEXT,approved_until TEXT,attempted_at TEXT,external_id TEXT,error_code TEXT,resolution_note TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL)",
+            "CREATE TABLE channel_reads(id TEXT PRIMARY KEY,channel_id TEXT NOT NULL REFERENCES channels(id),external_id TEXT NOT NULL,created_at TEXT NOT NULL)",
+            "CREATE INDEX outbox_attempted ON outbox(attempted_at)"
+        )
+        checksum10=hashlib.sha256(";".join(migration10).encode()).hexdigest()
+        if version==10:
+            if self.one("SELECT checksum FROM schema_migrations WHERE version=10") != {"checksum":checksum10}:
+                raise RuntimeError("Unsupported schema v10 checksum")
             return
-        self.backup(8)
+        self.backup(9)
         with self.tx():
-            for sql in migration9:
+            for sql in migration10:
                 c.execute(sql)
             if c.execute("PRAGMA foreign_key_check").fetchone():
                 raise RuntimeError("Migration foreign key check failed")
-            c.execute("INSERT INTO schema_migrations VALUES(9,?,?)",(now(),checksum9))
-            c.execute("PRAGMA user_version=9")
+            c.execute("INSERT INTO schema_migrations VALUES(10,?,?)",(now(),checksum10))
+            c.execute("PRAGMA user_version=10")
 
     def migrate_v6(self,migration6,checksum6):
         c=self.conn
@@ -280,6 +300,7 @@ class Store:
 
     def recover(self):
         with self.tx():
+            self.execute("UPDATE outbox SET status='unknown',error_code='INTERRUPTED',revision=revision+1,updated_at=? WHERE status='sending'",(now(),))
             for row in self.all("SELECT id FROM runs WHERE status IN ('queued','running','cancel_requested')"):
                 rid = row["id"]
                 self.execute("UPDATE runs SET status='interrupted',error_code='INTERRUPTED',ended_at=? WHERE id=?", (now(),rid))

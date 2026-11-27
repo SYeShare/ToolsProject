@@ -47,7 +47,20 @@ def identify(cfg):
         pass
     return None
 
+def port_available(port):
+    with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as sock:
+        if hasattr(socket,"SO_EXCLUSIVEADDRUSE"):
+            sock.setsockopt(socket.SOL_SOCKET,socket.SO_EXCLUSIVEADDRUSE,1)
+        try:
+            sock.bind(("127.0.0.1",port))
+            return True
+        except OSError:
+            return False
+
 def stop(cfg):
+    if port_available(cfg.port):
+        print("CyberLife port is free; no service needs stopping.",flush=True)
+        return 0
     identity=identify(cfg)
     if not identity:
         print("Cannot verify a managed CyberLife instance. Use its own console Ctrl+C; no process stopped.",flush=True)

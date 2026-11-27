@@ -154,3 +154,13 @@ def test_cli_instance_identity_and_stop(tmp_path):
         if process.poll() is None:
             process.terminate()
             process.wait(timeout=10)
+
+def test_stop_already_offline_and_unrelated_port(tmp_path):
+    from cyberlife.lifecycle import stop
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1",0))
+        port=sock.getsockname()[1]
+        sock.listen()
+        assert stop(Settings(tmp_path,port=port))==1
+        assert sock.getsockname()[1]==port
+    assert stop(Settings(tmp_path,port=port))==0

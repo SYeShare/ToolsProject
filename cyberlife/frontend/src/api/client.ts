@@ -3,7 +3,7 @@ const BASE='/api/v1'
 export class ApiError extends Error {
   constructor(public code:string,message:string,public status:number){super(message)}
 }
-export const errorText=(e:unknown)=>e instanceof Error ? e.message : '未知错误'
+export const errorText=(e:unknown)=>e instanceof TypeError && /fetch|network|load failed/i.test(e.message) ? '无法连接本地服务，请确认 Start-CyberLife.bat 已启动。' : e instanceof Error ? e.message : '未知错误'
 let token:string|null=null
 async function checked(res:Response){
   if(res.ok)return res

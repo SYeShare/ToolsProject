@@ -42,7 +42,7 @@
 
 日常使用：双击 `Start-CyberLife.bat`，保持控制台开启。FastAPI 同时提供网页及 API，默认监听 http://127.0.0.1:8765/，启动成功后自动打开本地私聊。顶部按钮可以切换独立演示模式；刷新保留模式，不自动重发消息。关闭浏览器不会停止服务；在启动控制台按 Ctrl+C 并退出可停止，正常退出保留历史。
 
-CL-202A 起，重复双击启动会验证同一数据目录的管理实例身份，通过后打开已有网页，不启动第二个服务。退出可在系统设置的“调度与服务”中点击“退出软件”，或双击 Stop-CyberLife.bat。Restart-CyberLife.bat 先安全停止已验证实例，成功后启动；无法验证或停止失败则中止，不强杀进程。首次从 CL-201 或更旧版本升级仍需先用原控制台 Ctrl+C 退出。新版构建目录为 frontend/dist-v3-runtime，保留旧资源，数据库仍为 schema v3。
+CL-202A 起，重复双击启动会验证同一数据目录的管理实例身份，通过后打开已有网页，不启动第二个服务。退出可在系统设置的“调度与服务”中点击“退出软件”，或双击 Stop-CyberLife.bat。Restart-CyberLife.bat 先安全停止已验证实例，成功后启动；端口空闲时直接启动，端口被未知实例占用或停止失败则中止，不强杀进程。退出后网页显示已退出，双击 Start-CyberLife.bat 或 Restart-CyberLife.bat 启动，再打开新网页或点击“启动后重新连接”；浏览器不能直接启动本机脚本。首次从 CL-201 或更旧版本升级仍需先用原控制台 Ctrl+C 退出。新版构建目录为 frontend/dist-v3-runtime-fix，保留旧资源，数据库仍为 schema v3。
 
 默认允许2个会话运行并发，额外等待队列32个，排队超时60秒，整个执行运行超时300秒，单轮超时120秒；可在用户数据目录 config.toml 的 runtime 段配置，参考 config.example.toml。全局暂停只拒绝新任务，已有运行和排队任务继续。停止服务取消全部活动及排队运行，保留已提交消息。设置页显示运行与等待数量。
 
@@ -75,7 +75,7 @@ npm.cmd --prefix frontend run dev
 
 ## 7. CL-104B 模型配置
 
-先正常退出旧服务，再双击 Start-CyberLife.bat。当前构建目录为 frontend/dist-v3-runtime，旧 dist、dist-v2、dist-v3 保留；首次升级 schema v1→v2→v3（或 v2→v3）前会在用户数据根目录 backups 生成一致的 SQLite 备份，CL-202A 无新增迁移。
+先正常退出旧服务，再双击 Start-CyberLife.bat。当前构建目录为 frontend/dist-v3-runtime-fix，旧 dist、dist-v2、dist-v3 保留；首次升级 schema v1→v2→v3（或 v2→v3）前会在用户数据根目录 backups 生成一致的 SQLite 备份，CL-202A 无新增迁移。
 
 在本地模式“系统设置 → 模型管理 → 添加模型”填名称、供应商公开 HTTPS Base URL（包含相应 /v1 等前缀）、模型 ID、专用密钥环境变量名及参数。密钥环境变量名须以 CYBERLIFE_API_KEY_ 开头；不需要密钥的服务留空。新增后停用，编辑启用后，可在角色库编辑角色并绑定模型。点击获取模型列表需单独确认，只查询 /models；手填模型 ID 也可。发送私聊及失败重试时会确认模型地址及历史数据范围。
 

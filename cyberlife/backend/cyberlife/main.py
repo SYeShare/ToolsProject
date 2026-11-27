@@ -102,6 +102,7 @@ class DraftRequest(StrictModel):
     kind: Literal["memory","diary"]
     request_key: UUID
     source_id: UUID | None=None
+    source_ids: list[UUID] | None=Field(default=None,min_length=2,max_length=5)
     approval_token: str | None = Field(default=None,pattern="^[0-9a-f]{64}$")
 
 class RetryDraft(StrictModel):
@@ -416,11 +417,11 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.post(prefix+"/conversations/{cid}/drafts/preview")
     async def preview_draft(cid:UUID,body:DraftRequest,svc:Auth):
-        return svc.draft_preview(str(cid),body.kind,str(body.request_key),str(body.source_id) if body.source_id else None)
+        return svc.draft_preview(str(cid),body.kind,str(body.request_key),str(body.source_id) if body.source_id else None,[str(x) for x in body.source_ids] if body.source_ids is not None else None)
 
     @app.post(prefix+"/conversations/{cid}/drafts",status_code=202)
     async def start_draft(cid:UUID,body:DraftRequest,svc:Auth):
-        return svc.start_draft(str(cid),body.kind,str(body.request_key),body.approval_token,str(body.source_id) if body.source_id else None)
+        return svc.start_draft(str(cid),body.kind,str(body.request_key),body.approval_token,str(body.source_id) if body.source_id else None,[str(x) for x in body.source_ids] if body.source_ids is not None else None)
 
     @app.get(prefix+"/conversations/{cid}/memories")
     async def memories(cid:UUID,svc:Auth):

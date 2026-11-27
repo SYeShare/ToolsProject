@@ -1,5 +1,7 @@
 import unicodedata
 import re
+import math
+from collections import Counter
 
 def terms(text):
     text=unicodedata.normalize('NFKC',text).casefold()
@@ -30,11 +32,42 @@ def normalize(text):
 def categories(text):
     return {i for i,words in enumerate(CATEGORIES) if any(w in text for w in words)}
 
+# Curated concepts supplement lexical vectors; no neural embedding or network.
+CONCEPTS=(
+    ("羽毛球","badminton","打羽毛球"),
+    ("电影","影片","影视","movie","film"),
+    ("科幻","科学幻想","sci-fi","science fiction"),
+    ("摄影","拍照","照相","photography"),
+    ("跑步","慢跑","跑步运动","jogging","running"),
+    ("编程","写代码","软件开发","coding","programming"),
+    ("音乐","听歌","歌曲","music"),
+    ("旅行","旅游","出游","travel"),
+    ("读书","阅读","看书","reading"),
+    ("咖啡","coffee"),
+    ("健身","锻炼","运动","workout","exercise"),
+)
+def features(text):
+    text=unicodedata.normalize("NFKC",text).casefold()
+    result=terms(text)
+    result.update("concept:"+str(i) for i,words in enumerate(CONCEPTS) if any(w in text for w in words))
+    return result
+
+def vector_score(q,doc,weights):
+    shared=q & doc
+    if not shared:
+        return 0.0
+    numerator=sum(weights[t]**2 for t in sorted(shared))
+    denominator=math.sqrt(sum(weights[t]**2 for t in sorted(q))*sum(weights[t]**2 for t in sorted(doc)))
+    return numerator/denominator if denominator else 0.0
+
 def relevant(rows,query,limit=3,max_bytes=2048):
-    keys=terms(query)
     cats=categories(query)
     broad=bool(re.search(r"(记得我|了解我什么|关于我的记忆|你记得什么|你知道我什么|你对我了解|我的爱好|我喜欢什么|我的兴趣|我的习惯)",normalize(query)))
-    ranked=[(len(keys & terms(row["content"]))*2+3*len(cats & categories(row["content"]))+int(broad),row) for row in rows]
+    q=features(query)
+    docs=[features(row["content"]) for row in rows]
+    df=Counter(t for doc in docs for t in doc)
+    weights={t:(1+math.log((len(rows)+1)/(df[t]+1)))*(2 if t.startswith("concept:") else 1) for t in set(df)|q}
+    ranked=[(round(vector_score(q,doc,weights)*10,8)+3*len(cats & categories(row["content"]))+int(broad),row) for row,doc in zip(rows,docs)]
     ranked.sort(key=lambda pair:(pair[0],pair[1]["updated_at"],pair[1]["id"]),reverse=True)
     result=[]
     remaining=max_bytes

@@ -55,3 +55,5 @@ v0.3.3 使用 dist-v6-context-fix，schema v6 不变。普通启动发现已运�
 CL-304B1 v0.3.4 输出 dist-v7-drafts，构建 UTC 2026-11-27T08:26:50.836Z；首次启动 schema v6→v7 自动一致备份 backups/schema-v6-*.sqlite3。旧版不读 v7，回退必须先停止、保留新库及新增数据，再恢复兼容备份。用户正常执行 Restart-CyberLife.bat 并刷新旧页面。
 
 CL-304B2a v0.3.5 输出 dist-v7-memory-plus，保留旧静态构建，不升级数据库结构（schema v7）。用户自行重启并刷新；本地会话开关保存在当前浏览器，而非数据库或授权凭证。
+
+CL-304B2b v0.3.6 输出 dist-v7-batch-memory；schema v7 不变，原构建保留，用户安全重启刷新。无新依赖、无需下载 Embedding 模型或构建额外索引。

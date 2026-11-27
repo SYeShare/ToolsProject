@@ -21,6 +21,7 @@
 /frontend/dist-v6-context-fix/
 /frontend/dist-v7-drafts/
 /frontend/dist-v7-memory-plus/
+/frontend/dist-v7-batch-memory/
 instance.identity
 instance.lock
 /frontend/logs/

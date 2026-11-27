@@ -4,6 +4,8 @@
 
 ## 1. SQLite schema（设计草案，当前实现 v7）
 
+CL-304B2b 无 schema 变更。草稿预览/提交新增互斥 source_ids:UUID[]（2至5条不同来源，仅 memory）；source_id 单条契约保持。批量预览 source_ids、source_text（完整 [{seq,content}] JSON，最多6000 UTF-8字节）、source_seq（第一条）、truncated=false、instruction、目标模型及 max_output_tokens。HMAC 绑定有序来源、摘要、角色/模型版本及请求键；turn.draft_guard 保存来源 ID 列表和摘要，运行前校验。模型输出必须为每个来源序号恰好一项的 [{seq,content:string|null}]，不允许其他字段、未知或重复序号；内容1至1000字符，null 无候选。事务写入每条来源的待审核记忆，规范化重复跳过；无效整批回滚。turn 快照 draft_result 保存 results（source_id/source_seq/outcome/result_id）及 created_count，run_view.draft 返回该摘要；draft_jobs.result_id 兼容保留首个新增 ID。未新增历史消息或表。
+
 CL-304B2a 无 schema 变更。群聊预览、发送、重试预览及重试新增可选 include_group_memory:bool=false；授权令牌绑定该开关及逐轮记忆摘要，turn 返回 context_text / memory_count，快照 group_context_guard 保留 member_epoch、记忆ID/版本及摘要；执行前重算，变化 REVISION_CONFLICT。完成轮次的 group_memory_deliveries 统计发送条次。GET /conversations/{cid}/drafts/sources?kind=memory|diary&before_seq=... 返回 items（id、seq、excerpt、has_draft）、next_cursor（每页30条）；预览与提交可选 source_id UUID，预览返回实际 source_id，已受理请求键不可换来源。未指定仍取最近一条，执行按已绑定来源，不随新消息漂移。浏览器会话记忆偏好仅 localStorage，不是服务器授权。
 
 CL-304B1 新增 draft_jobs(run_id,conversation_id,kind,request_key,outcome,result_id)，关联现有 runs/turns/usage，(conversation_id,request_key) 唯一。kind memory/diary。POST /conversations/{cid}/drafts/preview（kind、request_key UUID）返回 approval_token、source_text/source_seq/truncated、instruction、base_url/model_name/max_output_tokens。POST /conversations/{cid}/drafts 同字段加 approval_token，202 返回 run_view；GET /conversations/{cid}/drafts?kind=memory|diary 查询最近任务；GET /runs/{id} 和取消仍复用，draft 字段含 kind/outcome/result_id，outcome created/no_candidate/duplicate 或 null。普通聊天 latest_run、幂等和 retry 排除草稿。新草稿仅 pending，来源消息ID保留；无聊天消息插入。v6→v7 自动备份迁移。

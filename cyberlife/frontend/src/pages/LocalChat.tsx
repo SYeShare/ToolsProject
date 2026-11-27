@@ -98,7 +98,7 @@ export function LocalChat({conversation,role,roles,model,groupReady,groupExterna
   const lastSeq=useRef(0)
   useEffect(()=>{lastSeq.current=messages.length?messages[messages.length-1].seq:0},[messages])
   useEffect(()=>{
-    if(!ready||group||active(run))return
+    if(!ready||active(run))return
     const c=new AbortController()
     let reading=false
     const timer=setInterval(async()=>{
@@ -107,11 +107,11 @@ export function LocalChat({conversation,role,roles,model,groupReady,groupExterna
       const version=revision.current
       try{
         const r=await api<{items:Message[]}>(root+'/scheduled-messages?after_seq='+lastSeq.current,{signal:c.signal})
-        if(!c.signal.aborted&&!busyRef.current&&version===revision.current&&r.items.length)setMessages(old=>[...old,...r.items.filter(m=>!old.some(x=>x.id===m.id))].sort((a,b)=>a.seq-b.seq))
+        if(!c.signal.aborted&&!busyRef.current&&version===revision.current&&r.items.length){setMessages(old=>[...old,...r.items.filter(m=>!old.some(x=>x.id===m.id))].sort((a,b)=>a.seq-b.seq));const detail=await api<ConversationDetail>(root,{signal:c.signal});if(!c.signal.aborted&&!busyRef.current&&version===revision.current&&detail.latest_run?.proactive){setCurrent(detail.latest_run);if(active(detail.latest_run))subscribe(detail.latest_run.id);onUsage()}}
       }catch{}finally{reading=false}
     },2000)
     return()=>{c.abort();clearInterval(timer)}
-  },[ready,group,run?.status,root])
+  },[ready,run?.status,root,setCurrent,subscribe,onUsage])
   // Publish live state to the right-hand panel without issuing another request.
   useEffect(()=>{onRun(run)},[run,onRun])
   async function dispatch(operation:Pending){
@@ -222,7 +222,7 @@ export function LocalChat({conversation,role,roles,model,groupReady,groupExterna
       const a=document.createElement('a');a.href=url;a.download='cyberlife-'+conversation.id+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
     }catch(e){setError(errorText(e))}
   }
-  return <><Chat useContext={(group?groupExternal:model?.provider==='openai_compatible')?useContext:undefined} onUseContext={changeContext} maxTurns={maxTurns} onTurns={group?setMaxTurns:undefined} mention={mention} onMention={group?setMention:undefined} onManageMembers={onManageMembers} external={group?groupExternal:model?.provider==='openai_compatible'} conversation={conversation} roles={roles} messages={messages} run={run} draft={draft} onDraft={setDraft} onSend={send} onStop={()=>void stop()} busy={busy} disabled={!ready||runtimeBlocked||(group?!groupReady:!model?.enabled||!role?.enabled||!!role.archived_at)||pending?.kind==='retry'} pending={pending!==null} partial={partial} speaker={roles.find(r=>r.id===run?.current_character_id)??role} error={error} onReconnect={()=>{if(pendingRef.current){if(!window.confirm('重新读取服务端状态，不会自动重发。确认放弃当前待确认请求的重试键？'))return;setOperation(null);onNavLock(false)}void synchronize()}} onRetry={ready&&(pending?.kind==='retry'||(!pending&&run&&['failed','interrupted'].includes(run.status)))?retry:undefined} onExport={()=>void exportHistory()} onOlder={()=>void older()} hasOlder={cursor!==null}/>
+  return <><Chat useContext={(group?groupExternal:model?.provider==='openai_compatible')?useContext:undefined} onUseContext={changeContext} maxTurns={maxTurns} onTurns={group?setMaxTurns:undefined} mention={mention} onMention={group?setMention:undefined} onManageMembers={onManageMembers} external={group?groupExternal:model?.provider==='openai_compatible'} conversation={conversation} roles={roles} messages={messages} run={run} draft={draft} onDraft={setDraft} onSend={send} onStop={()=>void stop()} busy={busy} disabled={!ready||runtimeBlocked||(group?!groupReady:!model?.enabled||!role?.enabled||!!role.archived_at)||pending?.kind==='retry'} pending={pending!==null} partial={partial} speaker={roles.find(r=>r.id===run?.current_character_id)??role} error={error} onReconnect={()=>{if(pendingRef.current){if(!window.confirm('重新读取服务端状态，不会自动重发。确认放弃当前待确认请求的重试键？'))return;setOperation(null);onNavLock(false)}void synchronize()}} onRetry={ready&&(pending?.kind==='retry'||(!pending&&run&&!run.proactive&&['failed','interrupted'].includes(run.status)))?retry:undefined} onExport={()=>void exportHistory()} onOlder={()=>void older()} hasOlder={cursor!==null}/>
     {groupReview&&<div className="modal-backdrop"><section className="modal" role="dialog" aria-modal="true" aria-label="群聊记忆确认"><h2>确认群聊发言与记忆</h2><p>外部请求最多 {groupReview.preview.external_requests} 次，输出合计最多 {groupReview.preview.max_external_output_tokens} Token。</p><p className="muted">发送角色设定、可见群聊历史、当前消息和前序角色回复，以及下列逐轮资料。供应商可能收到彼此回复；新成员仍可能通过转述间接获知旧内容。可能计费；HTTP 为明文。取消不发送。</p><div className="context-preview">{groupReview.preview.turns.map((t,i)=><section key={i}><strong>{i+1}. {t.character_name} → {t.model_label} / {t.model_name}</strong><p>{t.base_url||'本地 Mock'} · 历史起点 {t.history_from_seq}</p><p>记忆 {t.memory_count} 条</p><pre className="context-preview">{t.context_text||'无额外资料'}</pre></section>)}</div><div className="modal-actions"><button onClick={()=>closeGroup(false)}>取消</button><button className="primary" onClick={()=>closeGroup(true)}>确认群聊并发送</button></div></section></div>}
     {contextReview&&<div className="modal-backdrop"><section className="modal" role="dialog" aria-modal="true" aria-label="额外上下文确认"><h2>确认本次记忆与关系资料</h2><p>发送至 {contextReview.preview.base_url} · {contextReview.preview.model_name}</p><p>匹配记忆：{contextReview.preview.memory_count} 条 · 关系：{contextReview.preview.relation_included?"已包含":"无"}</p><p className="muted">本次将发送角色设定、本会话历史、当前消息及以下额外资料。可能产生费用，取消已发请求也可能计费；HTTP 网关为明文传输。取消此预览不会发送消息。模型回复可能转述资料并保留在历史中。</p><pre className="context-preview">{contextReview.preview.context_text||"本次没有匹配的记忆或启用的关系，不增加资料。请检查是否选中同一私聊、记忆是否已启用，也可尝试直接询问记忆中的主题。"}</pre><div className="modal-actions"><button onClick={()=>closeContext(false)}>取消</button><button className="primary" onClick={()=>closeContext(true)}>确认上下文并发送</button></div></section></div>}
   </>

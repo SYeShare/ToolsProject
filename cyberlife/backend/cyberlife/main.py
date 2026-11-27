@@ -89,9 +89,17 @@ class JobConfig(StrictModel):
     quiet_start: str=Field(default="22:00",pattern="^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
     quiet_end: str=Field(default="08:00",pattern="^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
     enabled: bool=False
+    generation: Literal["text","ai"]="text"
+    window_end: str | None=Field(default=None,pattern="^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
+    idle_minutes: int=Field(default=0,ge=0,le=10080,strict=True)
+    turns: int=Field(default=1,ge=1,le=3,strict=True)
 
     @model_validator(mode="after")
     def check(self):
+        if self.window_end is not None and (self.frequency!="daily" or self.clock>=self.window_end):
+            raise ValueError("Invalid random window")
+        if self.generation=="text" and self.turns!=1:
+            raise ValueError("Text task must have one turn")
         if not self.title.strip() or not self.content.strip() or (self.frequency=="once" and self.local_date is None):
             raise ValueError("Invalid job")
         if self.local_date and not 2000<=self.local_date.year<=2099:
@@ -103,10 +111,12 @@ class JobConfig(StrictModel):
 class JobCreate(StrictModel):
     id: UUID
     config: JobConfig
+    approval_token: str | None=Field(default=None,pattern="^[0-9a-f]{64}$")
 
 class JobPatch(StrictModel):
     expected_revision: int=Field(ge=1)
     config: JobConfig
+    approval_token: str | None=Field(default=None,pattern="^[0-9a-f]{64}$")
 
 class ConversationDraft(StrictModel):
     kind: Literal["private","group"]="private"
@@ -282,7 +292,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/health")
     async def health(request:Request):
-        return {"version":__version__,"readiness":"ready","db_schema":8,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True}
+        return {"version":__version__,"readiness":"ready","db_schema":9,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True}
 
     @app.get(prefix+"/session")
     async def session(request:Request):
@@ -300,10 +310,12 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
         return {**svc.runtime(),"managed":stop_callback is not None}
 
     @app.post(prefix+"/runtime/pause")
-    async def pause(body:PauseDraft,svc:Auth):
+    async def pause(body:PauseDraft,request:Request,svc:Auth):
         with svc.db.tx():
             svc.db.execute("UPDATE scheduler_state SET paused=? WHERE id=1",(int(body.paused),))
         svc.paused=body.paused
+        if body.paused:
+            request.app.state.scheduler.cancel_active()
         return {**svc.runtime(),"managed":stop_callback is not None}
 
     @app.post(prefix+"/runtime/stop")
@@ -324,13 +336,17 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     async def scheduled_jobs(request:Request,svc:Auth):
         return request.app.state.scheduler.list()
 
+    @app.post(prefix+"/scheduled-jobs/preview")
+    async def preview_job(body:JobConfig,request:Request,svc:Auth):
+        return request.app.state.scheduler.preview(body.model_dump(mode="json"))
+
     @app.post(prefix+"/scheduled-jobs",status_code=201)
     async def create_job(body:JobCreate,request:Request,svc:Auth):
-        return request.app.state.scheduler.save(str(body.id),body.config.model_dump(mode="json"))
+        return request.app.state.scheduler.save(str(body.id),body.config.model_dump(mode="json"),approval=body.approval_token)
 
     @app.patch(prefix+"/scheduled-jobs/{jid}")
     async def edit_job(jid:UUID,body:JobPatch,request:Request,svc:Auth):
-        return request.app.state.scheduler.save(str(jid),body.config.model_dump(mode="json"),body.expected_revision)
+        return request.app.state.scheduler.save(str(jid),body.config.model_dump(mode="json"),body.expected_revision,body.approval_token)
 
     @app.delete(prefix+"/scheduled-jobs/{jid}")
     async def delete_job(jid:UUID,body:Archive,request:Request,svc:Auth):
@@ -339,7 +355,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     @app.get(prefix+"/conversations/{cid}/scheduled-messages")
     async def scheduled_messages(cid:UUID,svc:Auth,after_seq:int=Query(0,ge=0,le=2**63-1)):
         svc.conversation(str(cid))
-        return {"items":svc.db.all("SELECT m.* FROM messages m JOIN scheduled_occurrences o ON o.message_id=m.id WHERE m.conversation_id=? AND m.seq>? ORDER BY m.seq LIMIT 100",(str(cid),after_seq))}
+        return {"items":svc.db.all("SELECT m.*,t.turn_index FROM messages m LEFT JOIN turns t ON t.message_id=m.id WHERE m.conversation_id=? AND m.seq>? AND (EXISTS(SELECT 1 FROM scheduled_occurrences o WHERE o.message_id=m.id) OR EXISTS(SELECT 1 FROM proactive_runs p WHERE p.run_id=m.run_id)) ORDER BY m.seq LIMIT 100",(str(cid),after_seq))}
 
     @app.get(prefix+"/characters")
     async def characters(svc:Auth,cursor:str="",limit:int=Query(50,ge=1,le=100)):

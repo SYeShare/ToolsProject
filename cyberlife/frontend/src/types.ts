@@ -3,7 +3,7 @@ export type Character = Omit<CharacterDraft,'enabled'> & { id:string; enabled:bo
 export type Conversation = {id:string; title:string; kind:'private'|'group'; member_ids:string[];revision?:number}
 export type Message = {id:string; seq:number; sender_kind:'user'|'character'|'system'; character_id:string|null; display_name_snapshot:string; content:string; created_at:string; run_id?:string|null;turn_index?:number|null}
 export type RunStatus = 'queued'|'running'|'cancel_requested'|'completed'|'cancelled'|'failed'|'interrupted'
-export type Run = {id:string; conversation_id:string; status:RunStatus; max_turns:number; current_turn:number; error_code:string|null; last_seq?:number; trigger_message_id?:string;current_character_id?:string|null;completed_turns?:number;context_memory_count?:number;context_relation_included?:boolean;group_memory_deliveries?:number}
+export type Run = {id:string; conversation_id:string; status:RunStatus; max_turns:number; current_turn:number; error_code:string|null; last_seq?:number; trigger_message_id?:string;current_character_id?:string|null;completed_turns?:number;context_memory_count?:number;context_relation_included?:boolean;group_memory_deliveries?:number;proactive?:boolean}
 export type ConversationDetail = Conversation & {latest_run:Run|null}
 export type Usage = {daily_reserved:number; monthly_reserved:number; daily_limit:number; monthly_limit:number; unit:string; cost:number|null;input_tokens?:number;output_tokens?:number;reported_count?:number}
 export type Page<T,C=string> = {items:T[];next_cursor:C|null}

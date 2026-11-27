@@ -2,7 +2,9 @@
 
 状态：草案 v0.1 | CL-001 | 2026-11-26。字段为拟定稳定英文 key。业务时间 UTC ISO8601，显示按用户时区。ID 使用 UUID 字符串。所有表默认单本地 owner，仍保留 owner_id 作为授权边界。
 
-## 1. SQLite schema（设计草案，当前实现 v8）
+## 1. SQLite schema（设计草案，当前实现 v9）
+
+CL-401B/C 增加 scheduled_jobs generation(text/ai), window_end(可空), idle_minutes, turns, approval_json；新增 proactive_runs(run_id,job_id,scheduled_at,job_revision)，外键关联 occurrence。POST /scheduled-jobs/preview 接 JobConfig，返回 approval_token、topic、instruction、roles、authorization_days、daily_calls、daily_tokens；启用 AI 的 POST/PATCH 需要该令牌。授权绑定角色/模型/会话版本及具体配置，7日有效。主动运行使用 system 触发消息（非用户）、现有 run/turn/usage；历史 occurrence 关联 run_status,error_code，run_view.proactive=true；禁止聊天重试。队列延迟>60秒拒绝，暂停或编辑取消；独立每日6次/12000Token及每角色3次，估算非金额硬上限。v8→v9备份迁移。
 
 CL-401A：新增 scheduled_jobs（id、owner_id、conversation_id、character_id、title、content、kind greeting/reminder、frequency daily/once、local_date、clock HH:mm、offset_minutes、quiet_start/end、enabled、next_due_at UTC、revision、created_at/updated_at/archived_at）；scheduled_occurrences（job_id+scheduled_at 唯一、recorded_at、character_id、conversation_id、title 快照、status sent/skipped、reason、message_id）；scheduler_state 单行 paused，原全局暂停跨重启恢复。GET /scheduled-jobs 返回 items/history（最近100条）及 global_daily_limit=10 / role_daily_limit=3；POST 同路径 {id UUID,config} 幂等创建，PATCH /{id} {expected_revision,config}，DELETE /{id} revision 归档。GET /conversations/{cid}/scheduled-messages?after_seq=0 返回至多100条新增定时消息。定时文本 sender_kind=character、run_id=null，不插入 run、turn、usage；与 occurrence 及下一次触发同事务。任务一次/角色三次/全局十次每UTC日；启动过期合并跳过，运行延迟>60秒跳过；安静、暂停、忙、角色不可用、限额均不补发。v7→v8 自动备份。
 

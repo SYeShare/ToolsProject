@@ -72,7 +72,7 @@ class Store:
                           (MOCK,OWNER,"本地 Mock","mock","mock-v1",32768,0.7,2048,1,1))
                 c.execute("PRAGMA user_version=1")
             version = 1
-        elif version not in (1,2,3,4,5,6,7,8) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
+        elif version not in (1,2,3,4,5,6,7,8,9) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
             raise RuntimeError("Unsupported or changed database schema; migration required")
         migration = """CREATE TABLE model_profiles_v2(id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES owners(id), label TEXT NOT NULL, provider TEXT NOT NULL CHECK(provider IN ('mock','openai_compatible')), model_name TEXT NOT NULL, context_tokens INTEGER NOT NULL, temperature REAL NOT NULL, max_output_tokens INTEGER NOT NULL, enabled INTEGER NOT NULL, revision INTEGER NOT NULL, base_url TEXT NOT NULL DEFAULT '', secret_ref TEXT NOT NULL DEFAULT '')"""
         checksum2 = hashlib.sha256(migration.encode()).hexdigest()
@@ -142,18 +142,39 @@ class Store:
             "INSERT INTO scheduler_state VALUES(1,0)"
         )
         checksum8=hashlib.sha256(";".join(migration8).encode()).hexdigest()
-        if version==8:
+        if version>=8:
             if self.one("SELECT checksum FROM schema_migrations WHERE version=8") != {"checksum":checksum8}:
                 raise RuntimeError("Unsupported schema v8 checksum")
+        else:
+            self.backup(7)
+            with self.tx():
+                for sql in migration8:
+                    c.execute(sql)
+                if c.execute("PRAGMA foreign_key_check").fetchone():
+                    raise RuntimeError("Migration foreign key check failed")
+                c.execute("INSERT INTO schema_migrations VALUES(8,?,?)",(now(),checksum8))
+                c.execute("PRAGMA user_version=8")
+        migration9=(
+            "ALTER TABLE scheduled_jobs ADD COLUMN generation TEXT NOT NULL DEFAULT 'text' CHECK(generation IN ('text','ai'))",
+            "ALTER TABLE scheduled_jobs ADD COLUMN window_end TEXT",
+            "ALTER TABLE scheduled_jobs ADD COLUMN idle_minutes INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE scheduled_jobs ADD COLUMN turns INTEGER NOT NULL DEFAULT 1",
+            "ALTER TABLE scheduled_jobs ADD COLUMN approval_json TEXT",
+            "CREATE TABLE proactive_runs(run_id TEXT PRIMARY KEY REFERENCES runs(id),job_id TEXT NOT NULL REFERENCES scheduled_jobs(id),scheduled_at TEXT NOT NULL,job_revision INTEGER NOT NULL,UNIQUE(job_id,scheduled_at),FOREIGN KEY(job_id,scheduled_at) REFERENCES scheduled_occurrences(job_id,scheduled_at))"
+        )
+        checksum9=hashlib.sha256(";".join(migration9).encode()).hexdigest()
+        if version==9:
+            if self.one("SELECT checksum FROM schema_migrations WHERE version=9") != {"checksum":checksum9}:
+                raise RuntimeError("Unsupported schema v9 checksum")
             return
-        self.backup(7)
+        self.backup(8)
         with self.tx():
-            for sql in migration8:
+            for sql in migration9:
                 c.execute(sql)
             if c.execute("PRAGMA foreign_key_check").fetchone():
                 raise RuntimeError("Migration foreign key check failed")
-            c.execute("INSERT INTO schema_migrations VALUES(8,?,?)",(now(),checksum8))
-            c.execute("PRAGMA user_version=8")
+            c.execute("INSERT INTO schema_migrations VALUES(9,?,?)",(now(),checksum9))
+            c.execute("PRAGMA user_version=9")
 
     def migrate_v6(self,migration6,checksum6):
         c=self.conn

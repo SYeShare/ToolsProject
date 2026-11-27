@@ -59,3 +59,5 @@ CL-304B2a v0.3.5 输出 dist-v7-memory-plus，保留旧静态构建，不升级�
 CL-304B2b v0.3.6 输出 dist-v7-batch-memory；schema v7 不变，原构建保留，用户安全重启刷新。无新依赖、无需下载 Embedding 模型或构建额外索引。
 
 CL-401A v0.4.0 输出 dist-v8-scheduler，首次启动从 schema v7→v8 生成 backups/schema-v7-*.sqlite3。旧版不支持 v8；回退先停止服务并保留新版数据库及新数据，再恢复兼容备份。用户自行安全重启；调度仅在后端进程运行时执行，浏览器关闭不会停止，关机或退出后过期不补发。无新依赖。
+
+CL-401B/C v0.4.1 输出 dist-v9-proactive，schema v8→v9 自动备份，原任务 generation=text。无新增依赖，真实模型主动调用仅启用并确认任务后发生；7日授权到期失效。

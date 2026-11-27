@@ -1,13 +1,23 @@
 import asyncio
 import sqlite3
+import json
+import hashlib
+import hmac
+import secrets
+from contextlib import aclosing
 from datetime import datetime, date, time, timedelta, timezone
-from .storage import OWNER, uid
+from .storage import OWNER, uid, now, encode
+from .providers import ModelRequest
 from .service import Problem, require
 
 UTC=timezone.utc
 MAX_JOBS=50
 GLOBAL_DAILY=10
 ROLE_DAILY=3
+AI_DAILY_CALLS=6
+AI_DAILY_TOKENS=12000
+AI_OUTPUT=512
+INSTRUCTION='这是用户设定的定时主动交流任务。根据指定主题生成简短友善的虚构角色消息，不要求用户回复，不施加情绪压力，不编造用户事实。只输出消息正文。'
 
 def stamp(dt):
     return dt.astimezone(UTC).isoformat(timespec="microseconds")
@@ -21,6 +31,14 @@ def next_due(job,after):
     clock=time.fromisoformat(job["clock"])
     day=date.fromisoformat(job["local_date"]) if job["frequency"]=="once" else local.date()
     candidate=datetime.combine(day,clock,tz)
+    if job.get("window_end"):
+        # Choose a future minute within the configured non-cross-midnight window.
+        end=datetime.combine(day,time.fromisoformat(job["window_end"]),tz)
+        first=max(candidate,local.replace(second=0,microsecond=0)+timedelta(minutes=1))
+        if first>=end:
+            first=candidate+timedelta(days=1)
+            end+=timedelta(days=1)
+        return stamp(first+timedelta(minutes=secrets.randbelow(int((end-first).total_seconds()/60))))
     if candidate<=local:
         if job["frequency"]=="once":
             return None
@@ -38,6 +56,34 @@ class Scheduler:
         self.db=svc.db
         self.clock=clock or (lambda:datetime.now(UTC))
         self.task=None
+        svc.scheduler_clock=self.clock
+
+    def ai_plan(self,config):
+        cid=config["conversation_id"]
+        conv=self.svc.conversation(cid)
+        members=self.svc.members(cid)
+        ids=[m["character_id"] for m in members]
+        if not ids or (conv["kind"]=="private" and config["turns"]!=1) or (conv["kind"]=="group" and not 2<=config["turns"]<=min(3,len(ids))):
+            raise Problem("INVALID_ARGUMENT","私聊1轮，群聊2至3轮且不超过成员数量")
+        self.svc.check_members(conv["kind"],ids)
+        return [self.svc.snapshot(cid,mid) for mid in ids[:config["turns"]]]
+
+    def preview(self,config):
+        if config["generation"]!="ai" or not config["enabled"]:
+            raise Problem("INVALID_ARGUMENT","仅启用AI任务需要授权预览")
+        plan=self.ai_plan(config)
+        guard=self.svc.group_guard(config["conversation_id"])
+        token=hmac.new(self.svc.approval_key,encode([config,guard]).encode(),hashlib.sha256).hexdigest()
+        return {"approval_token":token,"guard":guard,"topic":config["content"],"instruction":INSTRUCTION,
+                "roles":[{"name":s["character"]["name"],"persona":{k:s["character"][k] for k in ("persona","style","background","boundaries")},
+                          "provider":s["model"]["provider"],"model_name":s["model"]["model_name"],"base_url":s["model"]["base_url"],
+                          "max_output_tokens":min(AI_OUTPUT,s["model"]["max_output_tokens"],self.svc.settings.max_output_tokens)} for s in plan],
+                "authorization_days":7,"daily_calls":AI_DAILY_CALLS,"daily_tokens":AI_DAILY_TOKENS}
+
+    def cancel_active(self,jid=None):
+        sql="SELECT p.run_id FROM proactive_runs p JOIN runs r ON r.id=p.run_id WHERE r.status IN ('queued','running','cancel_requested')"
+        for row in self.db.all(sql+(" AND p.job_id=?" if jid else ""),(jid,) if jid else ()):
+            self.svc.cancel(row["run_id"])
 
     def role(self,cid):
         if self.svc.conversation(cid)["kind"]!="private":
@@ -54,11 +100,14 @@ class Scheduler:
         return require(self.db.one("SELECT * FROM scheduled_jobs WHERE id=? AND owner_id=? AND archived_at IS NULL",(jid,OWNER)))
 
     def list(self):
-        return {"items":self.db.all("SELECT * FROM scheduled_jobs WHERE owner_id=? AND archived_at IS NULL ORDER BY created_at DESC,id",(OWNER,)),
-                "history":self.db.all("SELECT o.* FROM scheduled_occurrences o JOIN scheduled_jobs j ON j.id=o.job_id WHERE j.owner_id=? ORDER BY o.recorded_at DESC,o.rowid DESC LIMIT 100",(OWNER,)),
-                "global_daily_limit":GLOBAL_DAILY,"role_daily_limit":ROLE_DAILY}
+        items=self.db.all("SELECT * FROM scheduled_jobs WHERE owner_id=? AND archived_at IS NULL ORDER BY created_at DESC,id",(OWNER,))
+        for j in items:
+            approval=json.loads(j.pop("approval_json") or "null")
+            j["approval_expires_at"]=approval["expires_at"] if approval else None
+        history=self.db.all("SELECT o.*,p.run_id,r.status AS run_status,r.error_code FROM scheduled_occurrences o JOIN scheduled_jobs j ON j.id=o.job_id LEFT JOIN proactive_runs p ON p.job_id=o.job_id AND p.scheduled_at=o.scheduled_at LEFT JOIN runs r ON r.id=p.run_id WHERE j.owner_id=? ORDER BY o.recorded_at DESC,o.rowid DESC LIMIT 100",(OWNER,))
+        return {"items":items,"history":history,"global_daily_limit":GLOBAL_DAILY,"role_daily_limit":ROLE_DAILY,"ai_daily_calls":AI_DAILY_CALLS,"ai_daily_tokens":AI_DAILY_TOKENS}
 
-    def save(self,jid,config,revision=None):
+    def save(self,jid,config,revision=None,approval=None):
         if self.svc.closing or self.svc.storage_fault:
             raise Problem("STORAGE_ERROR","任务调度不可用",503)
         with self.db.tx():
@@ -73,20 +122,33 @@ class Scheduler:
                     raise Problem("REVISION_CONFLICT","任务已变化，请刷新",409)
             elif self.db.one("SELECT COUNT(*) n FROM scheduled_jobs WHERE owner_id=? AND archived_at IS NULL",(OWNER,))["n"]>=MAX_JOBS:
                 raise Problem("INVALID_ARGUMENT","最多50个任务")
-            role=self.role(config["conversation_id"]) if config["enabled"] or revision is None else None
-            if role is None and config["conversation_id"]!=old["conversation_id"]:
-                role=self.role(config["conversation_id"])
-            rid=role["id"] if role else old["character_id"]
+            grant=None
+            if config["generation"]=="ai":
+                if config["enabled"]:
+                    preview=self.preview(config)
+                    if not approval or not hmac.compare_digest(approval,preview["approval_token"]):
+                        raise Problem("APPROVAL_REQUIRED","请确认主动任务的模型及发送范围",403)
+                    grant=encode({"guard":preview["guard"],"expires_at":stamp(self.clock()+timedelta(days=7))})
+                if config["enabled"] or revision is None or config["conversation_id"]!=old["conversation_id"]:
+                    rid=self.ai_plan(config)[0]["character"]["id"]
+                else:
+                    rid=old["character_id"]
+            else:
+                role=self.role(config["conversation_id"]) if config["enabled"] or revision is None or config["conversation_id"]!=old["conversation_id"] else None
+                rid=role["id"] if role else old["character_id"]
             due=next_due(config,self.clock()) if config["enabled"] else None
             if config["enabled"] and due is None:
                 raise Problem("INVALID_ARGUMENT","单次任务时间必须在未来")
-            values={**config,"character_id":rid,"next_due_at":due,"updated_at":stamp(self.clock())}
+            values={**config,"approval_json":grant,"character_id":rid,"next_due_at":due,"updated_at":stamp(self.clock())}
             if revision is None:
                 values.update(id=jid,owner_id=OWNER,revision=1,created_at=values["updated_at"])
                 self.db.execute("INSERT INTO scheduled_jobs("+",".join(values)+") VALUES("+",".join("?" for _ in values)+")",tuple(values.values()))
             else:
                 self.db.execute("UPDATE scheduled_jobs SET "+",".join(k+"=?" for k in values)+",revision=revision+1 WHERE id=?",(*values.values(),jid))
-            return self.get(jid)
+            result=self.get(jid)
+        if revision is not None:
+            self.cancel_active(jid)
+        return result
 
     def remove(self,jid,revision):
         if self.svc.closing or self.svc.storage_fault:
@@ -96,6 +158,7 @@ class Scheduler:
             if row["revision"]!=revision:
                 raise Problem("REVISION_CONFLICT","任务已变化，请刷新",409)
             self.db.execute("UPDATE scheduled_jobs SET archived_at=?,enabled=0,next_due_at=NULL,revision=revision+1 WHERE id=?",(stamp(self.clock()),jid))
+        self.cancel_active(jid)
         return {"deleted":True}
 
     def tick(self,startup=False):
@@ -103,6 +166,7 @@ class Scheduler:
         current=stamp(when)
         due=self.db.all("SELECT id FROM scheduled_jobs WHERE owner_id=? AND enabled=1 AND archived_at IS NULL AND next_due_at<=? ORDER BY next_due_at,id",(OWNER,current))
         for item in due:
+            run_id=None
             with self.db.tx():
                 job=self.get(item["id"])
                 scheduled=job["next_due_at"]
@@ -113,7 +177,7 @@ class Scheduler:
                     self.advance(job,when)
                     continue
                 reason=None
-                role=None
+                role=None;plan=None
                 if startup or (when-parse(scheduled)).total_seconds()>60:
                     reason="expired"
                 elif self.svc.paused or self.svc.closing or self.svc.storage_fault:
@@ -122,11 +186,24 @@ class Scheduler:
                     reason="quiet"
                 else:
                     try:
-                        role=self.role(job["conversation_id"])
-                        if role["id"]!=job["character_id"]:
+                        if job["generation"]=="ai":
+                            grant=json.loads(job["approval_json"] or "null")
+                            if not grant or grant["expires_at"]<=current or self.svc.group_guard(job["conversation_id"])!=grant["guard"]:
+                                reason="approval_expired"
+                            else:
+                                plan=self.ai_plan(job)
+                                role=plan[0]["character"]
+                        else:
+                            role=self.role(job["conversation_id"])
+                        if role and role["id"]!=job["character_id"]:
                             reason="role_unavailable"
                     except Problem:
                         reason="role_unavailable"
+                    if reason is None and job["idle_minutes"]:
+                        row=self.db.one("SELECT created_at FROM messages WHERE conversation_id=? AND sender_kind='user' ORDER BY seq DESC LIMIT 1",(job["conversation_id"],))
+                        since=parse(row["created_at"] if row else self.svc.conversation(job["conversation_id"])["created_at"])
+                        if (when-since).total_seconds()<job["idle_minutes"]*60:
+                            reason="not_idle"
                     if reason is None and self.db.one("SELECT id FROM runs WHERE conversation_id=? AND status IN ('queued','running','cancel_requested')",(job["conversation_id"],)):
                         reason="busy"
                     if reason is None:
@@ -136,17 +213,35 @@ class Scheduler:
                         per_job=self.db.one("SELECT COUNT(*) n FROM scheduled_occurrences WHERE status='sent' AND job_id=? AND recorded_at LIKE ?",(job["id"],day))["n"]
                         if count>=GLOBAL_DAILY or per_role>=ROLE_DAILY or per_job>=1:
                             reason="daily_limit"
+                if reason is None and plan:
+                    try:
+                        self.svc.check_capacity(job["conversation_id"])
+                    except Problem:
+                        reason="busy"
                 mid=None
                 if reason is None:
                     mid=uid()
                     cid=job["conversation_id"]
-                    self.db.execute("INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?,?,?)",(mid,cid,self.svc.next_seq(cid),"character",role["id"],role["name"],job["content"],"committed",None,None,current))
+                    self.db.execute("INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?,?,?)",(mid,cid,self.svc.next_seq(cid),"system" if plan else "character",None if plan else role["id"],"主动任务" if plan else role["name"],job["content"],"committed",None,None,current))
+                    if plan:
+                        run_id=self.svc.create_run(cid,mid,plan)
+                        self.db.execute("UPDATE messages SET run_id=? WHERE id=?",(run_id,mid))
                 self.db.execute("INSERT INTO scheduled_occurrences(job_id,scheduled_at,recorded_at,character_id,conversation_id,title,status,reason,message_id) VALUES(?,?,?,?,?,?,?,?,?)",
                                 (job["id"],scheduled,current,job["character_id"],job["conversation_id"],job["title"],"skipped" if reason else "sent",reason,mid))
                 self.advance(job,when)
+                if reason=="approval_expired":
+                    self.db.execute("UPDATE scheduled_jobs SET enabled=0,next_due_at=NULL,approval_json=NULL WHERE id=?",(job["id"],))
+                if run_id:
+                    self.db.execute("INSERT INTO proactive_runs VALUES(?,?,?,?)",(run_id,job["id"],scheduled,job["revision"]+1))
+            if run_id:
+                self.svc.schedule(run_id)
 
     def advance(self,job,when):
-        due=next_due(job,when) if job["frequency"]=="daily" else None
+        after=when
+        if job.get("window_end"):
+            tz=timezone(timedelta(minutes=job["offset_minutes"]))
+            after=datetime.combine(when.astimezone(tz).date(),time.fromisoformat(job["window_end"]),tz)
+        due=next_due(job,after) if job["frequency"]=="daily" else None
         self.db.execute("UPDATE scheduled_jobs SET next_due_at=?,enabled=?,revision=revision+1,updated_at=? WHERE id=?",
                         (due,int(due is not None),stamp(when),job["id"]))
 
@@ -171,3 +266,91 @@ class Scheduler:
             self.task.cancel()
             await asyncio.gather(self.task,return_exceptions=True)
             self.task=None
+
+def validate_proactive(svc,entry):
+    job=require(svc.db.one("SELECT * FROM scheduled_jobs WHERE id=? AND archived_at IS NULL",(entry["job_id"],)))
+    clock=svc.scheduler_clock()
+    grant=json.loads(job["approval_json"] or "null")
+    if svc.paused or svc.closing or svc.storage_fault:
+        raise Problem("PAUSED","主动任务暂停",409)
+    if job["revision"]!=entry["job_revision"] or not grant or grant["expires_at"]<=stamp(clock) or svc.group_guard(job["conversation_id"])!=grant["guard"]:
+        raise Problem("REVISION_CONFLICT","主动任务授权已失效",409)
+    if quiet(job,clock):
+        raise Problem("PAUSED","安静时段",409)
+    return job
+
+async def execute_proactive(svc,entry):
+    rid=entry["run_id"]
+    db=svc.db
+    for index in range(1,svc.run(rid)["max_turns"]+1):
+        with db.tx():
+            run=svc.run(rid)
+            if run["status"] not in ("queued","running"):
+                return
+            job=validate_proactive(svc,entry)
+            if index==1 and (svc.scheduler_clock()-parse(entry["scheduled_at"])).total_seconds()>60:
+                raise Problem("QUEUE_TIMEOUT","主动任务已过期",409)
+            turn=require(db.one("SELECT * FROM turns WHERE run_id=? AND turn_index=?",(rid,index)))
+            snap=json.loads(turn["model_snapshot_json"])
+            ch,model=snap["character"],snap["model"]
+            history=[{"sender_kind":"user","content":job["content"]}]
+            for m in db.all("SELECT * FROM messages WHERE run_id=? AND sender_kind='character' ORDER BY seq",(rid,)):
+                history.append({"sender_kind":"user","content":m["display_name_snapshot"]+"："+m["content"]})
+            limit=min(AI_OUTPUT,model["max_output_tokens"],svc.settings.max_output_tokens)
+            amount=sum(len(ch[k].encode("utf-8")) for k in ("name","persona","style","background","boundaries"))+len(INSTRUCTION.encode("utf-8"))+256+limit+sum(len(m["content"].encode("utf-8"))+16 for m in history)
+            if amount>model["context_tokens"]:
+                raise Problem("CONTEXT_LIMIT","主动任务上下文超限",422)
+            day=now()[:10]+"%"
+            totals=db.one("SELECT COUNT(*) n,COALESCE(SUM(u.reserved_tokens),0) tokens FROM usage u JOIN turns t ON t.id=u.turn_id JOIN proactive_runs p ON p.run_id=t.run_id WHERE u.created_at LIKE ?",(day,))
+            role_count=db.one("SELECT COUNT(*) n FROM usage u JOIN turns t ON t.id=u.turn_id JOIN proactive_runs p ON p.run_id=t.run_id WHERE u.created_at LIKE ? AND t.character_id=?",(day,ch["id"]))["n"]
+            if totals["n"]>=AI_DAILY_CALLS or totals["tokens"]+amount>AI_DAILY_TOKENS or role_count>=ROLE_DAILY:
+                raise Problem("BUDGET_EXCEEDED","主动任务独立预算不足",429)
+            svc.reserve(turn["id"],amount)
+            token=uid()
+            db.execute("UPDATE runs SET status='running',current_turn=?,execution_token=?,started_at=COALESCE(started_at,?) WHERE id=?",(index,token,now(),rid))
+            db.execute("UPDATE turns SET status='running' WHERE id=?",(turn["id"],))
+            if index==1:
+                db.event(rid,"run.started",status="running")
+            db.event(rid,"turn.started",character_id=ch["id"],turn_index=index)
+        parts=[];size=0;finished=False;usage=None
+        adapter=svc.provider if model["provider"]=="mock" else svc.gateway
+        async with asyncio.timeout(svc.settings.turn_timeout_sec):
+            async with aclosing(adapter.stream(ModelRequest(ch,history,limit,model,(),INSTRUCTION))) as events:
+                async for event in events:
+                    if finished:
+                        raise Problem("PROVIDER_ERROR","无效终止事件",502)
+                    if event.kind=="finish":
+                        finished=True
+                    elif event.kind=="usage":
+                        usage=event.usage
+                    elif event.kind=="delta":
+                        size+=len(event.delta.encode("utf-8"))
+                        if size>min(8192,limit*32):
+                            raise Problem("CONTEXT_LIMIT","主动消息输出过长",422)
+                        parts.append(event.delta)
+                    else:
+                        raise Problem("PROVIDER_ERROR","无效模型事件",502)
+        output="".join(parts).strip()
+        if not finished or not output:
+            raise Problem("PROVIDER_ERROR","主动消息未正常结束",502)
+        with db.tx():
+            live=svc.run(rid)
+            if live["status"]!="running" or live["execution_token"]!=token:
+                return
+            validate_proactive(svc,entry)
+            mid=uid()
+            cid=run["conversation_id"]
+            db.execute("INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?,?,?)",(mid,cid,svc.next_seq(cid),"character",ch["id"],ch["name"],output,"committed",None,rid,now()))
+            db.execute("UPDATE turns SET status='completed',message_id=? WHERE id=?",(mid,turn["id"]))
+            if model["provider"]=="mock":
+                db.execute("UPDATE usage SET status='mock_estimate' WHERE turn_id=?",(turn["id"],))
+            elif usage is not None:
+                db.execute("UPDATE usage SET status='reported',input_tokens=?,output_tokens=?,reserved_tokens=? WHERE turn_id=?",(usage[0],usage[1],sum(usage),turn["id"]))
+            else:
+                db.execute("UPDATE usage SET status='unknown' WHERE turn_id=?",(turn["id"],))
+            msg=db.one("SELECT * FROM messages WHERE id=?",(mid,))
+            msg["turn_index"]=index
+            db.event(rid,"message.committed",message_id=mid,character_id=ch["id"],turn_index=index,message=msg)
+            if index==run["max_turns"]:
+                svc.finish(rid,"completed")
+        await asyncio.sleep(0)

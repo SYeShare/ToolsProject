@@ -27,7 +27,7 @@ export function Shell(p:Props){
         <button className={'mode-switch '+(p.mode==='local'?'is-local':'')} onClick={()=>p.onMode(p.mode==='demo'?'local':'demo')} title="切换独立工作模式"><Power size={15}/>{p.mode==='demo'?'演示模式':'本地私聊'}<ChevronDown size={13}/></button>
         <span className="top-chip model-chip"><Box size={17}/>模型：{p.modelLabel??'Mock'}</span>
         <div className="top-chip budget-chip"><Database size={17}/><div><span>{p.mode==='demo'?'演示预算':'今日占用 / 预算'}：{p.usage?number(p.usage.daily_reserved)+' / '+number(p.usage.daily_limit):'—'}{p.usage?'（'+rate+'%）':''}</span><div className="progress"><i style={{width:rate+'%'}}/></div></div></div>
-        <button className="pause-button" role="switch" aria-checked={!!p.paused} disabled={!p.onPause} onClick={p.onPause} title={p.onPause?(p.mode==='demo'?'仅暂停演示':'暂停接受新任务，已运行任务继续'):'暂停暂不可用'}>全局暂停 <span className={'switch '+(p.paused?'on':'')}/></button>
+        <button className="pause-button" role="switch" aria-checked={!!p.paused} disabled={!p.onPause} onClick={p.onPause} title={p.onPause?(p.mode==='demo'?'仅暂停演示':'暂停新任务并停止主动运行，普通聊天继续'):'暂停暂不可用'}>全局暂停 <span className={'switch '+(p.paused?'on':'')}/></button>
         <button className="top-chip" onClick={()=>p.onPage('settings')}><Settings size={17}/>设置</button>
       </div>
     </header>

@@ -57,6 +57,8 @@ class ChatService:
             return None
         row=dict(row)
         row.pop("execution_token",None)
+        if self.db.one("SELECT run_id FROM proactive_runs WHERE run_id=?",(row["id"],)):
+            row["proactive"]=True
         turn=self.db.one("SELECT character_id FROM turns WHERE run_id=? AND turn_index=?",(row["id"],row["current_turn"]))
         row["current_character_id"]=turn["character_id"] if turn else None
         row["completed_turns"]=self.db.one("SELECT COUNT(*) AS n FROM turns WHERE run_id=? AND status='completed'",(row["id"],))["n"]
@@ -805,6 +807,8 @@ class ChatService:
 
     def retry_plan(self,rid):
         old=self.run(rid)
+        if self.db.one("SELECT run_id FROM proactive_runs WHERE run_id=?",(rid,)):
+            raise Problem("INVALID_ARGUMENT","主动任务不自动重试，请重新配置任务",409)
         if self.db.one("SELECT run_id FROM draft_jobs WHERE run_id=?",(rid,)):
             raise Problem("INVALID_ARGUMENT","草稿任务请重新预览发起，不使用聊天重试",409)
         if old["status"] not in ("failed","interrupted"):
@@ -922,6 +926,11 @@ class ChatService:
         try:
             if self.storage_fault or self.closing:
                 raise Problem("STORAGE_ERROR","运行不可用",503)
+            proactive=self.db.one("SELECT * FROM proactive_runs WHERE run_id=?",(rid,))
+            if proactive:
+                from .scheduler import execute_proactive
+                await execute_proactive(self,proactive)
+                return
             draft=self.db.one("SELECT * FROM draft_jobs WHERE run_id=?",(rid,))
             if draft:
                 await self.execute_draft(rid,draft)

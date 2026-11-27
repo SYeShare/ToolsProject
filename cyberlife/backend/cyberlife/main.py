@@ -186,6 +186,13 @@ class MemberPatch(StrictModel):
     expected_revision: int=Field(ge=1)
 
 
+class MemoryDefault(StrictModel):
+    mode: Literal["off","confirm","auto"]
+
+class MemoryPolicyPatch(MemoryDefault):
+    expected_revision: int=Field(ge=0)
+    approval_token: str | None=Field(default=None,pattern="^[0-9a-f]{64}$")
+
 class MessageDraft(StrictModel):
     client_message_id: UUID
     content: str=Field(min_length=1,max_length=8000)
@@ -196,6 +203,7 @@ class MessageDraft(StrictModel):
     group_approval: str | None = Field(default=None,pattern="^[0-9a-f]{64}$")
     context_approval: str | None = Field(default=None,pattern="^[0-9a-f]{64}$")
     include_group_memory: bool=False
+    auto_context: bool=False
 
 
 class DraftRequest(StrictModel):
@@ -212,6 +220,7 @@ class RetryDraft(StrictModel):
     group_approval: str | None = Field(default=None,pattern="^[0-9a-f]{64}$")
     context_approval: str | None = Field(default=None,pattern="^[0-9a-f]{64}$")
     include_group_memory: bool=False
+    auto_context: bool=False
 
 
 class ModelDraft(StrictModel):
@@ -350,7 +359,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/health")
     async def health(request:Request):
-        return {"version":__version__,"readiness":"ready","db_schema":10,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
+        return {"version":__version__,"readiness":"ready","db_schema":11,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
 
     @app.get(prefix+"/session")
     async def session(request:Request):
@@ -639,13 +648,33 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
         conversation=svc.conversation(str(cid))
         return {"conversation":conversation,"messages":svc.db.all("SELECT * FROM messages WHERE conversation_id=? ORDER BY seq",(str(cid),))}
 
+    @app.get(prefix+"/memory-policy-default")
+    async def memory_default(svc:Auth):
+        return {"mode":svc.memory_default()}
+
+    @app.patch(prefix+"/memory-policy-default")
+    async def set_memory_default(body:MemoryDefault,svc:Auth):
+        return svc.set_memory_default(body.mode)
+
+    @app.get(prefix+"/conversations/{cid}/memory-policy")
+    async def memory_policy(cid:UUID,svc:Auth):
+        return svc.memory_policy(str(cid))
+
+    @app.post(prefix+"/conversations/{cid}/memory-policy/preview")
+    async def preview_policy(cid:UUID,svc:Auth):
+        return svc.policy_preview(str(cid))
+
+    @app.patch(prefix+"/conversations/{cid}/memory-policy")
+    async def set_policy(cid:UUID,body:MemoryPolicyPatch,svc:Auth):
+        return svc.set_memory_policy(str(cid),body.mode,body.expected_revision,body.approval_token)
+
     @app.post(prefix+"/conversations/{cid}/preview")
     async def preview_send(cid:UUID,body:MessageDraft,svc:Auth):
         return svc.preview_send(str(cid),str(body.client_message_id),body.content,body.max_turns,str(body.mention_ids[0]) if body.mention_ids else None,body.include_group_memory)
 
     @app.post(prefix+"/conversations/{cid}/messages",status_code=202)
     async def send(cid:UUID,body:MessageDraft,svc:Auth):
-        return svc.submit(str(cid),str(body.client_message_id),body.content,body.approved_model_id,body.approved_model_revision,body.max_turns,str(body.mention_ids[0]) if body.mention_ids else None,body.group_approval,body.context_approval,body.include_group_memory)
+        return svc.submit(str(cid),str(body.client_message_id),body.content,body.approved_model_id,body.approved_model_revision,body.max_turns,str(body.mention_ids[0]) if body.mention_ids else None,body.group_approval,body.context_approval,body.include_group_memory,body.auto_context)
 
     @app.get(prefix+"/runs/{rid}")
     async def snapshot(rid:UUID,svc:Auth):
@@ -663,7 +692,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.post(prefix+"/runs/{rid}/retry",status_code=202)
     async def retry(rid:UUID,body:RetryDraft,svc:Auth):
-        return svc.retry(str(rid),str(body.client_request_id),body.approved_model_id,body.approved_model_revision,body.group_approval,body.context_approval,body.include_group_memory)
+        return svc.retry(str(rid),str(body.client_request_id),body.approved_model_id,body.approved_model_revision,body.group_approval,body.context_approval,body.include_group_memory,body.auto_context)
 
     @app.get(prefix+"/runs/{rid}/events")
     async def events(rid:UUID,request:Request,svc:Auth,last_event_id:Annotated[str|None,Header()]=None):

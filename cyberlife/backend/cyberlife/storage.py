@@ -72,7 +72,7 @@ class Store:
                           (MOCK,OWNER,"本地 Mock","mock","mock-v1",32768,0.7,2048,1,1))
                 c.execute("PRAGMA user_version=1")
             version = 1
-        elif version not in (1,2,3,4,5,6,7,8,9,10) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
+        elif version not in (1,2,3,4,5,6,7,8,9,10,11) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
             raise RuntimeError("Unsupported or changed database schema; migration required")
         migration = """CREATE TABLE model_profiles_v2(id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES owners(id), label TEXT NOT NULL, provider TEXT NOT NULL CHECK(provider IN ('mock','openai_compatible')), model_name TEXT NOT NULL, context_tokens INTEGER NOT NULL, temperature REAL NOT NULL, max_output_tokens INTEGER NOT NULL, enabled INTEGER NOT NULL, revision INTEGER NOT NULL, base_url TEXT NOT NULL DEFAULT '', secret_ref TEXT NOT NULL DEFAULT '')"""
         checksum2 = hashlib.sha256(migration.encode()).hexdigest()
@@ -183,18 +183,36 @@ class Store:
             "CREATE INDEX outbox_attempted ON outbox(attempted_at)"
         )
         checksum10=hashlib.sha256(";".join(migration10).encode()).hexdigest()
-        if version==10:
+        if version>=10:
             if self.one("SELECT checksum FROM schema_migrations WHERE version=10") != {"checksum":checksum10}:
                 raise RuntimeError("Unsupported schema v10 checksum")
+        else:
+            self.backup(9)
+            with self.tx():
+                for sql in migration10:
+                    c.execute(sql)
+                if c.execute("PRAGMA foreign_key_check").fetchone():
+                    raise RuntimeError("Migration foreign key check failed")
+                c.execute("INSERT INTO schema_migrations VALUES(10,?,?)",(now(),checksum10))
+                c.execute("PRAGMA user_version=10")
+        migration11=(
+            "CREATE TABLE memory_policy_defaults(owner_id TEXT PRIMARY KEY REFERENCES owners(id),mode TEXT NOT NULL CHECK(mode IN ('off','confirm','auto')))",
+            "INSERT INTO memory_policy_defaults VALUES('"+OWNER+"','off')",
+            "CREATE TABLE conversation_memory_policies(conversation_id TEXT PRIMARY KEY REFERENCES conversations(id),mode TEXT NOT NULL CHECK(mode IN ('off','confirm','auto')),revision INTEGER NOT NULL,grant_json TEXT,updated_at TEXT NOT NULL)"
+        )
+        checksum11=hashlib.sha256(";".join(migration11).encode()).hexdigest()
+        if version==11:
+            if self.one("SELECT checksum FROM schema_migrations WHERE version=11") != {"checksum":checksum11}:
+                raise RuntimeError("Unsupported schema v11 checksum")
             return
-        self.backup(9)
+        self.backup(10)
         with self.tx():
-            for sql in migration10:
+            for sql in migration11:
                 c.execute(sql)
             if c.execute("PRAGMA foreign_key_check").fetchone():
                 raise RuntimeError("Migration foreign key check failed")
-            c.execute("INSERT INTO schema_migrations VALUES(10,?,?)",(now(),checksum10))
-            c.execute("PRAGMA user_version=10")
+            c.execute("INSERT INTO schema_migrations VALUES(11,?,?)",(now(),checksum11))
+            c.execute("PRAGMA user_version=11")
 
     def migrate_v6(self,migration6,checksum6):
         c=self.conn

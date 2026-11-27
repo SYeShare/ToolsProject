@@ -1,17 +1,36 @@
 import {useCallback,useEffect,useRef,useState} from 'react'
 import {Chat} from '../components/Chat'
 import {api,ApiError,errorText,streamRun,connect} from '../api/client'
-import type {Accepted,Character,Conversation,ConversationDetail,Message,Page,Run,ModelProfile,GroupPreview,ContextPreview} from '../types'
+import type {Accepted,Character,Conversation,ConversationDetail,Message,Page,Run,ModelProfile,GroupPreview,ContextPreview,MemoryMode,MemoryPolicy} from '../types'
 import {active} from '../types'
-type Approval={approved_model_id?:string;approved_model_revision?:number;group_approval?:string;context_approval?:string;include_group_memory?:boolean}
+type Approval={approved_model_id?:string;approved_model_revision?:number;group_approval?:string;context_approval?:string;include_group_memory?:boolean;auto_context?:boolean}
 type Pending=({kind:'send';key:string;content:string;maxTurns:number;mention:string}|{kind:'retry';key:string;id:string}) & {approval:Approval}
 export function LocalChat({conversation,role,roles,model,groupReady,groupExternal,runtimeBlocked,onManageMembers,onRun,onUsage,onNavLock}:{conversation:Conversation;role?:Character;roles:Character[];model?:ModelProfile;groupReady?:boolean;groupExternal?:boolean;runtimeBlocked?:boolean;onManageMembers?:()=>void;onRun:(r:Run|null)=>void;onUsage:()=>void;onNavLock:(locked:boolean)=>void}){
   const [messages,setMessages]=useState<Message[]>([])
   const [run,setRun]=useState<Run|null>(null)
   const [draft,setDraft]=useState('')
   const preferenceKey='cyberlife.memory.preview.'+conversation.id
-  const [useContext,setUseContext]=useState(()=>{try{return localStorage.getItem(preferenceKey)==='1'}catch{return false}})
-  function changeContext(value:boolean){setUseContext(value);try{localStorage.setItem(preferenceKey,value?'1':'0')}catch{}}
+  const [policy,setPolicy]=useState<MemoryPolicy>({mode:'off',revision:0,valid:false,configured:false})
+  const useContext=policy.mode==='confirm'
+  const automatic=policy.mode==='auto'&&(conversation.kind==='group'?!!groupExternal:model?.provider==='openai_compatible')
+  async function changePolicy(mode:MemoryMode){
+    if(busyRef.current||pendingRef.current||active(run))return
+    setWorking(true);onNavLock(true);setError('')
+    try{
+      const current=await api<MemoryPolicy>(root+'/memory-policy')
+      let approval_token:string|undefined
+      if(mode==='auto'){
+        const preview=await api<{approval_token:string;revision:number;targets:{character:string;model:string;base_url:string;provider:string;history_from_seq:number}[]}>(root+'/memory-policy/preview',{method:'POST',body:{}})
+        const targets=preview.targets.map(t=>t.character+' → '+t.model+' · '+(t.base_url||'本地 Mock')+' · 历史起点 '+t.history_from_seq).join('\n')
+        if(!window.confirm('启用本会话自动授权？以后由你点击发送或重试时，无需再次确认。\n'+targets+'\n\n授权包括当前及以后已审核的本会话记忆'+(group?'（按成员可见范围），本次群聊前序回复':'与启用的用户关系设定')+'、角色设定、可见聊天历史及当前消息。回复可能转述资料。每次群聊最多10轮，仍受模型预算限制。HTTP 地址为明文，可能产生费用。授权跨重启保留，可切换策略撤销；角色、模型或成员配置改变后失效。不会授权主动任务或外部渠道。'))return
+        if(preview.revision!==current.revision)throw new Error('策略已变化，请重试')
+        approval_token=preview.approval_token
+      }
+      setPolicy(await api<MemoryPolicy>(root+'/memory-policy',{method:'PATCH',body:{mode,expected_revision:current.revision,approval_token}}))
+      try{localStorage.removeItem(preferenceKey)}catch{}
+    }catch(e){setError(errorText(e))}
+    finally{setWorking(false);onNavLock(false)}
+  }
   const [contextReview,setContextReview]=useState<{preview:ContextPreview;operation:Pending}|null>(null)
   const [groupReview,setGroupReview]=useState<{preview:GroupPreview;operation:Pending}|null>(null)
   const group=conversation.kind==='group'
@@ -86,13 +105,19 @@ export function LocalChat({conversation,role,roles,model,groupReady,groupExterna
     try{
       await connect(c.signal)
       const detail=await api<ConversationDetail>(root,{signal:c.signal})
+      let loadedPolicy=await api<MemoryPolicy>(root+'/memory-policy',{signal:c.signal})
+      let legacy=false
+      try{legacy=localStorage.getItem(preferenceKey)==='1'}catch{}
+      if(!loadedPolicy.configured&&legacy){
+        loadedPolicy=await api<MemoryPolicy>(root+'/memory-policy',{method:'PATCH',body:{mode:'confirm',expected_revision:loadedPolicy.revision},signal:c.signal})
+      }
       await loadHistory(c.signal)
       if(c.signal.aborted)return
-      setCurrent(detail.latest_run);setReady(true);onUsage()
+      setPolicy(loadedPolicy);setCurrent(detail.latest_run);setReady(true);onUsage()
       if(active(detail.latest_run)&&detail.latest_run)subscribe(detail.latest_run.id)
     }catch(e){if(!c.signal.aborted)setError(errorText(e))}
     finally{if(!c.signal.aborted)setWorking(false)}
-  },[root,loadHistory,onUsage,setCurrent,subscribe])
+  },[root,loadHistory,onUsage,setCurrent,subscribe,preferenceKey])
   useEffect(()=>{void synchronize();return()=>{lifecycle.current?.abort();stream.current?.abort();revision.current++;onNavLock(false)}},[synchronize,onNavLock])
   // Scheduled local texts do not have run/SSE events. Poll only new texts, preserving older pages.
   const lastSeq=useRef(0)
@@ -126,11 +151,12 @@ export function LocalChat({conversation,role,roles,model,groupReady,groupExterna
       try{await loadHistory()}catch(e){setError('已受理，但历史读取失败：'+errorText(e))}
       subscribe(result.run_id);onUsage()
     }catch(e){
-      if(e instanceof ApiError&&e.status>=400&&e.status<500){setOperation(null);setError(e.code+'：'+e.message)}
+      if(e instanceof ApiError&&e.status>=400&&e.status<500){setOperation(null);setError(e.code+'：'+e.message);if(operation.approval.auto_context){try{setPolicy(await api<MemoryPolicy>(root+'/memory-policy'))}catch{}}}
       else setError('请求结果未知：'+errorText(e)+'。确认发送/重试将复用同一幂等键；也可重新同步。')
     }finally{setWorking(false);onNavLock(pendingRef.current!==null)}
   }
   function approval():Approval|null{
+    if(automatic){if(!policy.valid){setError('自动授权待确认或已失效，请点击重新授权，或切换记忆策略');return null}return {auto_context:true}}
     if(group){if(!groupReady){setError('群成员或模型不可用，请管理成员');return null}return {}}
     if(!model||!model.enabled){setError('当前模型不可用，请在设置中启用或更换模型');return null}
     if(model.provider==='mock')return {}
@@ -189,12 +215,12 @@ export function LocalChat({conversation,role,roles,model,groupReady,groupExterna
   function send(){
     if(busyRef.current||active(run)||!ready||runtimeBlocked)return
     if(pendingRef.current){if(pendingRef.current.kind==='send')void dispatch(pendingRef.current);return}
-    if(draft.trim()){const a=approval();if(a){const op:Pending={kind:'send',key:crypto.randomUUID(),content:draft,maxTurns:group?maxTurns:1,mention:group?mention:'',approval:a};if(group)void confirmGroup(op);else if(useContext&&model?.provider==='openai_compatible')void previewContext(op);else void dispatch(op)}}
+    if(draft.trim()){const a=approval();if(a){const op:Pending={kind:'send',key:crypto.randomUUID(),content:draft,maxTurns:group?maxTurns:1,mention:group?mention:'',approval:a};if(a.auto_context)void dispatch(op);else if(group)void confirmGroup(op);else if(useContext&&model?.provider==='openai_compatible')void previewContext(op);else void dispatch(op)}}
   }
   function retry(){
     if(busyRef.current||active(run)||!ready||runtimeBlocked)return
     if(pendingRef.current){if(pendingRef.current.kind==='retry')void dispatch(pendingRef.current);return}
-    if(run&&(run.status==='failed'||run.status==='interrupted')){const a=approval();if(a){const op:Pending={kind:'retry',key:crypto.randomUUID(),id:run.id,approval:a};if(group)void confirmGroup(op);else if(useContext&&model?.provider==='openai_compatible')void previewContext(op);else void dispatch(op)}}
+    if(run&&(run.status==='failed'||run.status==='interrupted')){const a=approval();if(a){const op:Pending={kind:'retry',key:crypto.randomUUID(),id:run.id,approval:a};if(a.auto_context)void dispatch(op);else if(group)void confirmGroup(op);else if(useContext&&model?.provider==='openai_compatible')void previewContext(op);else void dispatch(op)}}
   }
   async function stop(){
     if(!run||!active(run)||busyRef.current)return
@@ -222,7 +248,7 @@ export function LocalChat({conversation,role,roles,model,groupReady,groupExterna
       const a=document.createElement('a');a.href=url;a.download='cyberlife-'+conversation.id+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
     }catch(e){setError(errorText(e))}
   }
-  return <><Chat useContext={(group?groupExternal:model?.provider==='openai_compatible')?useContext:undefined} onUseContext={changeContext} maxTurns={maxTurns} onTurns={group?setMaxTurns:undefined} mention={mention} onMention={group?setMention:undefined} onManageMembers={onManageMembers} external={group?groupExternal:model?.provider==='openai_compatible'} conversation={conversation} roles={roles} messages={messages} run={run} draft={draft} onDraft={setDraft} onSend={send} onStop={()=>void stop()} busy={busy} disabled={!ready||runtimeBlocked||(group?!groupReady:!model?.enabled||!role?.enabled||!!role.archived_at)||pending?.kind==='retry'} pending={pending!==null} partial={partial} speaker={roles.find(r=>r.id===run?.current_character_id)??role} error={error} onReconnect={()=>{if(pendingRef.current){if(!window.confirm('重新读取服务端状态，不会自动重发。确认放弃当前待确认请求的重试键？'))return;setOperation(null);onNavLock(false)}void synchronize()}} onRetry={ready&&(pending?.kind==='retry'||(!pending&&run&&!run.proactive&&['failed','interrupted'].includes(run.status)))?retry:undefined} onExport={()=>void exportHistory()} onOlder={()=>void older()} hasOlder={cursor!==null}/>
+  return <><Chat memoryPolicy={(group?groupExternal:model?.provider==='openai_compatible')?policy:undefined} onMemoryPolicy={mode=>void changePolicy(mode)} maxTurns={maxTurns} onTurns={group?setMaxTurns:undefined} mention={mention} onMention={group?setMention:undefined} onManageMembers={onManageMembers} external={group?groupExternal:model?.provider==='openai_compatible'} conversation={conversation} roles={roles} messages={messages} run={run} draft={draft} onDraft={setDraft} onSend={send} onStop={()=>void stop()} busy={busy} disabled={!ready||runtimeBlocked||(group?!groupReady:!model?.enabled||!role?.enabled||!!role.archived_at)||pending?.kind==='retry'} pending={pending!==null} partial={partial} speaker={roles.find(r=>r.id===run?.current_character_id)??role} error={error} onReconnect={()=>{if(pendingRef.current){if(!window.confirm('重新读取服务端状态，不会自动重发。确认放弃当前待确认请求的重试键？'))return;setOperation(null);onNavLock(false)}void synchronize()}} onRetry={ready&&(pending?.kind==='retry'||(!pending&&run&&!run.proactive&&['failed','interrupted'].includes(run.status)))?retry:undefined} onExport={()=>void exportHistory()} onOlder={()=>void older()} hasOlder={cursor!==null}/>
     {groupReview&&<div className="modal-backdrop"><section className="modal" role="dialog" aria-modal="true" aria-label="群聊记忆确认"><h2>确认群聊发言与记忆</h2><p>外部请求最多 {groupReview.preview.external_requests} 次，输出合计最多 {groupReview.preview.max_external_output_tokens} Token。</p><p className="muted">发送角色设定、可见群聊历史、当前消息和前序角色回复，以及下列逐轮资料。供应商可能收到彼此回复；新成员仍可能通过转述间接获知旧内容。可能计费；HTTP 为明文。取消不发送。</p><div className="context-preview">{groupReview.preview.turns.map((t,i)=><section key={i}><strong>{i+1}. {t.character_name} → {t.model_label} / {t.model_name}</strong><p>{t.base_url||'本地 Mock'} · 历史起点 {t.history_from_seq}</p><p>记忆 {t.memory_count} 条</p><pre className="context-preview">{t.context_text||'无额外资料'}</pre></section>)}</div><div className="modal-actions"><button onClick={()=>closeGroup(false)}>取消</button><button className="primary" onClick={()=>closeGroup(true)}>确认群聊并发送</button></div></section></div>}
     {contextReview&&<div className="modal-backdrop"><section className="modal" role="dialog" aria-modal="true" aria-label="额外上下文确认"><h2>确认本次记忆与关系资料</h2><p>发送至 {contextReview.preview.base_url} · {contextReview.preview.model_name}</p><p>匹配记忆：{contextReview.preview.memory_count} 条 · 关系：{contextReview.preview.relation_included?"已包含":"无"}</p><p className="muted">本次将发送角色设定、本会话历史、当前消息及以下额外资料。可能产生费用，取消已发请求也可能计费；HTTP 网关为明文传输。取消此预览不会发送消息。模型回复可能转述资料并保留在历史中。</p><pre className="context-preview">{contextReview.preview.context_text||"本次没有匹配的记忆或启用的关系，不增加资料。请检查是否选中同一私聊、记忆是否已启用，也可尝试直接询问记忆中的主题。"}</pre><div className="modal-actions"><button onClick={()=>closeContext(false)}>取消</button><button className="primary" onClick={()=>closeContext(true)}>确认上下文并发送</button></div></section></div>}
   </>

@@ -1,10 +1,10 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {AtSign,Send,Square,Users,RefreshCw,Download,ArrowDown,ChevronUp} from 'lucide-react'
 import {Avatar,Empty} from './Shell'
-import type {Character,Conversation,Message,Run} from '../types'
+import type {Character,Conversation,Message,Run,MemoryPolicy,MemoryMode} from '../types'
 import {active} from '../types'
 
-type Props={conversation:Conversation;roles:Character[];messages:Message[];run:Run|null;draft:string;onDraft:(text:string)=>void;onSend:()=>void;onStop:()=>void;busy:boolean;disabled?:boolean;pending?:boolean;partial:string;speaker?:Character;demo?:boolean;error?:string;onRetry?:()=>void;onReconnect?:()=>void;onExport?:()=>void;onOlder?:()=>void;hasOlder?:boolean;onMention?:(id:string)=>void;mention?:string;maxTurns?:number;onTurns?:(n:number)=>void;external?:boolean;onManageMembers?:()=>void;useContext?:boolean;onUseContext?:(v:boolean)=>void}
+type Props={conversation:Conversation;roles:Character[];messages:Message[];run:Run|null;draft:string;onDraft:(text:string)=>void;onSend:()=>void;onStop:()=>void;busy:boolean;disabled?:boolean;pending?:boolean;partial:string;speaker?:Character;demo?:boolean;error?:string;onRetry?:()=>void;onReconnect?:()=>void;onExport?:()=>void;onOlder?:()=>void;hasOlder?:boolean;onMention?:(id:string)=>void;mention?:string;maxTurns?:number;onTurns?:(n:number)=>void;external?:boolean;onManageMembers?:()=>void;memoryPolicy?:MemoryPolicy;onMemoryPolicy?:(v:MemoryMode)=>void}
 const time=(date:string)=>new Date(date).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false})
 export function Chat(p:Props){
   const viewport=useRef<HTMLDivElement>(null)
@@ -32,7 +32,7 @@ export function Chat(p:Props){
         {p.onExport&&<button className="icon-button" title="导出历史" aria-label="导出历史" onClick={p.onExport}><Download size={18}/></button>}
       </div>
       <div className="chat-subtitle">{p.demo?'界面演示 · 对话为本地示例，不使用模型、不写数据库':group?(p.external?'多模型群聊 · 外部发言前确认 · 有限轮次':'本地 Mock 群聊 · 有限轮次 · 历史保存于本机'):p.external?'外部模型私聊 · 发送前确认数据范围':'本地 Mock 私聊 · 历史保存于本机'}{p.onTurns&&<label className="turn-setting">回复轮次 <select value={p.maxTurns??3} disabled={running||p.busy||p.pending} onChange={e=>p.onTurns?.(Number(e.target.value))}>{Array.from({length:10},(_,i)=><option key={i+1}>{i+1}</option>)}</select></label>}</div>
-      {!p.demo&&<div className="context-toolbar">{p.useContext!==undefined?<label className="context-toggle"><input type="checkbox" checked={p.useContext} disabled={p.busy||running||p.pending} onChange={e=>p.onUseContext?.(e.target.checked)}/>{group?'使用本群长期记忆':'使用长期记忆与关系'}（记住会话偏好，发送前确认）</label>:<span>{group?(p.external?'外部群聊记忆需确认':'Mock 群聊自动检索本群记忆'):'Mock 私聊自动检索本会话记忆'}</span>}</div>}
+      {!p.demo&&<div className="context-toolbar">{p.memoryPolicy?<><label className="context-toggle">记忆策略 <select aria-label="记忆策略" value={p.memoryPolicy.mode} disabled={p.busy||running||p.pending} onChange={e=>p.onMemoryPolicy?.(e.target.value as MemoryMode)}><option value="off">不使用记忆</option><option value="confirm">使用记忆，每次确认</option><option value="auto">自动使用记忆，无需重复确认</option></select></label>{p.memoryPolicy.mode==='auto'&&<span>{p.memoryPolicy.valid?'自动授权有效':'自动授权待确认或已失效'}</span>}{p.memoryPolicy.mode==='auto'&&!p.memoryPolicy.valid&&<button className="secondary" disabled={p.busy||running||p.pending} onClick={()=>p.onMemoryPolicy?.('auto')}>重新授权</button>}</>:<span>{group?(p.external?'外部群聊记忆需确认':'Mock 群聊自动检索本群记忆'):'Mock 私聊自动检索本会话记忆'}</span>}</div>}
     </div>
     <div className="message-area" ref={viewport} onScroll={()=>{const el=viewport.current!;follow.current=el.scrollHeight-el.scrollTop-el.clientHeight<100;if(follow.current)setNewBelow(false)}}>
       {p.hasOlder&&<button className="older" disabled={p.busy} onClick={()=>{prepend.current=viewport.current?viewport.current.scrollHeight-viewport.current.scrollTop:null;p.onOlder?.()}}><ChevronUp size={15}/>加载更早消息</button>}
@@ -43,6 +43,7 @@ export function Chat(p:Props){
       </div>)}
       {running&&(p.run?.status==='queued'||p.run?.completed_turns===undefined||p.run.current_turn>p.run.completed_turns)&&<div className="message ai-message"><Avatar role={p.speaker??members[0]}/><div className="message-body"><div className="message-meta"><strong>{p.speaker?.name??members[0]?.name??'角色'}</strong><span className="ai-badge">AI</span></div><div className="bubble typing">{p.partial||<><span className="typing-dots"><i/><i/><i/></span>{p.run?.status==='queued'?'等待运行…':'正在输入…'}</>}</div></div></div>}
       {p.run&&!running&&<div className="run-note">{p.run.status==='completed'?'本轮交流结束':p.run.status==='cancelled'?'已停止 · 未完成回复不会保存':p.run.status==='interrupted'?'运行已中断':'运行失败'}{p.run.error_code&&p.run.status!=='cancelled'?' · '+p.run.error_code:''}{p.run.status==='completed'&&p.run.context_memory_count!==undefined?' · 已发送记忆 '+p.run.context_memory_count+' 条'+(p.run.context_relation_included?'、关系设定':''):''}{p.run.status==='completed'&&p.run.group_memory_deliveries!==undefined?' · 记忆发送合计 '+p.run.group_memory_deliveries+' 条次':''}</div>}
+      {!running&&!!p.run?.used_contexts?.length&&<details className="used-context"><summary>查看本次使用记忆与关系</summary>{p.run.used_contexts.map(x=><section key={x.turn_index}><strong>第{x.turn_index}轮 · {x.character_name}</strong><pre className="context-preview">{x.text||x.local_memories.join('\n')||'无额外资料'}</pre></section>)}<p className="muted">已完成轮次的实际资料快照；删除原记忆不会删除历史快照。</p></details>}
     </div>
     {newBelow&&<button className="jump" onClick={()=>{follow.current=true;const el=viewport.current;if(el)el.scrollTop=el.scrollHeight;setNewBelow(false)}}><ArrowDown size={14}/>最新消息</button>}
     {p.error&&<div className="chat-error" role="alert"><span>{p.error}</span>{p.onReconnect&&<button onClick={p.onReconnect} disabled={p.busy}><RefreshCw size={14}/>重新同步</button>}</div>}

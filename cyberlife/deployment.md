@@ -63,3 +63,5 @@ CL-401A v0.4.0 输出 dist-v8-scheduler，首次启动从 schema v7→v8 生成 
 CL-401B/C v0.4.1 输出 dist-v9-proactive，schema v8→v9 自动备份，原任务 generation=text。无新增依赖，真实模型主动调用仅启用并确认任务后发生；7日授权到期失效。
 
 CL-402～404 v0.4.2 输出 dist-v10-channels，schema v9→v10 自动备份；旧资源保留。用户正常退出后重新启动或使用 Restart-CyberLife.bat。渠道默认关闭，不主动联网。X 官方 API 实网验收须用户自行申请并配置具有所需用户权限的 OAuth 令牌到 CYBERLIFE_X_USER_TOKEN，重新启动进程，填写数字账号 ID；令牌不提交 Git、不填聊天、不写日志。真实读写会计费，需单次确认。QQ 真实机器人及B站直接投稿仍待平台准入。
+
+v0.4.3 输出 dist-v11-memory-policy，schema v10→v11 一致备份。旧版不兼容 v11；回退前停止进程并保留新版库，再恢复对应备份。原有会话、模型、记忆不改写，默认不授予持续权限。用户自行 Restart-CyberLife.bat 并刷新；无需安装依赖。

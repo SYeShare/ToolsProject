@@ -70,6 +70,7 @@ class ChatService:
         group_counts=[json.loads(t["model_snapshot_json"])["group_context_guard"] for t in self.db.all("SELECT model_snapshot_json FROM turns WHERE run_id=? AND status='completed'",(row["id"],)) if "group_context_guard" in json.loads(t["model_snapshot_json"])]
         if group_counts:
             row["group_memory_deliveries"]=sum(len(g["memories"]) for g in group_counts)
+        row["used_contexts"]=[{"turn_index":t["turn_index"],"character_name":s["character"]["name"],**s["used_context"]} for t in self.db.all("SELECT turn_index,model_snapshot_json FROM turns WHERE run_id=? AND status='completed' ORDER BY turn_index",(row["id"],)) if (s:=json.loads(t["model_snapshot_json"])).get("used_context")]
         draft=self.db.one("SELECT kind,outcome,result_id FROM draft_jobs WHERE run_id=?",(row["id"],))
         if draft:
             if context:
@@ -205,6 +206,9 @@ class ChatService:
             self.db.execute("INSERT INTO conversations VALUES(?,?,?,?,?,?,?)",(cid,OWNER,kind,title,now(),None,1))
             for position,member in enumerate(member_ids):
                 self.db.execute("INSERT INTO members(conversation_id,character_id,joined_at,history_from_seq,left_at,position) VALUES(?,?,?,?,NULL,?)",(cid,member,now(),1,position))
+            default=self.memory_default()
+            if default!="off":
+                self.db.execute("INSERT INTO conversation_memory_policies VALUES(?,?,?,?,?)",(cid,default,1,None,now()))
         return self.conversation(cid)
 
     def update_members(self,cid,revision,ids):
@@ -426,6 +430,71 @@ class ChatService:
         return {"revision":self.conversation(cid)["revision"],
                 "members":[[s["character"]["id"],s["character"]["revision"],s["model"]["id"],
                             s["model"]["revision"],s["history_from_seq"]] for s in snapshots]}
+
+    def memory_default(self):
+        return require(self.db.one("SELECT mode FROM memory_policy_defaults WHERE owner_id=?",(OWNER,)))["mode"]
+
+    def set_memory_default(self,mode):
+        with self.db.tx():
+            self.db.execute("UPDATE memory_policy_defaults SET mode=? WHERE owner_id=?",(mode,OWNER))
+        return {"mode":mode}
+
+    def policy_row(self,cid):
+        self.conversation(cid)
+        return self.db.one("SELECT * FROM conversation_memory_policies WHERE conversation_id=?",(cid,))
+
+    def policy_guard(self,cid):
+        return {"plan":self.group_guard(cid),"destinations":[[s["model"]["id"],s["model"]["base_url"],s["model"]["model_name"],s["model"]["provider"]] for s in [self.snapshot(cid,m["character_id"]) for m in self.members(cid)]]}
+
+    def memory_policy(self,cid):
+        row=self.policy_row(cid)
+        if not row:
+            return {"mode":"off","revision":0,"valid":False,"configured":False}
+        valid=False
+        if row["mode"]=="auto" and row["grant_json"]:
+            try:
+                valid=json.loads(row["grant_json"])==self.policy_guard(cid)
+            except Problem:
+                pass
+        return {"mode":row["mode"],"revision":row["revision"],"valid":valid,"configured":True}
+
+    def policy_preview(self,cid):
+        row=self.memory_policy(cid)
+        guard=self.policy_guard(cid)
+        snapshots=[self.snapshot(cid,m["character_id"]) for m in self.members(cid)]
+        token=hmac.new(self.approval_key,encode([cid,row["revision"],guard]).encode(),hashlib.sha256).hexdigest()
+        return {"approval_token":token,"revision":row["revision"],"kind":self.conversation(cid)["kind"],
+                "targets":[{"character":s["character"]["name"],"model":s["model"]["model_name"],"base_url":s["model"]["base_url"],"provider":s["model"]["provider"],"history_from_seq":s["history_from_seq"]} for s in snapshots]}
+
+    def set_memory_policy(self,cid,mode,revision,token=None):
+        with self.db.tx():
+            row=self.memory_policy(cid)
+            if row["revision"]!=revision:
+                raise Problem("REVISION_CONFLICT","记忆策略已变化，请刷新",409)
+            grant=None
+            if mode=="auto":
+                preview=self.policy_preview(cid)
+                if not token or not hmac.compare_digest(token,preview["approval_token"]):
+                    raise Problem("APPROVAL_REQUIRED","请重新确认会话自动授权",403)
+                grant=encode(self.policy_guard(cid))
+            self.db.execute("INSERT INTO conversation_memory_policies VALUES(?,?,?,?,?) ON CONFLICT(conversation_id) DO UPDATE SET mode=excluded.mode,revision=excluded.revision,grant_json=excluded.grant_json,updated_at=excluded.updated_at",(cid,mode,revision+1,grant,now()))
+        return self.memory_policy(cid)
+
+    def auto_policy(self,cid,plan,query):
+        policy=self.memory_policy(cid)
+        if policy["mode"]!="auto" or not policy["valid"]:
+            raise Problem("APPROVAL_REQUIRED","自动授权不存在或已失效，请重新授权",403)
+        group=self.conversation(cid)["kind"]=="group"
+        guard=self.group_guard(cid)
+        for snap in plan:
+            snap["auto_policy_revision"]=policy["revision"]
+            if group and any(s["model"]["provider"]!="mock" for s in plan):
+                snap["group_guard"]=guard
+            if snap["model"]["provider"]!="mock":
+                if group:
+                    _,snap["group_context_guard"]=self.group_context(cid,snap,query)
+                else:
+                    _,snap["context_guard"]=self.private_context(cid,snap,query)
 
     def private_context(self,cid,snapshot,query):
         ch,model=snapshot["character"],snapshot["model"]
@@ -773,7 +842,7 @@ class ChatService:
         self.db.event(rid,"run.queued",status="queued")
         return rid
 
-    def submit(self,cid,client_id,content,approved_model_id=None,approved_model_revision=None,max_turns=None,mention=None,group_approval=None,context_approval=None,include_memory=False):
+    def submit(self,cid,client_id,content,approved_model_id=None,approved_model_revision=None,max_turns=None,mention=None,group_approval=None,context_approval=None,include_memory=False,auto_context=False):
         conv=self.conversation(cid)
         if not content.strip() or len(content)>self.settings.max_input_chars:
             raise Problem("INVALID_ARGUMENT","消息为空或超过长度限制")
@@ -786,7 +855,9 @@ class ChatService:
                 return self.accepted(previous["run_id"])
             self.check_capacity(cid)
             plan=self.plan(cid,count,mention)
-            if conv["kind"]=="group":
+            if auto_context:
+                self.auto_policy(cid,plan,content)
+            elif conv["kind"]=="group":
                 if context_approval is not None:
                     raise Problem("INVALID_ARGUMENT","群聊暂不支持额外上下文")
                 self.approve_group(cid,plan,["send",client_id,content,mention],group_approval,include_memory)
@@ -838,7 +909,7 @@ class ChatService:
             return self.private_preview(conv["id"],plan,["retry",rid,key],query)
         return self.group_preview(conv["id"],plan,["retry",rid,key],include_memory)
 
-    def retry(self,rid,key,approved_model_id=None,approved_model_revision=None,group_approval=None,context_approval=None,include_memory=False):
+    def retry(self,rid,key,approved_model_id=None,approved_model_revision=None,group_approval=None,context_approval=None,include_memory=False,auto_context=False):
         with self.db.tx():
             self.run(rid)
             previous=self.db.one("SELECT id FROM runs WHERE retry_of=? AND retry_key=?",(rid,key))
@@ -846,7 +917,9 @@ class ChatService:
                 return self.accepted(previous["id"])
             old,conv,plan=self.retry_plan(rid)
             cid=conv["id"]
-            if conv["kind"]=="group":
+            if auto_context:
+                self.auto_policy(cid,plan,self.group_query(["retry",rid,key]))
+            elif conv["kind"]=="group":
                 if context_approval is not None:
                     raise Problem("INVALID_ARGUMENT","群聊暂不支持额外上下文")
                 self.approve_group(cid,plan,["retry",rid,key],group_approval,include_memory)
@@ -952,6 +1025,10 @@ class ChatService:
                     if not current["enabled"] or current["revision"]!=model["revision"]:
                         raise Problem("REVISION_CONFLICT","排队期间模型配置已修改",409)
                     cid=run["conversation_id"]
+                    if "auto_policy_revision" in snap:
+                        policy=self.memory_policy(cid)
+                        if not policy["valid"] or policy["revision"]!=snap["auto_policy_revision"]:
+                            raise Problem("REVISION_CONFLICT","会话自动授权已撤销或变化",409)
                     if "group_guard" in snap and self.group_guard(cid)!=snap["group_guard"]:
                         raise Problem("REVISION_CONFLICT","群聊配置已变化，请重新确认",409)
                     trigger=require(self.db.one("SELECT seq,content FROM messages WHERE id=?",(run["trigger_message_id"],)))
@@ -966,6 +1043,9 @@ class ChatService:
                     size=lambda x:len(x.encode("utf-8"))
                     base=sum(size(ch[k]) for k in ("name","persona","style","background","boundaries"))+256
                     recalled=self.recall(cid,ch,model,trigger["content"],snap.get("history_from_seq",1)) if "group_guard" not in snap else []
+                    policy=self.policy_row(cid)
+                    if policy and policy["mode"]=="off":
+                        recalled=[]
                     memories=tuple(m["content"] for m in recalled)
                     base+=sum(size(m)+16 for m in memories)
                     extra_context=""
@@ -1029,6 +1109,9 @@ class ChatService:
                         return
                     mid=uid()
                     self.db.execute("INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?,?,?)",(mid,cid,self.next_seq(cid),"character",ch["id"],ch["name"],"".join(parts),"committed",None,rid,now()))
+                    if "context_guard" in snap or "group_context_guard" in snap or memories:
+                        snap["used_context"]={"text":extra_context,"local_memories":list(memories)}
+                        self.db.execute("UPDATE turns SET model_snapshot_json=? WHERE id=?",(encode(snap),turn["id"]))
                     self.db.execute("UPDATE turns SET status='completed',message_id=? WHERE id=?",(mid,turn["id"]))
                     if model["provider"]=="mock":
                         self.db.execute("UPDATE usage SET status='mock_estimate' WHERE turn_id=?",(turn["id"],))

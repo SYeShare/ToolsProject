@@ -16,6 +16,7 @@
 /frontend/dist-v3-group-gateway/
 /frontend/dist-v4-memory/
 /frontend/dist-v5-social/
+/frontend/dist-v6-providers/
 instance.identity
 instance.lock
 /frontend/logs/

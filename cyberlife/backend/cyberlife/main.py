@@ -14,7 +14,8 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .config import Settings
 from .storage import Store, OWNER, TERMINAL, uid, encode, now
 from .service import ChatService, Problem
-from .gateway import normalize_url, valid_ref, GatewayError
+from .gateway import normalize_model_url, valid_ref, GatewayError
+from .presets import PRESETS
 from .lifecycle import IDENTITY, proof
 from . import __version__
 
@@ -104,18 +105,20 @@ class RetryDraft(StrictModel):
 
 class ModelDraft(StrictModel):
     label: str=Field(min_length=1,max_length=64)
-    model_name: str=Field(min_length=1,max_length=160)
+    model_name: str=Field(default="",max_length=160)
     base_url: str=Field(min_length=1,max_length=512)
     secret_ref: str=Field(default="",max_length=82)
     context_tokens: int=Field(default=32768,ge=1024,le=2000000)
     temperature: float=Field(default=0.7,ge=0,le=2)
     max_output_tokens: int=Field(default=1024,ge=128,le=2048)
     enabled: bool=False
+    include_usage: bool=True
 
     @model_validator(mode="after")
     def check(self):
-        self.base_url=normalize_url(self.base_url)
-        if not self.label.strip() or not self.model_name.strip() or not valid_ref(self.secret_ref) or self.max_output_tokens>=self.context_tokens:
+        self.base_url=normalize_model_url(self.base_url)
+        self.model_name=self.model_name.strip()
+        if not self.label.strip() or (self.enabled and not self.model_name) or not valid_ref(self.secret_ref) or self.max_output_tokens>=self.context_tokens:
             raise ValueError("Invalid model configuration")
         return self
 
@@ -127,6 +130,10 @@ class ModelPatch(StrictModel):
 
 class ModelProbe(StrictModel):
     approved_revision: int=Field(ge=1)
+
+class CredentialDraft(StrictModel):
+    expected_revision: int=Field(ge=1)
+    key: str=Field(min_length=1,max_length=8192)
 
 class PauseDraft(StrictModel):
     paused: bool
@@ -227,7 +234,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/health")
     async def health(request:Request):
-        return {"version":__version__,"readiness":"ready","db_schema":5,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True}
+        return {"version":__version__,"readiness":"ready","db_schema":6,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True}
 
     @app.get(prefix+"/session")
     async def session(request:Request):
@@ -289,7 +296,11 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/models")
     async def models(svc:Auth):
-        return {"items":svc.db.all("SELECT * FROM model_profiles WHERE owner_id=?",(OWNER,)),"next_cursor":None}
+        return {"items":[svc.model_view(m) for m in svc.db.all("SELECT * FROM model_profiles WHERE owner_id=?",(OWNER,))],"next_cursor":None}
+
+    @app.get(prefix+"/model-presets")
+    async def model_presets(svc:Auth):
+        return {"items":PRESETS,"trusted_lan_base_urls":svc.settings.trusted_lan_base_urls,"local_encryption":__import__("os").name=="nt"}
 
     @app.post(prefix+"/models",status_code=201)
     async def add_model(body:ModelDraft,svc:Auth):
@@ -298,6 +309,14 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     @app.patch(prefix+"/models/{mid}")
     async def patch_model(mid:UUID,body:ModelPatch,svc:Auth):
         return svc.update_model(str(mid),body.expected_revision,body.config.model_dump())
+
+    @app.post(prefix+"/models/{mid}/credential")
+    async def set_credential(mid:UUID,body:CredentialDraft,svc:Auth):
+        return svc.set_credential(str(mid),body.expected_revision,body.key)
+
+    @app.delete(prefix+"/models/{mid}/credential")
+    async def clear_credential(mid:UUID,body:Archive,svc:Auth):
+        return svc.set_credential(str(mid),body.expected_revision,None)
 
     @app.post(prefix+"/models/{mid}/probe")
     async def probe_model(mid:UUID,body:ModelProbe,svc:Auth):
@@ -313,7 +332,8 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
             except TimeoutError:
                 raise Problem("NETWORK_TIMEOUT","模型列表请求超时",504) from None
             except GatewayError as exc:
-                raise Problem(exc.code,"模型列表获取失败："+exc.code,502) from None
+                message="此供应商不支持模型列表，可手动填写模型 ID" if exc.code=="MODELS_UNSUPPORTED" else "模型列表获取失败："+exc.code
+                raise Problem(exc.code,message,502) from None
         return {"model_ids":ids,"configured_model_found":model["model_name"] in ids,
                 "scope":"models_only","revision":model["revision"]}
 

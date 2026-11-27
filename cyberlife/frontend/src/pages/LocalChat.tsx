@@ -111,7 +111,7 @@ export function LocalChat({conversation,role,roles,model,groupReady,groupExterna
     if(group){if(!groupReady){setError('群成员或模型不可用，请管理成员');return null}return {}}
     if(!model||!model.enabled){setError('当前模型不可用，请在设置中启用或更换模型');return null}
     if(model.provider==='mock')return {}
-    if(!window.confirm('将角色设定、本会话历史及当前消息发送至 '+model.base_url+'（'+model.model_name+'）。可能产生费用，停止后也可能计费。确认继续？'))return null
+    if(!window.confirm('将角色设定、本会话历史及当前消息发送至 '+model.base_url+'（'+model.model_name+'）。可能产生费用，停止后也可能计费。'+(model.base_url.startsWith('http:')?'HTTP 明文传输，仅限已信任局域网。':'')+'确认继续？'))return null
     return {approved_model_id:model.id,approved_model_revision:model.revision}
   }
   async function confirmGroup(operation:Pending){
@@ -122,7 +122,7 @@ export function LocalChat({conversation,role,roles,model,groupReady,groupExterna
       const preview=await api<GroupPreview>(operation.kind==='send'?root+'/preview':'/runs/'+operation.id+'/retry/preview',{
         method:'POST',body:operation.kind==='send'?{client_message_id:operation.key,content:operation.content,max_turns:operation.maxTurns,mention_ids:operation.mention?[operation.mention]:[]}:{client_request_id:operation.key}
       })
-      const lines=preview.turns.map((t,i)=>(i+1)+'. '+t.character_name+' → '+t.model_label+' / '+t.model_name+(t.provider==='mock'?'（本地）':' · '+t.base_url+' · 版本 '+t.model_revision+' · 历史起点 '+t.history_from_seq))
+      const lines=preview.turns.map((t,i)=>(i+1)+'. '+t.character_name+' → '+t.model_label+' / '+t.model_name+(t.provider==='mock'?'（本地）':' · '+t.base_url+(t.base_url.startsWith('http:')?'（HTTP 明文）':'')+' · 版本 '+t.model_revision+' · 历史起点 '+t.history_from_seq))
       if(preview.requires_confirmation&&!window.confirm('确认本次群聊发言计划？\n'+lines.join('\n')+'\n\n外部请求最多 '+preview.external_requests+' 次，最大输出合计 '+preview.max_external_output_tokens+' Token。将发送对应角色设定、可见群聊历史、当前消息及前序角色回复；不同供应商可能收到彼此回复。不读取其他私聊。新成员直接历史受限，但其他角色可能转述旧消息。输入量和真实金额未知；预算不足可能提前停止，取消也可能计费。')){
         return
       }

@@ -72,7 +72,7 @@ class Store:
                           (MOCK,OWNER,"本地 Mock","mock","mock-v1",32768,0.7,2048,1,1))
                 c.execute("PRAGMA user_version=1")
             version = 1
-        elif version not in (1,2,3,4,5) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
+        elif version not in (1,2,3,4,5,6) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
             raise RuntimeError("Unsupported or changed database schema; migration required")
         migration = """CREATE TABLE model_profiles_v2(id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES owners(id), label TEXT NOT NULL, provider TEXT NOT NULL CHECK(provider IN ('mock','openai_compatible')), model_name TEXT NOT NULL, context_tokens INTEGER NOT NULL, temperature REAL NOT NULL, max_output_tokens INTEGER NOT NULL, enabled INTEGER NOT NULL, revision INTEGER NOT NULL, base_url TEXT NOT NULL DEFAULT '', secret_ref TEXT NOT NULL DEFAULT '')"""
         checksum2 = hashlib.sha256(migration.encode()).hexdigest()
@@ -104,10 +104,32 @@ class Store:
             "CREATE INDEX diary_scope ON diaries(conversation_id,character_id,member_epoch,updated_at)"
         )
         checksum5=hashlib.sha256(";".join(migration5).encode()).hexdigest()
-        if version==5:
+        if version>=5:
             if self.one("SELECT checksum FROM schema_migrations WHERE version=5") != {"checksum":checksum5}:
                 raise RuntimeError("Unsupported schema v5 checksum")
+        else:
+            self.migrate_v5(migration5,checksum5)
+        migration6=(
+            "ALTER TABLE model_profiles ADD COLUMN include_usage INTEGER NOT NULL DEFAULT 1 CHECK(include_usage IN (0,1))",
+            "ALTER TABLE model_profiles ADD COLUMN secret_source TEXT NOT NULL DEFAULT 'env' CHECK(secret_source IN ('env','dpapi'))",
+            "CREATE TABLE model_credentials(model_id TEXT PRIMARY KEY REFERENCES model_profiles(id),ciphertext BLOB NOT NULL)"
+        )
+        checksum6=hashlib.sha256(";".join(migration6).encode()).hexdigest()
+        if version==6:
+            if self.one("SELECT checksum FROM schema_migrations WHERE version=6") != {"checksum":checksum6}:
+                raise RuntimeError("Unsupported schema v6 checksum")
             return
+        self.backup(5)
+        with self.tx():
+            for sql in migration6:
+                c.execute(sql)
+            if c.execute("PRAGMA foreign_key_check").fetchone():
+                raise RuntimeError("Migration foreign key check failed")
+            c.execute("INSERT INTO schema_migrations VALUES(6,?,?)",(now(),checksum6))
+            c.execute("PRAGMA user_version=6")
+
+    def migrate_v5(self,migration5,checksum5):
+        c=self.conn
         self.backup(4)
         with self.tx():
             for sql in migration5:

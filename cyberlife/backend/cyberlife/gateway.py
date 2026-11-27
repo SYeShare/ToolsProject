@@ -41,6 +41,38 @@ def normalize_url(value):
 def valid_ref(value):
     return not value or bool(re.fullmatch(r"CYBERLIFE_API_KEY_[A-Z0-9_]{1,64}", value))
 
+def normalize_lan_url(value):
+    try:
+        p=urlsplit(value.strip())
+        ip=ipaddress.IPv4Address(p.hostname or "")
+        if (p.scheme not in ("http","https") or p.port is None or not 1<=p.port<=65535
+                or not any(ip in ipaddress.ip_network(n) for n in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16"))
+                or p.username is not None or p.password is not None or p.query or p.fragment
+                or not re.fullmatch(r"(?:/[A-Za-z0-9_-]+)*/?",p.path)
+                or p.path.rstrip("/").endswith(("/keys","/models","/chat/completions"))):
+            raise ValueError()
+        return urlunsplit((p.scheme,str(ip)+":"+str(p.port),p.path.rstrip("/"),"",""))
+    except (ValueError,AttributeError):
+        raise ValueError("Explicit RFC1918 IPv4 API base URL and port required") from None
+
+def normalize_model_url(value):
+    try:
+        return normalize_url(value)
+    except ValueError:
+        return normalize_lan_url(value)
+
+def allowed_url(value,lan_urls=()):
+    try:
+        return normalize_url(value)
+    except ValueError:
+        try:
+            url=normalize_lan_url(value)
+        except ValueError:
+            raise GatewayError("ENDPOINT_BLOCKED") from None
+        if url not in lan_urls:
+            raise GatewayError("ENDPOINT_BLOCKED")
+        return url
+
 
 async def verify_public(url):
     host = urlsplit(url).hostname
@@ -48,6 +80,7 @@ async def verify_public(url):
         records = await asyncio.get_running_loop().getaddrinfo(host, 443, type=socket.SOCK_STREAM)
         if not records or any(not ipaddress.ip_address(r[4][0]).is_global for r in records):
             raise GatewayError("ENDPOINT_BLOCKED")
+        return str(ipaddress.ip_address(next((r[4][0] for r in records if r[0]==socket.AF_INET),records[0][4][0])))
     except OSError:
         raise GatewayError("NETWORK_ERROR") from None
 
@@ -55,33 +88,44 @@ async def verify_public(url):
 class OpenAICompatible:
     def __init__(self, transport=None):
         self.transport = transport
+        self.lan_urls=()
+        self.resolve_secret=None
 
     async def endpoint(self, model):
-        url = normalize_url(model["base_url"])
-        if self.transport is None:
-            await verify_public(url)
+        url = allowed_url(model["base_url"],self.lan_urls)
+        headers = {}
+        extensions = {}
+        if self.transport is None and url not in self.lan_urls:
+            ip=await verify_public(url)
+            parsed=urlsplit(url)
+            headers["Host"]=parsed.hostname
+            extensions["sni_hostname"]=parsed.hostname
+            url=urlunsplit(("https","["+ip+"]" if ":" in ip else ip,parsed.path,"",""))
         ref = model["secret_ref"]
         if not valid_ref(ref):
             raise GatewayError("PROVIDER_AUTH")
-        key = os.environ.get(ref, "") if ref else ""
-        if ref and not key:
+        key = self.resolve_secret(model) if self.resolve_secret else os.environ.get(ref, "") if ref else ""
+        if (ref or model.get("secret_source")=="dpapi") and not key:
             raise GatewayError("PROVIDER_AUTH")
-        headers = {}
+        if key and (len(key)>8192 or not all(33<=ord(c)<=126 for c in key)):
+            raise GatewayError("PROVIDER_AUTH")
         if key:
             headers["Authorization"] = "Bearer " + key
-        return url, headers
+        return url, headers, extensions
 
     async def list_models(self, model):
-        url, headers = await self.endpoint(model)
+        url, headers, extensions = await self.endpoint(model)
         headers["Accept"] = "application/json"
         try:
             async with httpx.AsyncClient(transport=self.transport, trust_env=False, follow_redirects=False,
                                          timeout=httpx.Timeout(15, connect=10)) as client:
-                async with client.stream("GET", url + "/models", headers=headers) as response:
+                async with client.stream("GET", url + "/models", headers=headers, extensions=extensions) as response:
                     if response.status_code in (401,403):
                         raise GatewayError("PROVIDER_AUTH")
                     if response.status_code == 429:
                         raise GatewayError("RATE_LIMITED")
+                    if response.status_code in (404,405,501):
+                        raise GatewayError("MODELS_UNSUPPORTED")
                     if response.status_code != 200:
                         raise GatewayError("PROVIDER_ERROR")
                     data = bytearray()
@@ -100,7 +144,7 @@ class OpenAICompatible:
 
     async def stream(self, request):
         model = request.model
-        url, headers = await self.endpoint(model)
+        url, headers, extensions = await self.endpoint(model)
         headers["Accept"] = "text/event-stream"
         ch = request.character
         system = "\n".join(f"{k}: {ch[k]}" for k in ("name", "persona", "style", "background", "boundaries"))
@@ -108,18 +152,22 @@ class OpenAICompatible:
         messages.extend({"role": "assistant" if m["sender_kind"] == "character" else "user",
                          "content": m["content"]} for m in request.history if m["sender_kind"] in ("character", "user"))
         body = {"model": model["model_name"], "messages": messages, "temperature": model["temperature"],
-                "max_tokens": request.max_output_tokens, "stream": True, "stream_options": {"include_usage": True}}
+                "max_tokens": request.max_output_tokens, "stream": True}
+        if model.get("include_usage",True):
+            body["stream_options"]={"include_usage":True}
         done = False
         reason = None
         usage = None
         try:
             async with httpx.AsyncClient(transport=self.transport, trust_env=False, follow_redirects=False,
                                          timeout=httpx.Timeout(30, connect=10)) as client:
-                async with client.stream("POST", url + "/chat/completions", headers=headers, json=body) as response:
+                async with client.stream("POST", url + "/chat/completions", headers=headers, json=body, extensions=extensions) as response:
                     if response.status_code in (401, 403):
                         raise GatewayError("PROVIDER_AUTH")
                     if response.status_code == 429:
                         raise GatewayError("RATE_LIMITED")
+                    if response.status_code == 402:
+                        raise GatewayError("PROVIDER_BALANCE")
                     if response.status_code != 200 or "text/event-stream" not in response.headers.get("content-type", ""):
                         raise GatewayError("PROVIDER_ERROR")
                     data = []

@@ -17,6 +17,7 @@ class Settings:
     turn_timeout_sec: int = 120
     queue_timeout_sec: int = 60
     run_timeout_sec: int = 300
+    trusted_lan_base_urls: tuple[str,...] = ()
 
     @classmethod
     def load(cls):
@@ -47,4 +48,9 @@ class Settings:
             if type(v) is not int or not low <= v <= high:
                 raise ValueError(f"Invalid setting: {key}")
             values[key] = v
+        from .gateway import normalize_lan_url
+        urls=raw.get("gateway",{}).get("trusted_lan_base_urls",[])
+        if not isinstance(urls,list) or len(urls)>16 or any(not isinstance(x,str) for x in urls):
+            raise ValueError("Invalid trusted_lan_base_urls")
+        values["trusted_lan_base_urls"]=tuple(dict.fromkeys(normalize_lan_url(x) for x in urls))
         return cls(root, **values)

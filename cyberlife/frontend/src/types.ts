@@ -12,7 +12,7 @@ export type StreamEvent = {name:string;run_id:string;seq:number;delta?:string;ch
 export const active = (r:Run|null) => !!r && ['queued','running','cancel_requested'].includes(r.status)
 export const statusText:Record<RunStatus,string> = {queued:'排队中',running:'运行中',cancel_requested:'停止中',completed:'已完成',cancelled:'已停止',failed:'失败',interrupted:'已中断'}
 export const emptyDraft = ():CharacterDraft => ({name:'',persona:'',style:'',background:'',boundaries:'',model_profile_id:'mock-default',enabled:true})
-export type ModelDraft={label:string;model_name:string;base_url:string;secret_ref:string;context_tokens:number;temperature:number;max_output_tokens:number;enabled:boolean}
-export type ModelProfile=Omit<ModelDraft,'enabled'>&{id:string;provider:'mock'|'openai_compatible';enabled:boolean|number;revision:number}
+export type ModelDraft={label:string;model_name:string;base_url:string;secret_ref:string;context_tokens:number;temperature:number;max_output_tokens:number;enabled:boolean;include_usage:boolean}
+export type ModelProfile=Omit<ModelDraft,'enabled'|'include_usage'>&{id:string;provider:'mock'|'openai_compatible';enabled:boolean|number;include_usage?:boolean|number;revision:number;secret_source?:'env'|'dpapi';credential_status?:'stored'|'available'|'missing'|'none'}
 export type RuntimeState={paused:boolean;closing:boolean;storage_fault:boolean;executing:number;queued:number;max_parallel_runs:number;queue_capacity:number;queue_timeout_sec:number;run_timeout_sec:number;managed:boolean}
 export type GroupPreview={approval_token:string;requires_confirmation:boolean;external_requests:number;max_external_output_tokens:number;turns:{character_id:string;character_name:string;model_id:string;model_label:string;provider:'mock'|'openai_compatible';model_name:string;base_url:string;model_revision:number;history_from_seq:number;max_output_tokens:number}[]}

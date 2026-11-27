@@ -122,3 +122,9 @@
 - pytest：49 passed，1项既有 Starlette/AnyIO 弃用警告。新增4项验证：关系方向、角色/会话范围、版本冲突、停用删除及重启持久化；日记来源、审核、编辑冲突和删除、不会进入上下文；离群/重入作用域；v4→v5 备份及外键检查。
 - TypeScript/Vite 构建通过，dist-v5-social（JS 265.86 kB、CSS 19.19 kB），build-info.json version=0.3.0、stage=P3-CL302-social-draft、built_at=2026-11-27T04:14:44.184Z。Edge --local 74项 PASS（原66项及8项新增），包括左侧版本和时间、关系与日记页、保存、批准、删除以及重连后时间不变。截图 frontend/logs/ui-smoke/social-1280x800.png。
 - 仅临时数据库/环回端口，无真实模型调用、无新增依赖、不读取或迁移正式库、不重启正式服务。未验证 AI 自主日记、真实关系语义、旧作用域管理、正式数据库迁移及人工视觉/DPI 验收。
+
+## CL-303A 供应商兼容与加密密钥验证
+
+- pytest：64 passed，1项原有 Starlette/AnyIO 弃用警告，新增15项参数化/独立用例，验证预设与空模型ID停用、9类非法 LAN 地址、精确白名单与禁止重定向、模拟公网 DNS 固定和私网拒绝、流式用量兼容及模型列表不支持、Windows DPAPI 实际加密与重启解密（仅测试字符串）、v5→v6 备份及旧模型保留。
+- TypeScript/Vite 构建通过，dist-v6-providers（JS 270.30 kB、CSS 19.19 kB），build-info.json version=0.3.1、built_at=2026-11-27T06:46:46.029Z。Edge --local 79项 PASS（74+5），新增供应商预设、DeepSeek/LongCat 填充、DPAPI 保存不回显、清除及全量旧功能回归。截图 frontend/logs/ui-smoke/model-settings-1280x800.png。
+- 未调用真实供应商、未访问实际局域网网关、未读取正式数据或密钥；所有模型接口验证为 MockTransport。公网固定地址和 SNI 检查为模拟，真实 TLS/网络、具体模型协议、真实费用及正式数据库升级待用户确认。未增加依赖或重启正式服务。

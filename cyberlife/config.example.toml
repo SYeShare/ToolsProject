@@ -20,3 +20,8 @@ auto_memory = false
 proactive_messages = false
 external_channels = false
 external_posting = false
+
+[gateway]
+# Only explicitly trusted private IPv4 API Base URLs, not management pages.
+# HTTP sends credentials and messages without TLS. Default: no LAN access.
+trusted_lan_base_urls = []

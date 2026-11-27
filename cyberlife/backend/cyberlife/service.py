@@ -3,9 +3,11 @@ import json
 import hmac
 import hashlib
 import secrets
+import os
 from .storage import Store, OWNER, MOCK, ACTIVE, TERMINAL, uid, now, encode
 from .providers import ModelRequest, MockProvider
-from .gateway import OpenAICompatible, GatewayError
+from .gateway import OpenAICompatible, GatewayError, allowed_url
+from .credentials import encrypt, decrypt, SecretError
 from .memory import candidate, relevant
 
 
@@ -26,6 +28,8 @@ class ChatService:
         self.db, self.settings = store,settings
         self.provider = provider or MockProvider()
         self.gateway = gateway or OpenAICompatible()
+        self.gateway.lan_urls=settings.trusted_lan_base_urls
+        self.gateway.resolve_secret=self.resolve_secret
         self.probe_lock = asyncio.Lock()
         self.slots = asyncio.Semaphore(settings.max_parallel_runs)
         self.tasks = {}
@@ -64,11 +68,64 @@ class ChatService:
     def model(self,mid):
         return require(self.db.one("SELECT * FROM model_profiles WHERE id=? AND owner_id=?",(mid,OWNER)))
 
+    def model_view(self,model):
+        result=dict(model)
+        if model["secret_source"]=="dpapi":
+            result["credential_status"]="stored" if self.db.one("SELECT model_id FROM model_credentials WHERE model_id=?",(model["id"],)) else "missing"
+        elif model["secret_ref"]:
+            result["credential_status"]="available" if os.environ.get(model["secret_ref"]) else "missing"
+        else:
+            result["credential_status"]="none"
+        return result
+
+    def verify_endpoint(self,url):
+        try:
+            return allowed_url(url,self.settings.trusted_lan_base_urls)
+        except GatewayError:
+            raise Problem("ENDPOINT_BLOCKED","地址不在允许范围内。局域网需先配置精确 Base URL 白名单并重启。",400) from None
+
+    def resolve_secret(self,model):
+        current=self.model(model["id"])
+        if current["revision"]!=model["revision"] or current["base_url"]!=model["base_url"]:
+            raise GatewayError("REVISION_CONFLICT")
+        if current["secret_source"]=="dpapi":
+            row=self.db.one("SELECT ciphertext FROM model_credentials WHERE model_id=?",(model["id"],))
+            if not row:
+                raise GatewayError("PROVIDER_AUTH")
+            try:
+                return decrypt(row["ciphertext"])
+            except SecretError:
+                raise GatewayError("PROVIDER_AUTH") from None
+        ref=current["secret_ref"]
+        return os.environ.get(ref,"") if ref else ""
+
+    def set_credential(self,mid,revision,key):
+        with self.db.tx():
+            model=self.model(mid)
+            if model["provider"]=="mock":
+                raise Problem("INVALID_ARGUMENT","Mock 不使用密钥")
+            if model["revision"]!=revision:
+                raise Problem("REVISION_CONFLICT","模型配置已修改，请刷新",409)
+            if key is not None:
+                self.verify_endpoint(model["base_url"])
+                if not key or len(key)>8192 or not all(33<=ord(c)<=126 for c in key):
+                    raise Problem("INVALID_ARGUMENT","密钥格式无效")
+                try:
+                    ciphertext=encrypt(key)
+                except SecretError:
+                    raise Problem("CREDENTIAL_UNAVAILABLE","Windows 当前用户加密失败，未保存密钥",503) from None
+                self.db.execute("INSERT INTO model_credentials(model_id,ciphertext) VALUES(?,?) ON CONFLICT(model_id) DO UPDATE SET ciphertext=excluded.ciphertext",(mid,ciphertext))
+            else:
+                self.db.execute("DELETE FROM model_credentials WHERE model_id=?",(mid,))
+            self.db.execute("UPDATE model_profiles SET secret_source=?,secret_ref='',enabled=0,revision=revision+1 WHERE id=?",("dpapi" if key is not None else "env",mid))
+            return self.model_view(self.model(mid))
+
     def create_model(self,draft):
+        self.verify_endpoint(draft["base_url"])
         mid=uid()
-        self.db.execute("INSERT INTO model_profiles(id,owner_id,label,provider,model_name,context_tokens,temperature,max_output_tokens,enabled,revision,base_url,secret_ref) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-                        (mid,OWNER,draft["label"],"openai_compatible",draft["model_name"],draft["context_tokens"],draft["temperature"],draft["max_output_tokens"],0,1,draft["base_url"],draft["secret_ref"]))
-        return self.model(mid)
+        self.db.execute("INSERT INTO model_profiles(id,owner_id,label,provider,model_name,context_tokens,temperature,max_output_tokens,enabled,revision,base_url,secret_ref,include_usage) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (mid,OWNER,draft["label"],"openai_compatible",draft["model_name"],draft["context_tokens"],draft["temperature"],draft["max_output_tokens"],0,1,draft["base_url"],draft["secret_ref"],int(draft["include_usage"])))
+        return self.model_view(self.model(mid))
 
     def update_model(self,mid,revision,draft):
         with self.db.tx():
@@ -77,9 +134,12 @@ class ChatService:
                 raise Problem("INVALID_ARGUMENT","默认 Mock 不允许修改")
             if old["revision"]!=revision:
                 raise Problem("REVISION_CONFLICT","模型配置已修改，请刷新",409)
-            self.db.execute("UPDATE model_profiles SET label=?,model_name=?,context_tokens=?,temperature=?,max_output_tokens=?,enabled=?,base_url=?,secret_ref=?,revision=revision+1 WHERE id=?",
-                tuple(draft[k] for k in ("label","model_name","context_tokens","temperature","max_output_tokens","enabled","base_url","secret_ref"))+(mid,))
-        return self.model(mid)
+            self.verify_endpoint(draft["base_url"])
+            if old["secret_source"]=="dpapi" and (old["base_url"]!=draft["base_url"] or draft["secret_ref"]):
+                raise Problem("INVALID_ARGUMENT","请先清除本机加密密钥，再修改接口地址或环境变量")
+            self.db.execute("UPDATE model_profiles SET label=?,model_name=?,context_tokens=?,temperature=?,max_output_tokens=?,enabled=?,base_url=?,secret_ref=?,include_usage=?,revision=revision+1 WHERE id=?",
+                tuple(draft[k] for k in ("label","model_name","context_tokens","temperature","max_output_tokens","enabled","base_url","secret_ref","include_usage"))+(mid,))
+        return self.model_view(self.model(mid))
 
     def create_character(self, draft):
         self.model(draft["model_profile_id"])

@@ -8,7 +8,7 @@
 3. 执行适用的本地自动化测试、构建和隔离验证；失败不提交；尚未测试的外部能力明确标注。
 4. 同步 README、task、validation、decision_log、接口/设计文档及适用 version.json。
 5. 审查候选文件和内容，包括凭据、私人数据、内部地址及许可证。仅暂存该功能明确审查过的路径；禁止 git add -A、git add -f。
-6. 核对 git diff --cached --stat、git diff --cached --check 和暂存范围；提交说明使用 feat(cyberlife): / fix(cyberlife): / docs(cyberlife): 等。
+6. 核对 git diff --cached --stat、git diff --cached --check 和暂存范围；提交说明统一使用中文，保留类型与工具前缀，例如 feat(cyberlife): 支持多模型群聊、fix(cyberlife): 修复连接异常、docs(cyberlife): 更新开发说明；正文如需补充也使用中文，不改写已有历史。
 7. 记录实际 commit ID、验证证据、未验证项、工作区余留。无需每个文件单独提交；重大里程碑经确认建立 cyberlife-vX.Y.Z 标签，不移动旧标签。
 
 跟踪源码、测试、启动脚本、配置模板、锁文件、文档、版本文件；忽略虚拟环境、node_modules、dist*（明确规则）、日志/截图、数据库及备份、真实配置、密钥。Git 不管理用户运行数据。

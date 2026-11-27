@@ -31,7 +31,7 @@ export function Characters({roles,readOnly=false,onSave,onArchive,onChat,models}
 }
 export function NewConversation({roles,models,existing,initialRole,onClose,onCreate}:{roles:Character[];models:ModelProfile[];existing?:Conversation;initialRole?:string;onClose:()=>void;onCreate:(kind:'private'|'group',ids:string[],title:string)=>Promise<void>}){
   const available=roles.filter(r=>r.enabled&&!r.archived_at&&models.some(m=>m.id===r.model_profile_id&&m.enabled))
-  const groupAvailable=available.filter(r=>models.some(m=>m.id===r.model_profile_id&&m.provider==='mock'))
+  const groupAvailable=available
   const [kind,setKind]=useState<'private'|'group'>(existing?'group':'private')
   const [id,setId]=useState(initialRole&&available.some(r=>r.id===initialRole)?initialRole:available[0]?.id??'')
   const [ids,setIds]=useState<string[]>(existing?.member_ids??[])
@@ -54,9 +54,9 @@ export function NewConversation({roles,models,existing,initialRole,onClose,onCre
     <h2>{existing?'管理群成员':'新建会话'}</h2>
     {!existing&&<label>会话类型<select value={kind} disabled={busy} onChange={e=>setKind(e.target.value as 'private'|'group')}><option value="private">私聊</option><option value="group">群聊</option></select></label>}
     {kind==='private'?<><label>角色<select value={id} onChange={e=>setId(e.target.value)}>{available.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label>{!available.length&&<p className="muted">请先创建并启用一个角色。</p>}</>:<>
-      <p className="muted">群聊首版支持 2～10 个启用的 Mock 角色。按下方顺序轮转，新加入或重新加入角色仅读取加入后消息。</p>
-      <div className="member-select">{groupAvailable.map(r=><label className="check-label" key={r.id}><input type="checkbox" checked={ids.includes(r.id)} disabled={busy||(!ids.includes(r.id)&&ids.length>=10)} onChange={e=>setIds(old=>e.target.checked?[...old,r.id]:old.filter(x=>x!==r.id))}/>{r.name}</label>)}</div>
-      {groupAvailable.length<2&&<p className="muted">至少创建两个可用的 Mock 角色。</p>}
+      <p className="muted">群聊支持 2～10 个启用的角色，可混用本地 Mock 和外部模型。外部发言前需确认本次计划。新成员直接读取加入后的消息。</p>
+      <div className="member-select">{groupAvailable.map(r=><label className="check-label" key={r.id}><input type="checkbox" checked={ids.includes(r.id)} disabled={busy||(!ids.includes(r.id)&&ids.length>=10)} onChange={e=>setIds(old=>e.target.checked?[...old,r.id]:old.filter(x=>x!==r.id))}/>{r.name} <small>· {models.find(m=>m.id===r.model_profile_id)?.label}</small></label>)}</div>
+      {groupAvailable.length<2&&<p className="muted">至少创建两个可用角色。</p>}
       <div className="member-order">{ids.map((member,index)=>{const availableMember=groupAvailable.find(r=>r.id===member);return <div className="member-order-row" key={member}><span>{index+1}. {roles.find(r=>r.id===member)?.name??'未知角色'}{availableMember?'':'（不可用）'}</span><button type="button" className="secondary" disabled={busy||index===0} onClick={()=>move(index,-1)}>↑</button><button type="button" className="secondary" disabled={busy||index===ids.length-1} onClick={()=>move(index,1)}>↓</button><button type="button" className="secondary" disabled={busy} onClick={()=>setIds(old=>old.filter(x=>x!==member))}>移除</button></div>})}</div>
     </>}
     {!existing&&<label>会话名称<input maxLength={128} value={title} onChange={e=>setTitle(e.target.value)} placeholder="可留空使用默认名称"/></label>}

@@ -16,7 +16,7 @@ npm.cmd --prefix frontend ci
 npm.cmd --prefix frontend run dev
 ```
 
-前端开发代理 /api 指向默认环回后端 8765，开发/预览代理源码已实现。日常源码版直接使用 Start-CyberLife.bat（python -m cyberlife --ui --open-browser），不需要启动 Node 服务；当前提供 dist-v3/index.html 和 dist-v3/assets，API 不做 SPA 兜底。首次准备使用 Prepare-CyberLife.bat，已经生成 npm 锁文件。服务绑定端口后才初始化数据；端口冲突不杀其他程序，启动失败不开浏览器。浏览器关闭不停止后端，控制台 Ctrl+C 正常退出。默认仅 Mock；私聊外部模型需显式确认，群聊仅 Mock。独立发布包及干净机验收仍待 P5。
+前端开发代理 /api 指向默认环回后端 8765，开发/预览代理源码已实现。日常源码版直接使用 Start-CyberLife.bat（python -m cyberlife --ui --open-browser），不需要启动 Node 服务；当前提供 dist-v3/index.html 和 dist-v3/assets，API 不做 SPA 兜底。首次准备使用 Prepare-CyberLife.bat，已经生成 npm 锁文件。服务绑定端口后才初始化数据；端口冲突不杀其他程序，启动失败不开浏览器。浏览器关闭不停止后端，控制台 Ctrl+C 正常退出。默认 Mock；私聊及多模型群聊的外部调用需显式确认。独立发布包及干净机验收仍待 P5。
 
 ## 2. 数据隔离
 
@@ -39,3 +39,5 @@ CL-202A 保持 schema v3，前端输出 dist-v3-runtime。首次从旧版升级�
 P0 只确认模型 API 文档及测试账号；P4 针对 QQ/X/B站逐个记录官方文档 URL、接口/权限范围、机器人身份、回调验签、发帖合规、费用/配额、数据保留与撤销方式。未经确认默认 disabled；无授权合法接口时只实现本地草稿/人工操作。没有计划部署公网 webhook 或后台常驻服务，若需要单独评审网络安全。
 
 退出交互补丁：当前构建输出 dist-v3-runtime-fix，Start/Restart 从已退出状态均可启动。离线网页提示先双击本机脚本，再连接；网页本身不启动服务。
+
+CL-202B 输出 dist-v3-group-gateway，旧前端目录保留。安全重启即可加载新版；schema v3 不变，真实密钥环境变量需要在新启动进程中设置。未执行正式用户服务重启及真实供应商联调。

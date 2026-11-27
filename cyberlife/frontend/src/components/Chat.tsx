@@ -31,7 +31,7 @@ export function Chat(p:Props){
         {p.onManageMembers&&<button className="secondary" disabled={running||p.busy||p.pending} onClick={p.onManageMembers}>管理成员</button>}
         {p.onExport&&<button className="icon-button" title="导出历史" aria-label="导出历史" onClick={p.onExport}><Download size={18}/></button>}
       </div>
-      <div className="chat-subtitle">{p.demo?'界面演示 · 对话为本地示例，不使用模型、不写数据库':group?'本地 Mock 群聊 · 有限轮次 · 历史保存于本机':p.external?'外部模型私聊 · 发送前确认数据范围':'本地 Mock 私聊 · 历史保存于本机'}{p.onTurns&&<label className="turn-setting">回复轮次 <select value={p.maxTurns??3} disabled={running||p.busy||p.pending} onChange={e=>p.onTurns?.(Number(e.target.value))}>{Array.from({length:10},(_,i)=><option key={i+1}>{i+1}</option>)}</select></label>}</div>
+      <div className="chat-subtitle">{p.demo?'界面演示 · 对话为本地示例，不使用模型、不写数据库':group?(p.external?'多模型群聊 · 外部发言前确认 · 有限轮次':'本地 Mock 群聊 · 有限轮次 · 历史保存于本机'):p.external?'外部模型私聊 · 发送前确认数据范围':'本地 Mock 私聊 · 历史保存于本机'}{p.onTurns&&<label className="turn-setting">回复轮次 <select value={p.maxTurns??3} disabled={running||p.busy||p.pending} onChange={e=>p.onTurns?.(Number(e.target.value))}>{Array.from({length:10},(_,i)=><option key={i+1}>{i+1}</option>)}</select></label>}</div>
     </div>
     <div className="message-area" ref={viewport} onScroll={()=>{const el=viewport.current!;follow.current=el.scrollHeight-el.scrollTop-el.clientHeight<100;if(follow.current)setNewBelow(false)}}>
       {p.hasOlder&&<button className="older" disabled={p.busy} onClick={()=>{prepend.current=viewport.current?viewport.current.scrollHeight-viewport.current.scrollTop:null;p.onOlder?.()}}><ChevronUp size={15}/>加载更早消息</button>}

@@ -91,12 +91,14 @@ class MessageDraft(StrictModel):
     max_turns: int | None=Field(default=None,ge=1,le=10)
     approved_model_id: str | None = None
     approved_model_revision: int | None = Field(default=None,ge=1)
+    group_approval: str | None = Field(default=None,pattern="^[0-9a-f]{64}$")
 
 
 class RetryDraft(StrictModel):
     client_request_id: UUID
     approved_model_id: str | None = None
     approved_model_revision: int | None = Field(default=None,ge=1)
+    group_approval: str | None = Field(default=None,pattern="^[0-9a-f]{64}$")
 
 
 class ModelDraft(StrictModel):
@@ -332,9 +334,13 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
         conversation=svc.conversation(str(cid))
         return {"conversation":conversation,"messages":svc.db.all("SELECT * FROM messages WHERE conversation_id=? ORDER BY seq",(str(cid),))}
 
+    @app.post(prefix+"/conversations/{cid}/preview")
+    async def preview_send(cid:UUID,body:MessageDraft,svc:Auth):
+        return svc.preview_send(str(cid),str(body.client_message_id),body.content,body.max_turns,str(body.mention_ids[0]) if body.mention_ids else None)
+
     @app.post(prefix+"/conversations/{cid}/messages",status_code=202)
     async def send(cid:UUID,body:MessageDraft,svc:Auth):
-        return svc.submit(str(cid),str(body.client_message_id),body.content,body.approved_model_id,body.approved_model_revision,body.max_turns,str(body.mention_ids[0]) if body.mention_ids else None)
+        return svc.submit(str(cid),str(body.client_message_id),body.content,body.approved_model_id,body.approved_model_revision,body.max_turns,str(body.mention_ids[0]) if body.mention_ids else None,body.group_approval)
 
     @app.get(prefix+"/runs/{rid}")
     async def snapshot(rid:UUID,svc:Auth):
@@ -346,9 +352,13 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     async def cancel(rid:UUID,svc:Auth):
         return svc.run_view(svc.cancel(str(rid)))
 
+    @app.post(prefix+"/runs/{rid}/retry/preview")
+    async def preview_retry(rid:UUID,body:RetryDraft,svc:Auth):
+        return svc.preview_retry(str(rid),str(body.client_request_id))
+
     @app.post(prefix+"/runs/{rid}/retry",status_code=202)
     async def retry(rid:UUID,body:RetryDraft,svc:Auth):
-        return svc.retry(str(rid),str(body.client_request_id),body.approved_model_id,body.approved_model_revision)
+        return svc.retry(str(rid),str(body.client_request_id),body.approved_model_id,body.approved_model_revision,body.group_approval)
 
     @app.get(prefix+"/runs/{rid}/events")
     async def events(rid:UUID,request:Request,svc:Auth,last_event_id:Annotated[str|None,Header()]=None):

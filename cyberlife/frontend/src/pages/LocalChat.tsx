@@ -1,11 +1,11 @@
 import {useCallback,useEffect,useRef,useState} from 'react'
 import {Chat} from '../components/Chat'
 import {api,ApiError,errorText,streamRun,connect} from '../api/client'
-import type {Accepted,Character,Conversation,ConversationDetail,Message,Page,Run,ModelProfile} from '../types'
+import type {Accepted,Character,Conversation,ConversationDetail,Message,Page,Run,ModelProfile,GroupPreview} from '../types'
 import {active} from '../types'
-type Approval={approved_model_id?:string;approved_model_revision?:number}
+type Approval={approved_model_id?:string;approved_model_revision?:number;group_approval?:string}
 type Pending=({kind:'send';key:string;content:string;maxTurns:number;mention:string}|{kind:'retry';key:string;id:string}) & {approval:Approval}
-export function LocalChat({conversation,role,roles,model,groupReady,runtimeBlocked,onManageMembers,onRun,onUsage,onNavLock}:{conversation:Conversation;role?:Character;roles:Character[];model?:ModelProfile;groupReady?:boolean;runtimeBlocked?:boolean;onManageMembers?:()=>void;onRun:(r:Run|null)=>void;onUsage:()=>void;onNavLock:(locked:boolean)=>void}){
+export function LocalChat({conversation,role,roles,model,groupReady,groupExternal,runtimeBlocked,onManageMembers,onRun,onUsage,onNavLock}:{conversation:Conversation;role?:Character;roles:Character[];model?:ModelProfile;groupReady?:boolean;groupExternal?:boolean;runtimeBlocked?:boolean;onManageMembers?:()=>void;onRun:(r:Run|null)=>void;onUsage:()=>void;onNavLock:(locked:boolean)=>void}){
   const [messages,setMessages]=useState<Message[]>([])
   const [run,setRun]=useState<Run|null>(null)
   const [draft,setDraft]=useState('')
@@ -108,21 +108,39 @@ export function LocalChat({conversation,role,roles,model,groupReady,runtimeBlock
     }finally{setWorking(false);onNavLock(pendingRef.current!==null)}
   }
   function approval():Approval|null{
-    if(group){if(!groupReady){setError('群成员必须为启用的 Mock 角色，请管理成员');return null}return {}}
+    if(group){if(!groupReady){setError('群成员或模型不可用，请管理成员');return null}return {}}
     if(!model||!model.enabled){setError('当前模型不可用，请在设置中启用或更换模型');return null}
     if(model.provider==='mock')return {}
     if(!window.confirm('将角色设定、本会话历史及当前消息发送至 '+model.base_url+'（'+model.model_name+'）。可能产生费用，停止后也可能计费。确认继续？'))return null
     return {approved_model_id:model.id,approved_model_revision:model.revision}
   }
+  async function confirmGroup(operation:Pending){
+    if(!groupReady){setError('群成员或模型不可用，请管理成员');return}
+    setWorking(true);onNavLock(true);setError('')
+    let approved=false
+    try{
+      const preview=await api<GroupPreview>(operation.kind==='send'?root+'/preview':'/runs/'+operation.id+'/retry/preview',{
+        method:'POST',body:operation.kind==='send'?{client_message_id:operation.key,content:operation.content,max_turns:operation.maxTurns,mention_ids:operation.mention?[operation.mention]:[]}:{client_request_id:operation.key}
+      })
+      const lines=preview.turns.map((t,i)=>(i+1)+'. '+t.character_name+' → '+t.model_label+' / '+t.model_name+(t.provider==='mock'?'（本地）':' · '+t.base_url+' · 版本 '+t.model_revision+' · 历史起点 '+t.history_from_seq))
+      if(preview.requires_confirmation&&!window.confirm('确认本次群聊发言计划？\n'+lines.join('\n')+'\n\n外部请求最多 '+preview.external_requests+' 次，最大输出合计 '+preview.max_external_output_tokens+' Token。将发送对应角色设定、可见群聊历史、当前消息及前序角色回复；不同供应商可能收到彼此回复。不读取其他私聊。新成员直接历史受限，但其他角色可能转述旧消息。输入量和真实金额未知；预算不足可能提前停止，取消也可能计费。')){
+        return
+      }
+      operation.approval={group_approval:preview.approval_token}
+      approved=true
+    }catch(e){setError('群聊计划获取失败：'+errorText(e)+'，请重新同步或刷新配置。')}
+    finally{setWorking(false);if(!approved)onNavLock(false)}
+    if(approved)await dispatch(operation)
+  }
   function send(){
     if(busyRef.current||active(run)||!ready||runtimeBlocked)return
     if(pendingRef.current){if(pendingRef.current.kind==='send')void dispatch(pendingRef.current);return}
-    if(draft.trim()){const a=approval();if(a)void dispatch({kind:'send',key:crypto.randomUUID(),content:draft,maxTurns:group?maxTurns:1,mention:group?mention:'',approval:a})}
+    if(draft.trim()){const a=approval();if(a){const op:Pending={kind:'send',key:crypto.randomUUID(),content:draft,maxTurns:group?maxTurns:1,mention:group?mention:'',approval:a};if(group)void confirmGroup(op);else void dispatch(op)}}
   }
   function retry(){
     if(busyRef.current||active(run)||!ready||runtimeBlocked)return
     if(pendingRef.current){if(pendingRef.current.kind==='retry')void dispatch(pendingRef.current);return}
-    if(run&&(run.status==='failed'||run.status==='interrupted')){const a=approval();if(a)void dispatch({kind:'retry',key:crypto.randomUUID(),id:run.id,approval:a})}
+    if(run&&(run.status==='failed'||run.status==='interrupted')){const a=approval();if(a){const op:Pending={kind:'retry',key:crypto.randomUUID(),id:run.id,approval:a};if(group)void confirmGroup(op);else void dispatch(op)}}
   }
   async function stop(){
     if(!run||!active(run)||busyRef.current)return
@@ -150,5 +168,5 @@ export function LocalChat({conversation,role,roles,model,groupReady,runtimeBlock
       const a=document.createElement('a');a.href=url;a.download='cyberlife-'+conversation.id+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
     }catch(e){setError(errorText(e))}
   }
-  return <Chat maxTurns={maxTurns} onTurns={group?setMaxTurns:undefined} mention={mention} onMention={group?setMention:undefined} onManageMembers={onManageMembers} external={!group&&model?.provider==='openai_compatible'} conversation={conversation} roles={roles} messages={messages} run={run} draft={draft} onDraft={setDraft} onSend={send} onStop={()=>void stop()} busy={busy} disabled={!ready||runtimeBlocked||(group?!groupReady:!model?.enabled||!role?.enabled||!!role.archived_at)||pending?.kind==='retry'} pending={pending!==null} partial={partial} speaker={roles.find(r=>r.id===run?.current_character_id)??role} error={error} onReconnect={()=>{if(pendingRef.current){if(!window.confirm('重新读取服务端状态，不会自动重发。确认放弃当前待确认请求的重试键？'))return;setOperation(null);onNavLock(false)}void synchronize()}} onRetry={ready&&(pending?.kind==='retry'||(!pending&&run&&['failed','interrupted'].includes(run.status)))?retry:undefined} onExport={()=>void exportHistory()} onOlder={()=>void older()} hasOlder={cursor!==null}/>
+  return <Chat maxTurns={maxTurns} onTurns={group?setMaxTurns:undefined} mention={mention} onMention={group?setMention:undefined} onManageMembers={onManageMembers} external={group?groupExternal:model?.provider==='openai_compatible'} conversation={conversation} roles={roles} messages={messages} run={run} draft={draft} onDraft={setDraft} onSend={send} onStop={()=>void stop()} busy={busy} disabled={!ready||runtimeBlocked||(group?!groupReady:!model?.enabled||!role?.enabled||!!role.archived_at)||pending?.kind==='retry'} pending={pending!==null} partial={partial} speaker={roles.find(r=>r.id===run?.current_character_id)??role} error={error} onReconnect={()=>{if(pendingRef.current){if(!window.confirm('重新读取服务端状态，不会自动重发。确认放弃当前待确认请求的重试键？'))return;setOperation(null);onNavLock(false)}void synchronize()}} onRetry={ready&&(pending?.kind==='retry'||(!pending&&run&&['failed','interrupted'].includes(run.status)))?retry:undefined} onExport={()=>void exportHistory()} onOlder={()=>void older()} hasOlder={cursor!==null}/>
 }

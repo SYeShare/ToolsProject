@@ -168,7 +168,7 @@ def test_group_budget_checked_per_turn(tmp_path):
         assert len(provider.requests)==1 and len(history(c,cid))==2
 
 
-def test_group_external_model_rejected(tmp_path):
+def test_group_external_model_requires_plan(tmp_path):
     provider=RecordingMock()
     with client(tmp_path,provider) as c:
         a,b,d=roles(c)
@@ -178,7 +178,7 @@ def test_group_external_model_rejected(tmp_path):
         m=c.patch("/api/v1/models/"+m["id"],json={"expected_revision":1,"config":{**cfg,"enabled":True}}).json()
         assert c.patch("/api/v1/characters/"+b,json={"expected_revision":1,"changed_fields":{"model_profile_id":m["id"]}}).status_code==200
         assert send(c,conv["id"]).status_code==403
-        assert c.post("/api/v1/conversations",json={"kind":"group","title":"外部测试","member_ids":[b,d]}).status_code==403
+        assert c.post("/api/v1/conversations",json={"kind":"group","title":"外部测试","member_ids":[b,d]}).status_code==201
         assert not provider.requests and not history(c,conv["id"])
 
 

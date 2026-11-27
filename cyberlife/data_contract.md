@@ -4,6 +4,8 @@
 
 ## 1. SQLite schema（设计草案，当前实现 v3）
 
+CL-202B 不新增 schema。POST /conversations/{id}/preview 与 POST /runs/{id}/retry/preview 使用对应发送/重试请求结构，仅返回本次计划：approval_token、requires_confirmation、turns（角色、模型、地址、模型版本、history_from_seq、max_output_tokens）、external_requests、max_external_output_tokens。外部群聊发送/重试提交 group_approval（64位十六进制 HMAC）；绑定客户端幂等键、消息、@、轮次、成员及角色/模型版本、历史尾序号或重试目标。事务内重新计算，不匹配拒绝 403。外部计划的 turns 快照内新增 group_guard，后续每轮核对成员与配置版本。私聊原有 approved_model_id/revision 兼容。
+
 CL-202A 不改变 schema。新增受本地会话 token 保护的 GET /runtime（executing、queued、max_parallel_runs、queue_capacity、queue_timeout_sec、run_timeout_sec、paused、closing、storage_fault、managed），POST /runtime/pause（paused 布尔值），POST /runtime/stop（管理实例专用，CLI 可提交 instance_proof）。GET /instance/proof 使用64位十六进制随机挑战和本机实例密钥 HMAC 验证身份；不返回密钥。新增 QUEUE_TIMEOUT、RUN_TIMEOUT、PAUSED 错误；单轮超时保留 NETWORK_TIMEOUT。运行和排队超时不撤销已提交轮次。
 
 CL-201 实际增量：conversations.kind 支持 private/group；members.position 控制发言顺序，新增/重入 history_from_seq 为当前下一消息序号；runs.request_mention 记录指定首位角色，消息幂等比较正文、轮次与指定角色。群聊2～10个 Mock 角色，默认3轮、范围1～10，mention_ids 最多1个。PATCH members 使用 expected_revision 和完整有序 member_ids，运行中拒绝。RunSnapshot 额外 current_character_id、completed_turns；Accepted 返回 max_turns；历史及 message.committed 事件带 turn_index，事件包含持久化 message 对象。失败/中断仅最近运行可重试，剩余轮次建立新 run 并保留已提交回复。v2→v3 迁移自动备份。见 group_chat_design.md。

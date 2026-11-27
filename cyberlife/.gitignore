@@ -13,6 +13,7 @@
 /frontend/dist-v3/
 /frontend/dist-v3-runtime/
 /frontend/dist-v3-runtime-fix/
+/frontend/dist-v3-group-gateway/
 instance.identity
 instance.lock
 /frontend/logs/

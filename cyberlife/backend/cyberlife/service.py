@@ -1,5 +1,8 @@
 import asyncio
 import json
+import hmac
+import hashlib
+import secrets
 from .storage import Store, OWNER, MOCK, ACTIVE, TERMINAL, uid, now, encode
 from .providers import ModelRequest, MockProvider
 from .gateway import OpenAICompatible, GatewayError
@@ -29,6 +32,7 @@ class ChatService:
         self.paused = False
         self.storage_fault = False
         self.executing = set()
+        self.approval_key = secrets.token_bytes(32)
 
     def runtime(self):
         active = self.db.one("SELECT COUNT(*) AS n FROM runs WHERE status IN ('queued','running','cancel_requested')")["n"]
@@ -115,8 +119,6 @@ class ChatService:
             model=self.model(ch["model_profile_id"])
             if not ch["enabled"] or ch["archived_at"] or not model["enabled"]:
                 raise Problem("INVALID_ARGUMENT","角色或模型不可用")
-            if kind=="group" and model["provider"]!="mock":
-                raise Problem("APPROVAL_REQUIRED","首版群聊仅支持 Mock 模型",403)
 
     def create_conversation(self,title,member_ids,kind="private"):
         with self.db.tx():
@@ -182,6 +184,44 @@ class ChatService:
         if model["provider"]!="mock" and (model_id!=model["id"] or model_revision!=model["revision"]):
             raise Problem("APPROVAL_REQUIRED","需要确认当前模型地址及配置版本后再发送",403)
 
+    def group_guard(self,cid):
+        snapshots=[self.snapshot(cid,m["character_id"]) for m in self.members(cid)]
+        return {"revision":self.conversation(cid)["revision"],
+                "members":[[s["character"]["id"],s["character"]["revision"],s["model"]["id"],
+                            s["model"]["revision"],s["history_from_seq"]] for s in snapshots]}
+
+    def group_preview(self,cid,plan,operation):
+        if self.conversation(cid)["kind"]!="group":
+            raise Problem("INVALID_ARGUMENT","仅群聊需要群聊计划")
+        guard=self.group_guard(cid)
+        external=any(s["model"]["provider"]!="mock" for s in plan)
+        payload=encode({"cid":cid,"guard":guard,"tail":self.next_seq(cid)-1,"plan":plan,"operation":operation})
+        token=hmac.new(self.approval_key,payload.encode("utf-8"),hashlib.sha256).hexdigest()
+        turns=[{"character_id":s["character"]["id"],"character_name":s["character"]["name"],
+                "model_id":s["model"]["id"],"model_label":s["model"]["label"],"provider":s["model"]["provider"],
+                "model_name":s["model"]["model_name"],"base_url":s["model"]["base_url"],
+                "model_revision":s["model"]["revision"],"history_from_seq":s["history_from_seq"],
+                "max_output_tokens":min(s["model"]["max_output_tokens"],self.settings.max_output_tokens)} for s in plan]
+        return {"approval_token":token,"requires_confirmation":external,"turns":turns,
+                "external_requests":sum(t["provider"]!="mock" for t in turns),
+                "max_external_output_tokens":sum(t["max_output_tokens"] for t in turns if t["provider"]!="mock")}
+
+    def approve_group(self,cid,plan,operation,approval_token):
+        preview=self.group_preview(cid,plan,operation)
+        if preview["requires_confirmation"] or approval_token is not None:
+            if not approval_token or not hmac.compare_digest(preview["approval_token"],approval_token):
+                raise Problem("APPROVAL_REQUIRED","群聊计划未确认或已变化，请重新预览并确认",403)
+        if preview["requires_confirmation"]:
+            guard=self.group_guard(cid)
+            for snap in plan:
+                snap["group_guard"]=guard
+
+    def preview_send(self,cid,client_id,content,max_turns,mention):
+        if not content.strip() or len(content)>self.settings.max_input_chars:
+            raise Problem("INVALID_ARGUMENT","消息为空或超过长度限制")
+        self.check_capacity(cid)
+        return self.group_preview(cid,self.plan(cid,max_turns,mention),["send",client_id,content,mention])
+
     def check_capacity(self,cid):
         if self.storage_fault:
             raise Problem("STORAGE_ERROR","存储状态异常，请正常退出后重新启动",503)
@@ -202,7 +242,7 @@ class ChatService:
         self.db.event(rid,"run.queued",status="queued")
         return rid
 
-    def submit(self,cid,client_id,content,approved_model_id=None,approved_model_revision=None,max_turns=None,mention=None):
+    def submit(self,cid,client_id,content,approved_model_id=None,approved_model_revision=None,max_turns=None,mention=None,group_approval=None):
         conv=self.conversation(cid)
         if not content.strip() or len(content)>self.settings.max_input_chars:
             raise Problem("INVALID_ARGUMENT","消息为空或超过长度限制")
@@ -215,8 +255,11 @@ class ChatService:
                 return self.accepted(previous["run_id"])
             self.check_capacity(cid)
             plan=self.plan(cid,count,mention)
-            for snap in plan:
-                self.approve(snap,approved_model_id,approved_model_revision)
+            if conv["kind"]=="group":
+                self.approve_group(cid,plan,["send",client_id,content,mention],group_approval)
+            else:
+                for snap in plan:
+                    self.approve(snap,approved_model_id,approved_model_revision)
             mid=uid()
             self.db.execute("INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?,?,?)",(mid,cid,self.next_seq(cid),"user",None,"我",content,"committed",client_id,None,now()))
             rid=self.create_run(cid,mid,plan,mention=mention)
@@ -228,30 +271,45 @@ class ChatService:
         row=self.run(rid)
         return {"message_id":row["trigger_message_id"],"run_id":rid,"status":row["status"],"max_turns":row["max_turns"]}
 
-    def retry(self,rid,key,approved_model_id=None,approved_model_revision=None):
+    def retry_plan(self,rid):
+        old=self.run(rid)
+        if old["status"] not in ("failed","interrupted"):
+            raise Problem("INVALID_ARGUMENT","仅失败或中断的运行可重试",409)
+        cid=old["conversation_id"]
+        conv=self.conversation(cid)
+        self.check_capacity(cid)
+        latest=self.db.one("SELECT id FROM messages WHERE conversation_id=? AND sender_kind='user' ORDER BY seq DESC LIMIT 1",(cid,))
+        latest_run=self.db.one("SELECT id FROM runs WHERE conversation_id=? ORDER BY rowid DESC LIMIT 1",(cid,))
+        if latest["id"]!=old["trigger_message_id"] or latest_run["id"]!=rid:
+            raise Problem("INVALID_ARGUMENT","仅最近失败运行可重试",409)
+        remaining=self.db.all("SELECT character_id FROM turns WHERE run_id=? AND status!='completed' ORDER BY turn_index",(rid,))
+        if not remaining:
+            raise Problem("INVALID_ARGUMENT","没有剩余轮次",409)
+        plan=[self.snapshot(cid,t["character_id"]) for t in remaining]
+        trigger=require(self.db.one("SELECT seq FROM messages WHERE id=?",(old["trigger_message_id"],)))
+        if conv["kind"]=="group":
+            self.check_members("group",[m["character_id"] for m in self.members(cid)])
+            if any(s["history_from_seq"]>trigger["seq"] for s in plan):
+                raise Problem("INVALID_ARGUMENT","群成员已变化，请发送新消息",409)
+        return old,conv,plan
+
+    def preview_retry(self,rid,key):
+        old,conv,plan=self.retry_plan(rid)
+        return self.group_preview(conv["id"],plan,["retry",rid,key])
+
+    def retry(self,rid,key,approved_model_id=None,approved_model_revision=None,group_approval=None):
         with self.db.tx():
-            old=self.run(rid)
+            self.run(rid)
             previous=self.db.one("SELECT id FROM runs WHERE retry_of=? AND retry_key=?",(rid,key))
             if previous:
                 return self.accepted(previous["id"])
-            if old["status"] not in ("failed","interrupted"):
-                raise Problem("INVALID_ARGUMENT","仅失败或中断的运行可重试",409)
-            cid=old["conversation_id"]
-            conv=self.conversation(cid)
-            self.check_capacity(cid)
-            latest=self.db.one("SELECT id FROM messages WHERE conversation_id=? AND sender_kind='user' ORDER BY seq DESC LIMIT 1",(cid,))
-            latest_run=self.db.one("SELECT id FROM runs WHERE conversation_id=? ORDER BY rowid DESC LIMIT 1",(cid,))
-            if latest["id"]!=old["trigger_message_id"] or latest_run["id"]!=rid:
-                raise Problem("INVALID_ARGUMENT","仅最近失败运行可重试",409)
-            remaining=self.db.all("SELECT character_id FROM turns WHERE run_id=? AND status!='completed' ORDER BY turn_index",(rid,))
-            if not remaining:
-                raise Problem("INVALID_ARGUMENT","没有剩余轮次",409)
-            plan=[self.snapshot(cid,t["character_id"]) for t in remaining]
-            trigger=require(self.db.one("SELECT seq FROM messages WHERE id=?",(old["trigger_message_id"],)))
-            for snap in plan:
-                if conv["kind"]=="group" and (snap["model"]["provider"]!="mock" or snap["history_from_seq"]>trigger["seq"]):
-                    raise Problem("INVALID_ARGUMENT","群成员或模型已变化，请发送新消息",409)
-                self.approve(snap,approved_model_id,approved_model_revision)
+            old,conv,plan=self.retry_plan(rid)
+            cid=conv["id"]
+            if conv["kind"]=="group":
+                self.approve_group(cid,plan,["retry",rid,key],group_approval)
+            else:
+                for snap in plan:
+                    self.approve(snap,approved_model_id,approved_model_revision)
             new=self.create_run(cid,old["trigger_message_id"],plan,rid,key)
         self.schedule(new)
         return self.accepted(new)
@@ -340,6 +398,8 @@ class ChatService:
                     if not current["enabled"] or current["revision"]!=model["revision"]:
                         raise Problem("REVISION_CONFLICT","排队期间模型配置已修改",409)
                     cid=run["conversation_id"]
+                    if "group_guard" in snap and self.group_guard(cid)!=snap["group_guard"]:
+                        raise Problem("REVISION_CONFLICT","群聊配置已变化，请重新确认",409)
                     trigger=require(self.db.one("SELECT seq FROM messages WHERE id=?",(run["trigger_message_id"],)))
                     group=self.conversation(cid)["kind"]=="group"
                     history=list(reversed(self.db.all("SELECT sender_kind,content,character_id,display_name_snapshot,seq FROM messages WHERE conversation_id=? AND status='committed' AND seq>=? AND seq<=? ORDER BY seq DESC LIMIT 100",(cid,snap.get("history_from_seq",1),self.next_seq(cid)-1 if group else trigger["seq"]))))

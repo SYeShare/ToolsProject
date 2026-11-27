@@ -15,6 +15,8 @@ class Settings:
     max_input_chars: int = 8000
     max_output_tokens: int = 2048
     turn_timeout_sec: int = 120
+    queue_timeout_sec: int = 60
+    run_timeout_sec: int = 300
 
     @classmethod
     def load(cls):
@@ -36,6 +38,8 @@ class Settings:
             (runtime, "max_input_chars", 8000, 1, 8000),
             (runtime, "max_output_tokens", 2048, 128, 2048),
             (runtime, "turn_timeout_sec", 120, 1, 600),
+            (runtime, "queue_timeout_sec", 60, 1, 600),
+            (runtime, "run_timeout_sec", 300, 1, 1800),
             (budget, "daily_token_limit", 50000, 1, 1000000000),
             (budget, "monthly_token_limit", 1000000, 1, 1000000000),
         ]:

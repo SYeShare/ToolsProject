@@ -26,6 +26,16 @@ class ChatService:
         self.slots = asyncio.Semaphore(settings.max_parallel_runs)
         self.tasks = {}
         self.closing = False
+        self.paused = False
+        self.storage_fault = False
+        self.executing = set()
+
+    def runtime(self):
+        active = self.db.one("SELECT COUNT(*) AS n FROM runs WHERE status IN ('queued','running','cancel_requested')")["n"]
+        return {"paused":self.paused,"closing":self.closing,"storage_fault":self.storage_fault,
+                "executing":len(self.executing),"queued":max(0,active-len(self.executing)),
+                "max_parallel_runs":self.settings.max_parallel_runs,"queue_capacity":self.settings.queue_capacity,
+                "queue_timeout_sec":self.settings.queue_timeout_sec,"run_timeout_sec":self.settings.run_timeout_sec}
 
     def conversation(self,cid):
         return require(self.db.one("SELECT * FROM conversations WHERE id=? AND owner_id=? AND archived_at IS NULL",(cid,OWNER)))
@@ -173,6 +183,10 @@ class ChatService:
             raise Problem("APPROVAL_REQUIRED","需要确认当前模型地址及配置版本后再发送",403)
 
     def check_capacity(self,cid):
+        if self.storage_fault:
+            raise Problem("STORAGE_ERROR","存储状态异常，请正常退出后重新启动",503)
+        if self.paused:
+            raise Problem("PAUSED","全局暂停中",409,True)
         if self.closing:
             raise Problem("QUEUE_FULL","服务正在关闭",429,True)
         if self.db.one("SELECT id FROM runs WHERE conversation_id=? AND status IN ('queued','running','cancel_requested')",(cid,)):
@@ -245,7 +259,11 @@ class ChatService:
     def schedule(self,rid):
         task = asyncio.create_task(self.worker(rid))
         self.tasks[rid] = task
-        task.add_done_callback(lambda _: self.tasks.pop(rid,None))
+        def done(t):
+            self.tasks.pop(rid,None)
+            if not t.cancelled() and t.exception() is not None:
+                self.storage_fault=True
+        task.add_done_callback(done)
 
     def cancel(self,rid):
         with self.db.tx():
@@ -276,108 +294,137 @@ class ChatService:
         self.db.execute("INSERT INTO usage VALUES(?,?,?,?,?,?,?,?,?,?)",(uid(),turn,1,None,None,None,None,"reserved",amount,stamp))
 
     async def worker(self,rid):
+        acquired=False
+        phase="queue"
         try:
-            async with self.slots:
-                for index in range(1,self.run(rid)["max_turns"]+1):
-                    with self.db.tx():
-                        run=self.run(rid)
-                        if run["status"] not in ("queued","running"):
-                            return
-                        turn=require(self.db.one("SELECT * FROM turns WHERE run_id=? AND turn_index=?",(rid,index)))
-                        live_role=self.character(turn["character_id"])
-                        if not live_role["enabled"] or live_role["archived_at"]:
-                            raise Problem("INVALID_ARGUMENT","角色已停用",409)
-                        snap=json.loads(turn["model_snapshot_json"])
-                        ch,model=snap["character"],snap["model"]
-                        current=self.model(model["id"])
-                        if not current["enabled"] or current["revision"]!=model["revision"]:
-                            raise Problem("REVISION_CONFLICT","排队期间模型配置已修改",409)
-                        cid=run["conversation_id"]
-                        trigger=require(self.db.one("SELECT seq FROM messages WHERE id=?",(run["trigger_message_id"],)))
-                        group=self.conversation(cid)["kind"]=="group"
-                        history=list(reversed(self.db.all("SELECT sender_kind,content,character_id,display_name_snapshot,seq FROM messages WHERE conversation_id=? AND status='committed' AND seq>=? AND seq<=? ORDER BY seq DESC LIMIT 100",(cid,snap.get("history_from_seq",1),self.next_seq(cid)-1 if group else trigger["seq"]))))
-                        if group:
-                            for entry in history:
-                                if entry["sender_kind"]=="character" and entry["character_id"]!=ch["id"]:
-                                    entry["sender_kind"]="user"
-                                    entry["content"]=entry["display_name_snapshot"]+"："+entry["content"]
-                        limit=min(model["max_output_tokens"],self.settings.max_output_tokens)
-                        size=lambda x:len(x.encode("utf-8"))
-                        base=sum(size(ch[k]) for k in ("name","persona","style","background","boundaries"))+256
-                        estimate=lambda:base+sum(size(x["content"])+16 for x in history)+limit
-                        while len(history)>1 and estimate()>model["context_tokens"]:
-                            remove=next((i for i,m in enumerate(history) if m["seq"]!=trigger["seq"]),None)
-                            if remove is None:
-                                break
-                            history.pop(remove)
-                        if estimate()>model["context_tokens"]:
-                            raise Problem("CONTEXT_LIMIT","角色或当前消息超过上下文限制",422)
-                        self.reserve(turn["id"],estimate())
-                        token=uid()
-                        self.db.execute("UPDATE runs SET status='running',current_turn=?,execution_token=?,started_at=COALESCE(started_at,?) WHERE id=?",(index,token,now(),rid))
-                        self.db.execute("UPDATE turns SET status='running' WHERE id=?",(turn["id"],))
-                        if index==1:
-                            self.db.event(rid,"run.started",status="running")
-                        self.db.event(rid,"turn.started",character_id=ch["id"],turn_index=index)
-                    parts=[]
-                    output_size=0
-                    finished=False
-                    usage=None
-                    adapter=self.provider if model["provider"]=="mock" else self.gateway
-                    async with asyncio.timeout(self.settings.turn_timeout_sec):
-                        async for event in adapter.stream(ModelRequest(ch,history,limit,model)):
-                            if finished:
-                                raise Problem("PROVIDER_ERROR","终止事件后出现额外数据",502)
-                            if event.kind=="finish":
-                                finished=True
-                            elif event.kind=="usage":
-                                usage=event.usage
-                            elif event.kind=="delta":
-                                output_size+=size(event.delta)
-                                if output_size>(limit if model["provider"]=="mock" else min(262144,limit*32)):
-                                    raise Problem("CONTEXT_LIMIT","输出超出本地安全限制",422)
-                                parts.append(event.delta)
-                                with self.db.tx():
-                                    live=self.run(rid)
-                                    if live["status"]!="running" or live["execution_token"]!=token:
-                                        return
-                                    self.db.event(rid,"message.delta",delta=event.delta,character_id=ch["id"],turn_index=index)
-                            else:
-                                raise Problem("PROVIDER_ERROR","未知模型事件",502)
-                    if not finished or not parts:
-                        raise Problem("PROVIDER_ERROR","模型未正常结束",502)
-                    with self.db.tx():
-                        live=self.run(rid)
-                        if live["status"]!="running" or live["execution_token"]!=token:
-                            return
-                        mid=uid()
-                        self.db.execute("INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?,?,?)",(mid,cid,self.next_seq(cid),"character",ch["id"],ch["name"],"".join(parts),"committed",None,rid,now()))
-                        self.db.execute("UPDATE turns SET status='completed',message_id=? WHERE id=?",(mid,turn["id"]))
-                        if model["provider"]=="mock":
-                            self.db.execute("UPDATE usage SET status='mock_estimate' WHERE turn_id=?",(turn["id"],))
-                        elif usage is not None:
-                            self.db.execute("UPDATE usage SET status='reported',input_tokens=?,output_tokens=?,reserved_tokens=? WHERE turn_id=?",(usage[0],usage[1],sum(usage),turn["id"]))
-                        else:
-                            self.db.execute("UPDATE usage SET status='unknown' WHERE turn_id=?",(turn["id"],))
-                        message=self.db.one("SELECT * FROM messages WHERE id=?",(mid,))
-                        message["turn_index"]=index
-                        self.db.event(rid,"message.committed",message_id=mid,character_id=ch["id"],turn_index=index,message=message)
-                        if index==run["max_turns"]:
-                            self.finish(rid,"completed")
-                    await asyncio.sleep(0)
+            async with asyncio.timeout(self.settings.queue_timeout_sec):
+                await self.slots.acquire()
+                acquired=True
+            self.executing.add(rid)
+            phase="run"
+            async with asyncio.timeout(self.settings.run_timeout_sec):
+                await self.execute_run(rid)
         except asyncio.CancelledError:
             with self.db.tx():
                 self.finish(rid,"cancelled","CANCELLED")
             raise
         except Exception as error:
-            code=error.code if isinstance(error,(Problem,GatewayError)) else "NETWORK_TIMEOUT" if isinstance(error,TimeoutError) else "STORAGE_ERROR" if isinstance(error,__import__("sqlite3").Error) else "PROVIDER_ERROR"
+            code=error.code if isinstance(error,(Problem,GatewayError)) else ("QUEUE_TIMEOUT" if phase=="queue" else "RUN_TIMEOUT") if isinstance(error,TimeoutError) else "STORAGE_ERROR" if isinstance(error,__import__("sqlite3").Error) else "PROVIDER_ERROR"
+            if code=="STORAGE_ERROR":
+                self.storage_fault=True
             with self.db.tx():
                 self.finish(rid,"failed",code)
+        finally:
+            self.executing.discard(rid)
+            if acquired:
+                self.slots.release()
+
+    async def execute_run(self,rid):
+        try:
+            if self.storage_fault or self.closing:
+                raise Problem("STORAGE_ERROR","运行不可用",503)
+            for index in range(1,self.run(rid)["max_turns"]+1):
+                if self.storage_fault or self.closing:
+                    raise Problem("STORAGE_ERROR","运行不可用",503)
+                with self.db.tx():
+                    run=self.run(rid)
+                    if run["status"] not in ("queued","running"):
+                        return
+                    turn=require(self.db.one("SELECT * FROM turns WHERE run_id=? AND turn_index=?",(rid,index)))
+                    live_role=self.character(turn["character_id"])
+                    if not live_role["enabled"] or live_role["archived_at"]:
+                        raise Problem("INVALID_ARGUMENT","角色已停用",409)
+                    snap=json.loads(turn["model_snapshot_json"])
+                    ch,model=snap["character"],snap["model"]
+                    current=self.model(model["id"])
+                    if not current["enabled"] or current["revision"]!=model["revision"]:
+                        raise Problem("REVISION_CONFLICT","排队期间模型配置已修改",409)
+                    cid=run["conversation_id"]
+                    trigger=require(self.db.one("SELECT seq FROM messages WHERE id=?",(run["trigger_message_id"],)))
+                    group=self.conversation(cid)["kind"]=="group"
+                    history=list(reversed(self.db.all("SELECT sender_kind,content,character_id,display_name_snapshot,seq FROM messages WHERE conversation_id=? AND status='committed' AND seq>=? AND seq<=? ORDER BY seq DESC LIMIT 100",(cid,snap.get("history_from_seq",1),self.next_seq(cid)-1 if group else trigger["seq"]))))
+                    if group:
+                        for entry in history:
+                            if entry["sender_kind"]=="character" and entry["character_id"]!=ch["id"]:
+                                entry["sender_kind"]="user"
+                                entry["content"]=entry["display_name_snapshot"]+"："+entry["content"]
+                    limit=min(model["max_output_tokens"],self.settings.max_output_tokens)
+                    size=lambda x:len(x.encode("utf-8"))
+                    base=sum(size(ch[k]) for k in ("name","persona","style","background","boundaries"))+256
+                    estimate=lambda:base+sum(size(x["content"])+16 for x in history)+limit
+                    while len(history)>1 and estimate()>model["context_tokens"]:
+                        remove=next((i for i,m in enumerate(history) if m["seq"]!=trigger["seq"]),None)
+                        if remove is None:
+                            break
+                        history.pop(remove)
+                    if estimate()>model["context_tokens"]:
+                        raise Problem("CONTEXT_LIMIT","角色或当前消息超过上下文限制",422)
+                    self.reserve(turn["id"],estimate())
+                    token=uid()
+                    self.db.execute("UPDATE runs SET status='running',current_turn=?,execution_token=?,started_at=COALESCE(started_at,?) WHERE id=?",(index,token,now(),rid))
+                    self.db.execute("UPDATE turns SET status='running' WHERE id=?",(turn["id"],))
+                    if index==1:
+                        self.db.event(rid,"run.started",status="running")
+                    self.db.event(rid,"turn.started",character_id=ch["id"],turn_index=index)
+                parts=[]
+                output_size=0
+                finished=False
+                usage=None
+                adapter=self.provider if model["provider"]=="mock" else self.gateway
+                async with asyncio.timeout(self.settings.turn_timeout_sec):
+                    async for event in adapter.stream(ModelRequest(ch,history,limit,model)):
+                        if finished:
+                            raise Problem("PROVIDER_ERROR","终止事件后出现额外数据",502)
+                        if event.kind=="finish":
+                            finished=True
+                        elif event.kind=="usage":
+                            usage=event.usage
+                        elif event.kind=="delta":
+                            output_size+=size(event.delta)
+                            if output_size>(limit if model["provider"]=="mock" else min(262144,limit*32)):
+                                raise Problem("CONTEXT_LIMIT","输出超出本地安全限制",422)
+                            parts.append(event.delta)
+                            with self.db.tx():
+                                live=self.run(rid)
+                                if live["status"]!="running" or live["execution_token"]!=token:
+                                    return
+                                self.db.event(rid,"message.delta",delta=event.delta,character_id=ch["id"],turn_index=index)
+                        else:
+                            raise Problem("PROVIDER_ERROR","未知模型事件",502)
+                if not finished or not parts:
+                    raise Problem("PROVIDER_ERROR","模型未正常结束",502)
+                with self.db.tx():
+                    live=self.run(rid)
+                    if live["status"]!="running" or live["execution_token"]!=token:
+                        return
+                    mid=uid()
+                    self.db.execute("INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?,?,?)",(mid,cid,self.next_seq(cid),"character",ch["id"],ch["name"],"".join(parts),"committed",None,rid,now()))
+                    self.db.execute("UPDATE turns SET status='completed',message_id=? WHERE id=?",(mid,turn["id"]))
+                    if model["provider"]=="mock":
+                        self.db.execute("UPDATE usage SET status='mock_estimate' WHERE turn_id=?",(turn["id"],))
+                    elif usage is not None:
+                        self.db.execute("UPDATE usage SET status='reported',input_tokens=?,output_tokens=?,reserved_tokens=? WHERE turn_id=?",(usage[0],usage[1],sum(usage),turn["id"]))
+                    else:
+                        self.db.execute("UPDATE usage SET status='unknown' WHERE turn_id=?",(turn["id"],))
+                    message=self.db.one("SELECT * FROM messages WHERE id=?",(mid,))
+                    message["turn_index"]=index
+                    self.db.event(rid,"message.committed",message_id=mid,character_id=ch["id"],turn_index=index,message=message)
+                    if index==run["max_turns"]:
+                        self.finish(rid,"completed")
+                await asyncio.sleep(0)
+        except TimeoutError:
+            raise Problem("NETWORK_TIMEOUT","单轮模型请求超时",504) from None
 
     async def shutdown(self):
         self.closing=True
         pending=list(self.tasks.values())
         for rid in list(self.tasks):
-            self.cancel(rid)
+            try:
+                self.cancel(rid)
+            except __import__("sqlite3").Error:
+                self.storage_fault=True
+                task=self.tasks.get(rid)
+                if task:
+                    task.cancel()
         if pending:
             await asyncio.gather(*pending,return_exceptions=True)

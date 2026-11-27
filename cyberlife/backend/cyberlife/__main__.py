@@ -6,17 +6,21 @@ import webbrowser
 import uvicorn
 from .config import Settings
 from .main import create_app
+from .lifecycle import identify, stop
 
 def main():
     parser = argparse.ArgumentParser(description="CyberLife local Mock service")
     parser.add_argument("--ui", action="store_true", help="Serve the built frontend on the API origin")
     parser.add_argument("--open-browser", action="store_true", help="Open the browser after successful startup")
+    parser.add_argument("--stop", action="store_true", help="Stop a verified managed instance")
     args = parser.parse_args()
     if args.open_browser and not args.ui:
         parser.error("--open-browser requires --ui")
     cfg = Settings.load()
-    ui = Path(__file__).resolve().parents[2] / "frontend" / "dist-v3" if args.ui else None
-    app = create_app(cfg, ui_dir=ui)
+    if args.stop:
+        return stop(cfg)
+    ui = Path(__file__).resolve().parents[2] / "frontend" / "dist-v3-runtime" if args.ui else None
+    app = create_app(cfg, ui_dir=ui, stop_callback=lambda: setattr(server,"should_exit",True))
     url = f"http://127.0.0.1:{cfg.port}/"
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=cfg.port,
                                             workers=1, access_log=False, timeout_graceful_shutdown=5))
@@ -39,6 +43,11 @@ def main():
         try:
             listener.bind(("127.0.0.1", cfg.port))
         except OSError as exc:
+            existing=identify(cfg)
+            if args.open_browser and existing and existing.get("ui"):
+                print("CyberLife already running. Opening existing instance; restart to load new code.",flush=True)
+                webbrowser.open(url+"?mode=local")
+                return 0
             print(f"Cannot bind {url}: {exc}. No existing process will be stopped.", flush=True)
             return 1
         listener.listen()

@@ -11,6 +11,9 @@
 /frontend/dist/
 /frontend/dist-v2/
 /frontend/dist-v3/
+/frontend/dist-v3-runtime/
+instance.identity
+instance.lock
 /frontend/logs/
 /.venv/
 **/*.egg-info/

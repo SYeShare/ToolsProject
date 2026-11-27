@@ -14,3 +14,4 @@ export const statusText:Record<RunStatus,string> = {queued:'排队中',running:'
 export const emptyDraft = ():CharacterDraft => ({name:'',persona:'',style:'',background:'',boundaries:'',model_profile_id:'mock-default',enabled:true})
 export type ModelDraft={label:string;model_name:string;base_url:string;secret_ref:string;context_tokens:number;temperature:number;max_output_tokens:number;enabled:boolean}
 export type ModelProfile=Omit<ModelDraft,'enabled'>&{id:string;provider:'mock'|'openai_compatible';enabled:boolean|number;revision:number}
+export type RuntimeState={paused:boolean;closing:boolean;storage_fault:boolean;executing:number;queued:number;max_parallel_runs:number;queue_capacity:number;queue_timeout_sec:number;run_timeout_sec:number;managed:boolean}

@@ -1,11 +1,11 @@
 import {useCallback,useEffect,useRef,useState} from 'react'
 import {Chat} from '../components/Chat'
-import {api,ApiError,errorText,streamRun} from '../api/client'
+import {api,ApiError,errorText,streamRun,connect} from '../api/client'
 import type {Accepted,Character,Conversation,ConversationDetail,Message,Page,Run,ModelProfile} from '../types'
 import {active} from '../types'
 type Approval={approved_model_id?:string;approved_model_revision?:number}
 type Pending=({kind:'send';key:string;content:string;maxTurns:number;mention:string}|{kind:'retry';key:string;id:string}) & {approval:Approval}
-export function LocalChat({conversation,role,roles,model,groupReady,onManageMembers,onRun,onUsage,onNavLock}:{conversation:Conversation;role?:Character;roles:Character[];model?:ModelProfile;groupReady?:boolean;onManageMembers?:()=>void;onRun:(r:Run|null)=>void;onUsage:()=>void;onNavLock:(locked:boolean)=>void}){
+export function LocalChat({conversation,role,roles,model,groupReady,runtimeBlocked,onManageMembers,onRun,onUsage,onNavLock}:{conversation:Conversation;role?:Character;roles:Character[];model?:ModelProfile;groupReady?:boolean;runtimeBlocked?:boolean;onManageMembers?:()=>void;onRun:(r:Run|null)=>void;onUsage:()=>void;onNavLock:(locked:boolean)=>void}){
   const [messages,setMessages]=useState<Message[]>([])
   const [run,setRun]=useState<Run|null>(null)
   const [draft,setDraft]=useState('')
@@ -79,6 +79,7 @@ export function LocalChat({conversation,role,roles,model,groupReady,onManageMemb
     const c=new AbortController();lifecycle.current=c
     setWorking(true);setReady(false);setError('');setPartial('')
     try{
+      await connect(c.signal)
       const detail=await api<ConversationDetail>(root,{signal:c.signal})
       await loadHistory(c.signal)
       if(c.signal.aborted)return
@@ -114,12 +115,12 @@ export function LocalChat({conversation,role,roles,model,groupReady,onManageMemb
     return {approved_model_id:model.id,approved_model_revision:model.revision}
   }
   function send(){
-    if(busyRef.current||active(run)||!ready)return
+    if(busyRef.current||active(run)||!ready||runtimeBlocked)return
     if(pendingRef.current){if(pendingRef.current.kind==='send')void dispatch(pendingRef.current);return}
     if(draft.trim()){const a=approval();if(a)void dispatch({kind:'send',key:crypto.randomUUID(),content:draft,maxTurns:group?maxTurns:1,mention:group?mention:'',approval:a})}
   }
   function retry(){
-    if(busyRef.current||active(run)||!ready)return
+    if(busyRef.current||active(run)||!ready||runtimeBlocked)return
     if(pendingRef.current){if(pendingRef.current.kind==='retry')void dispatch(pendingRef.current);return}
     if(run&&(run.status==='failed'||run.status==='interrupted')){const a=approval();if(a)void dispatch({kind:'retry',key:crypto.randomUUID(),id:run.id,approval:a})}
   }
@@ -149,5 +150,5 @@ export function LocalChat({conversation,role,roles,model,groupReady,onManageMemb
       const a=document.createElement('a');a.href=url;a.download='cyberlife-'+conversation.id+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
     }catch(e){setError(errorText(e))}
   }
-  return <Chat maxTurns={maxTurns} onTurns={group?setMaxTurns:undefined} mention={mention} onMention={group?setMention:undefined} onManageMembers={onManageMembers} external={!group&&model?.provider==='openai_compatible'} conversation={conversation} roles={roles} messages={messages} run={run} draft={draft} onDraft={setDraft} onSend={send} onStop={()=>void stop()} busy={busy} disabled={!ready||(group?!groupReady:!model?.enabled||!role?.enabled||!!role.archived_at)||pending?.kind==='retry'} pending={pending!==null} partial={partial} speaker={roles.find(r=>r.id===run?.current_character_id)??role} error={error} onReconnect={()=>{if(pendingRef.current){if(!window.confirm('重新读取服务端状态，不会自动重发。确认放弃当前待确认请求的重试键？'))return;setOperation(null);onNavLock(false)}void synchronize()}} onRetry={ready&&(pending?.kind==='retry'||(!pending&&run&&['failed','interrupted'].includes(run.status)))?retry:undefined} onExport={()=>void exportHistory()} onOlder={()=>void older()} hasOlder={cursor!==null}/>
+  return <Chat maxTurns={maxTurns} onTurns={group?setMaxTurns:undefined} mention={mention} onMention={group?setMention:undefined} onManageMembers={onManageMembers} external={!group&&model?.provider==='openai_compatible'} conversation={conversation} roles={roles} messages={messages} run={run} draft={draft} onDraft={setDraft} onSend={send} onStop={()=>void stop()} busy={busy} disabled={!ready||runtimeBlocked||(group?!groupReady:!model?.enabled||!role?.enabled||!!role.archived_at)||pending?.kind==='retry'} pending={pending!==null} partial={partial} speaker={roles.find(r=>r.id===run?.current_character_id)??role} error={error} onReconnect={()=>{if(pendingRef.current){if(!window.confirm('重新读取服务端状态，不会自动重发。确认放弃当前待确认请求的重试键？'))return;setOperation(null);onNavLock(false)}void synchronize()}} onRetry={ready&&(pending?.kind==='retry'||(!pending&&run&&['failed','interrupted'].includes(run.status)))?retry:undefined} onExport={()=>void exportHistory()} onOlder={()=>void older()} hasOlder={cursor!==null}/>
 }

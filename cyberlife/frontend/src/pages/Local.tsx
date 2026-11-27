@@ -5,7 +5,7 @@ import {Settings} from '../components/Settings'
 import {LocalChat} from './LocalChat'
 import {Details} from '../components/Details'
 import {api,allPages,connect,errorText} from '../api/client'
-import type {Character,CharacterDraft,Conversation,Run,Usage,ModelProfile} from '../types'
+import type {Character,CharacterDraft,Conversation,Run,Usage,ModelProfile,RuntimeState} from '../types'
 export function Local({onMode}:{onMode:(m:'demo'|'local')=>void}){
   const [roles,setRoles]=useState<Character[]>([])
   const [models,setModels]=useState<ModelProfile[]>([])
@@ -23,11 +23,15 @@ export function Local({onMode}:{onMode:(m:'demo'|'local')=>void}){
   const [generation,setGeneration]=useState(0)
   const controller=useRef<AbortController|null>(null)
   const [lockNav,setLockNav]=useState(false)
+  const [runtime,setRuntime]=useState<RuntimeState|null>(null)
+  const [runtimeBusy,setRuntimeBusy]=useState(false)
+  const [runtimeError,setRuntimeError]=useState('')
+  const [stopped,setStopped]=useState(false)
   const reloadUsage=useCallback(async()=>{try{setUsage(await api<Usage>('/usage'))}catch{setUsage(null)}},[])
   const reconnect=useCallback(async()=>{
     controller.current?.abort()
     const c=new AbortController();controller.current=c
-    setConnecting(true);setConnected(false);setError('');setRun(null);setUsage(null)
+    setStopped(false);setConnecting(true);setConnected(false);setError('');setRun(null);setUsage(null)
     try{
       await connect(c.signal)
       const [rs,cs,u,ms]=await Promise.all([allPages<Character>('/characters',c.signal),allPages<Conversation>('/conversations',c.signal),api<Usage>('/usage',{signal:c.signal}),allPages<ModelProfile>('/models',c.signal)])
@@ -46,6 +50,24 @@ export function Local({onMode}:{onMode:(m:'demo'|'local')=>void}){
     else url.searchParams.delete('conversation')
     history.replaceState(null,'',url)
   },[selected,connected])
+  useEffect(()=>{
+    if(!connected)return
+    let alive=true
+    const refresh=async()=>{try{const state=await api<RuntimeState>('/runtime');if(alive)setRuntime(state)}catch{if(alive)setRuntime(null)}}
+    void refresh()
+    const timer=setInterval(()=>void refresh(),1500)
+    return()=>{alive=false;clearInterval(timer)}
+  },[connected])
+  async function togglePause(){
+    if(!runtime||runtimeBusy)return
+    setRuntimeBusy(true);setRuntimeError('')
+    try{setRuntime(await api<RuntimeState>('/runtime/pause',{method:'POST',body:{paused:!runtime.paused}}))}catch(e){setRuntimeError(errorText(e))}finally{setRuntimeBusy(false)}
+  }
+  async function stopService(){
+    if(runtimeBusy||!runtime?.managed||!window.confirm('退出 CyberLife？所有正在运行和排队的聊天将停止，已完成消息保留。'))return
+    setRuntimeBusy(true);setRuntimeError('')
+    try{await api('/runtime/stop',{method:'POST',body:{}});setConnected(false);setRuntime(null);setStopped(true)}catch(e){setRuntimeError('退出未确认：'+errorText(e))}finally{setRuntimeBusy(false)}
+  }
   function select(id:string){if(lockNav)return;if(id!==selected||page!=='chat')setRun(null);setSelected(id);setPage('chat')}
   function navigate(id:string){if(lockNav||id===page)return;setRun(null);setPage(id)}
   async function save(draft:CharacterDraft,existing:Character|null){
@@ -70,8 +92,8 @@ export function Local({onMode}:{onMode:(m:'demo'|'local')=>void}){
   const role=roles.find(r=>r.id===(conv?.kind==='group'&&run?.current_character_id?run.current_character_id:conv?.member_ids[0]))
   const model=models.find(m=>m.id===role?.model_profile_id)
   const groupReady=!!conv&&conv.member_ids.length>=2&&conv.member_ids.every(id=>roles.some(r=>r.id===id&&r.enabled&&!r.archived_at&&models.some(m=>m.id===r.model_profile_id&&m.enabled&&m.provider==='mock')))
-  return <Shell modelLabel={conv?.kind==='group'?'群聊 Mock':model?.label??'Mock'} mode="local" onMode={m=>{if(!lockNav)onMode(m)}} connected={connected} usage={usage} conversations={conversations} roles={roles} selected={selected} page={page} onSelect={select} onPage={navigate} onNew={()=>{if(!lockNav&&connected){setInitialRole(undefined);setNewChat(true)}else if(!lockNav)setPage('settings')}} details={page==='chat'&&connected&&conv?<Details group={conv.kind==='group'} model={model} role={role} run={run} usage={usage} demo={false}/>:undefined}>
-    {!connected&&page!=='settings'?<Empty title={connecting?'正在连接本地服务':'本地服务未连接'} description={error||'请先启动 Python 后端，再连接。演示模式不需要后端。'} action={<button className="primary" disabled={connecting} onClick={()=>void reconnect()}>重新连接</button>}/>:page==='chat'?(conv?<LocalChat key={conv.id+'-'+generation} conversation={conv} role={role} roles={roles} model={model} groupReady={groupReady} onManageMembers={conv.kind==='group'?()=>setEditGroup(conv):undefined} onRun={setRun} onUsage={reloadUsage} onNavLock={setLockNav}/>:<Empty title="开始你的赛博生活" description="先创建角色，再创建本地私聊或群聊。示例角色不会自动写入数据库。" action={<button className="primary" onClick={()=>navigate('roles')}>创建角色</button>}/>):page==='roles'?<Characters models={models} roles={roles} onSave={save} onArchive={archive} onChat={r=>{const c=conversations.find(c=>c.kind==='private'&&c.member_ids.includes(r.id));if(c)select(c.id);else {setInitialRole(r.id);setNewChat(true)}}}/>:page==='settings'?<Settings models={models} onModelChange={m=>setModels(old=>old.some(x=>x.id===m.id)?old.map(x=>x.id===m.id?m:x):[...old,m])} demo={false} connected={connected} usage={usage} busy={connecting} error={error} onConnect={()=>{if(!lockNav)void reconnect()}}/>:<Reserved page={page}/>}
+  return <Shell paused={runtime?.paused} onPause={runtime&&!runtime.closing&&!runtime.storage_fault&&!runtimeBusy?()=>void togglePause():undefined} modelLabel={conv?.kind==='group'?'群聊 Mock':model?.label??'Mock'} mode="local" onMode={m=>{if(!lockNav)onMode(m)}} connected={connected} usage={usage} conversations={conversations} roles={roles} selected={selected} page={page} onSelect={select} onPage={navigate} onNew={()=>{if(!lockNav&&connected){setInitialRole(undefined);setNewChat(true)}else if(!lockNav)setPage('settings')}} details={page==='chat'&&connected&&conv?<Details group={conv.kind==='group'} model={model} role={role} run={run} usage={usage} demo={false}/>:undefined}>
+    {!connected&&page!=='settings'?<Empty title={connecting?'正在连接本地服务':'本地服务未连接'} description={error||'请先启动 Python 后端，再连接。演示模式不需要后端。'} action={<button className="primary" disabled={connecting} onClick={()=>void reconnect()}>重新连接</button>}/>:page==='chat'?(conv?<LocalChat key={conv.id+'-'+generation} conversation={conv} role={role} roles={roles} model={model} groupReady={groupReady} runtimeBlocked={!!(runtime?.paused||runtime?.closing||runtime?.storage_fault)} onManageMembers={conv.kind==='group'?()=>setEditGroup(conv):undefined} onRun={setRun} onUsage={reloadUsage} onNavLock={setLockNav}/>:<Empty title="开始你的赛博生活" description="先创建角色，再创建本地私聊或群聊。示例角色不会自动写入数据库。" action={<button className="primary" onClick={()=>navigate('roles')}>创建角色</button>}/>):page==='roles'?<Characters models={models} roles={roles} onSave={save} onArchive={archive} onChat={r=>{const c=conversations.find(c=>c.kind==='private'&&c.member_ids.includes(r.id));if(c)select(c.id);else {setInitialRole(r.id);setNewChat(true)}}}/>:page==='settings'?<Settings runtime={runtime} runtimeBusy={runtimeBusy} runtimeError={runtimeError} stopped={stopped} onStop={runtime?.managed?()=>void stopService():undefined} models={models} onModelChange={m=>setModels(old=>old.some(x=>x.id===m.id)?old.map(x=>x.id===m.id?m:x):[...old,m])} demo={false} connected={connected} usage={usage} busy={connecting} error={error} onConnect={()=>{if(!lockNav)void reconnect()}}/>:<Reserved page={page}/>}
     {newChat&&<NewConversation models={models} initialRole={initialRole} roles={roles} onClose={()=>setNewChat(false)} onCreate={create}/>}
     {editGroup&&<NewConversation models={models} existing={editGroup} roles={roles} onClose={()=>setEditGroup(undefined)} onCreate={editMembers}/>}
   </Shell>

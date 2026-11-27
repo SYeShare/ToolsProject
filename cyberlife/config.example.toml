@@ -8,6 +8,8 @@ queue_capacity = 32
 max_input_chars = 8000
 max_output_tokens = 2048
 turn_timeout_sec = 120
+queue_timeout_sec = 60
+run_timeout_sec = 300
 
 [budget]
 daily_token_limit = 50000

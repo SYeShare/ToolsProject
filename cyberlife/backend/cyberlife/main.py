@@ -15,6 +15,7 @@ from .config import Settings
 from .storage import Store, OWNER, TERMINAL, uid, encode, now
 from .service import ChatService, Problem
 from .gateway import normalize_url, valid_ref, GatewayError
+from .lifecycle import IDENTITY, proof
 
 
 @contextmanager
@@ -124,8 +125,14 @@ class ModelPatch(StrictModel):
 class ModelProbe(StrictModel):
     approved_revision: int=Field(ge=1)
 
+class PauseDraft(StrictModel):
+    paused: bool
 
-def create_app(settings=None,provider=None,ui_dir=None,gateway=None):
+class StopDraft(StrictModel):
+    instance_proof: str | None=Field(default=None,max_length=64)
+
+
+def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callback=None):
     @asynccontextmanager
     async def lifespan(app):
         cfg=settings or Settings.load()
@@ -136,13 +143,20 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None):
                 app.state.chat=ChatService(db,cfg,provider,gateway)
                 app.state.token=secrets.token_urlsafe(32)
                 app.state.settings=cfg
+                app.state.instance_key=secrets.token_bytes(32) if stop_callback else None
+                if stop_callback:
+                    (cfg.data_dir/IDENTITY).write_bytes(app.state.instance_key)
                 yield
             finally:
                 try:
                     if hasattr(app.state,"chat"):
                         await app.state.chat.shutdown()
                 finally:
-                    db.close()
+                    try:
+                        if stop_callback:
+                            (cfg.data_dir/IDENTITY).unlink(missing_ok=True)
+                    finally:
+                        db.close()
 
     app=FastAPI(title="CyberLife",version="0.2.0",lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
     app.add_middleware(TrustedHostMiddleware,allowed_hosts=["127.0.0.1","localhost"])
@@ -193,6 +207,35 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None):
     @app.get(prefix+"/session")
     async def session(request:Request):
         return {"token":request.app.state.token}
+
+    @app.get(prefix+"/instance/proof")
+    async def instance_proof(request:Request,nonce:str=Query(pattern="^[0-9a-f]{64}$")):
+        key=request.app.state.instance_key
+        if key is None:
+            raise Problem("NOT_FOUND","非管理实例",404)
+        return {"proof":proof(key,nonce),"ui":ui_dir is not None}
+
+    @app.get(prefix+"/runtime")
+    async def runtime(svc:Auth):
+        return {**svc.runtime(),"managed":stop_callback is not None}
+
+    @app.post(prefix+"/runtime/pause")
+    async def pause(body:PauseDraft,svc:Auth):
+        svc.paused=body.paused
+        return {**svc.runtime(),"managed":stop_callback is not None}
+
+    @app.post(prefix+"/runtime/stop")
+    async def stop(body:StopDraft,request:Request,svc:Auth):
+        if stop_callback is None:
+            raise Problem("INVALID_ARGUMENT","请通过服务控制台退出",409)
+        if body.instance_proof is not None:
+            expected=proof(request.app.state.instance_key,"stop:"+request.app.state.token)
+            if not secrets.compare_digest(body.instance_proof,expected):
+                raise Problem("UNAUTHORIZED","实例身份已变化",403)
+        svc.closing=True
+        await svc.shutdown()
+        asyncio.get_running_loop().call_later(.2,stop_callback)
+        return {"stopping":True}
 
     @app.get(prefix+"/characters")
     async def characters(svc:Auth,cursor:str="",limit:int=Query(50,ge=1,le=100)):

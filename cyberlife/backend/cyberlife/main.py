@@ -472,6 +472,11 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
         asyncio.get_running_loop().call_later(.2,stop_callback)
         return {"stopping":True}
 
+    @app.get(prefix+"/desktop/notifications")
+    async def desktop_notifications(svc:Auth):
+        from .desktop import notification_count
+        return notification_count(svc)
+
     @app.get(prefix+"/scheduled-jobs")
     async def scheduled_jobs(request:Request,svc:Auth):
         return request.app.state.scheduler.list()

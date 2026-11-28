@@ -1,0 +1,191 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+internal static class Program {
+    [STAThread]
+    static int Main(string[] args) {
+        string root=AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
+        bool portable=File.Exists(Path.Combine(root,"runtime","python.exe"));
+        if(!portable) root=Path.GetDirectoryName(root);
+        string python=Path.Combine(root,portable?@"runtime\python.exe":@".venv\Scripts\python.exe");
+        if(Array.IndexOf(args,"--self-test")>=0)
+            return File.Exists(python)&&File.Exists(Path.Combine(root,"version.json"))?0:1;
+        if(!File.Exists(python)){MessageBox.Show("CyberLife 运行环境不存在。","CyberLife");return 1;}
+        string home=Environment.GetEnvironmentVariable("CYBERLIFE_HOME");
+        bool standard=String.IsNullOrWhiteSpace(home);
+        if(standard)home=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"CyberLife");
+        home=Path.GetFullPath(home);
+        string hash;
+        using(var sha=SHA256.Create())hash=BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(home.ToUpperInvariant()))).Replace("-","");
+        bool first;
+        using(var mutex=new Mutex(true,@"Local\CyberLifeDesktop-"+hash,out first)){
+            if(!first){MessageBox.Show("CyberLife 桌面控制器已运行，请使用系统托盘。","CyberLife");return 0;}
+            try {
+                Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+                Application.Run(new Host(root,python,home,portable,standard,Array.IndexOf(args,"--background")>=0));
+                return 0;
+            } finally {mutex.ReleaseMutex();}
+        }
+    }
+}
+
+internal sealed class Host:Form {
+    readonly string root,python,home,prefix;
+    readonly bool portable,standard,background;
+    readonly NotifyIcon tray;
+    readonly Label status=new Label();
+    readonly Button open=new Button(),quit=new Button(),hide=new Button();
+    readonly CheckBox notify=new CheckBox(),startup=new CheckBox();
+    readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer();
+    readonly JavaScriptSerializer json=new JavaScriptSerializer();
+    bool busy,exitAllowed,initial=true,verified,changingStartup;
+    int? lastCount;
+    string runKey=@"Software\Microsoft\Windows\CurrentVersion\Run";
+    string runName="CyberLifeDesktop";
+    string PrefPath {get{return Path.Combine(home,"desktop-ui.txt");}}
+    string StartupCommand {get{return "\""+Application.ExecutablePath+"\" --background";}}
+    public Host(string root,string python,string home,bool portable,bool standard,bool background){
+        this.root=root;this.python=python;this.home=home;this.portable=portable;this.standard=standard;this.background=background;
+        prefix=portable?"-I -B -m cyberlife ":"-m cyberlife ";
+        Text="CyberLife 桌面控制器";Size=new Size(480,280);MinimumSize=new Size(430,260);
+        StartPosition=FormStartPosition.CenterScreen;Icon=SystemIcons.Application;
+        var panel=new FlowLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(16),FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true};
+        status.Text="检查本地服务…";status.AutoSize=true;status.MaximumSize=new Size(400,0);
+        open.Text="打开独立聊天窗口";open.AutoSize=true;
+        hide.Text="隐藏到系统托盘";hide.AutoSize=true;
+        quit.Text="退出并停止服务";quit.AutoSize=true;
+        notify.Text="主动消息桌面通知（仅显示数量）";notify.AutoSize=true;notify.Checked=true;
+        startup.Text="登录 Windows 后后台启动";startup.AutoSize=true;startup.Enabled=standard;
+        panel.Controls.Add(status);panel.Controls.Add(open);panel.Controls.Add(hide);panel.Controls.Add(notify);panel.Controls.Add(startup);panel.Controls.Add(quit);Controls.Add(panel);
+        tray=new NotifyIcon{Icon=SystemIcons.Application,Text="CyberLife",Visible=true};
+        var menu=new ContextMenuStrip();menu.Items.Add("打开聊天",null,async (s,e)=>await OpenChat());menu.Items.Add("显示控制器",null,(s,e)=>Reveal());menu.Items.Add("退出并停止服务",null,async (s,e)=>await Quit());
+        tray.ContextMenuStrip=menu;tray.DoubleClick+=async (s,e)=>await OpenChat();
+        ReadPrefs();ReadStartup();
+        open.Click+=async (s,e)=>await OpenChat();hide.Click+=(s,e)=>Hide();quit.Click+=async (s,e)=>await Quit();
+        notify.CheckedChanged+=(s,e)=>SavePrefs();startup.CheckedChanged+=(s,e)=>ChangeStartup();
+        FormClosing+=(s,e)=>{if(!exitAllowed&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;SavePrefs();Hide();}else{SavePrefs();tray.Visible=false;timer.Stop();}};
+        Resize+=(s,e)=>{if(WindowState==FormWindowState.Minimized)Hide();};
+        timer.Interval=5000;timer.Tick+=async (s,e)=>await Poll(false);
+        Shown+=async (s,e)=>{if(background)Hide();await Poll(true);timer.Start();};
+    }
+    void Reveal(){Show();WindowState=FormWindowState.Normal;Activate();}
+    void ReadPrefs(){
+        try{
+            if(!File.Exists(PrefPath))return;
+            string[] a=File.ReadAllText(PrefPath).Split('|');
+            int x,y,w,h;if(a.Length!=5||!Int32.TryParse(a[0],out x)||!Int32.TryParse(a[1],out y)||!Int32.TryParse(a[2],out w)||!Int32.TryParse(a[3],out h))return;
+            var r=new Rectangle(x,y,Math.Max(430,Math.Min(1000,w)),Math.Max(260,Math.Min(900,h)));
+            foreach(var screen in Screen.AllScreens)if(screen.WorkingArea.IntersectsWith(r)){StartPosition=FormStartPosition.Manual;Bounds=r;break;}
+            notify.Checked=a[4]=="1";
+        }catch(IOException){}catch(UnauthorizedAccessException){}
+    }
+    void SavePrefs(){
+        try{Directory.CreateDirectory(home);var r=WindowState==FormWindowState.Normal?Bounds:RestoreBounds;File.WriteAllText(PrefPath,String.Join("|",new string[]{r.X.ToString(),r.Y.ToString(),r.Width.ToString(),r.Height.ToString(),notify.Checked?"1":"0"}));}catch(IOException){}catch(UnauthorizedAccessException){}
+    }
+    void ReadStartup(){
+        changingStartup=true;
+        try{using(var key=Registry.CurrentUser.OpenSubKey(runKey)){startup.Checked=key!=null&&String.Equals(key.GetValue(runName) as string,StartupCommand,StringComparison.OrdinalIgnoreCase);}}catch{startup.Enabled=false;}
+        finally{changingStartup=false;}
+    }
+    void ChangeStartup(){
+        if(changingStartup||!standard)return;
+        if(MessageBox.Show(startup.Checked?"允许 CyberLife 随 Windows 登录后台启动服务？":"取消此安装的开机启动？","CyberLife",MessageBoxButtons.YesNo)!=DialogResult.Yes){ReadStartup();return;}
+        try{
+            using(var key=Registry.CurrentUser.CreateSubKey(runKey)){
+                string old=key.GetValue(runName) as string;
+                if(old!=null&&!String.Equals(old,StartupCommand,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("已有其他安装位置的开机启动配置，请先取消旧版设置。");
+                if(startup.Checked)key.SetValue(runName,StartupCommand,RegistryValueKind.String);
+                else if(old!=null)key.DeleteValue(runName,false);
+            }
+        }catch(Exception e){MessageBox.Show(e.Message,"开机启动设置失败");ReadStartup();}
+    }
+    ProcessStartInfo StartInfo(string args,bool redirect){
+        var p=new ProcessStartInfo(python,prefix+args){WorkingDirectory=root,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=redirect,RedirectStandardError=redirect};
+        p.EnvironmentVariables["CYBERLIFE_HOME"]=home;
+        return p;
+    }
+    sealed class Result {public int Code;public string Output;}
+    Task<Result> Command(string args,int timeout=25000){
+        return Task.Run(async ()=>{
+            using(var p=Process.Start(StartInfo(args,true))){
+                var stdout=p.StandardOutput.ReadToEndAsync();var stderr=p.StandardError.ReadToEndAsync();
+                if(!p.WaitForExit(timeout)){try{p.Kill();}catch{}throw new TimeoutException("本地命令超时");}
+                return new Result{Code=p.ExitCode,Output=await stdout};
+            }
+        });
+    }
+    async Task<Dictionary<string,object>> State(){
+        var r=await Command("--desktop-state");
+        if(r.Code!=0)throw new InvalidOperationException("无法检查 CyberLife 服务。");
+        return json.Deserialize<Dictionary<string,object>>(r.Output);
+    }
+    async Task EnsureVerified(){
+        if(portable&&!verified){
+            var check=await Command("--verify-release",45000);
+            if(check.Code!=0)throw new InvalidOperationException("发布包校验失败，请重新完整解压。");
+        }
+        verified=true;
+    }
+    async Task<Dictionary<string,object>> EnsureService(){
+        await EnsureVerified();
+        var current=await State();
+        if((string)current["state"]=="free"){
+            // Only launch the configured local instance. Never kill an unknown process.
+            using(var p=Process.Start(StartInfo("--ui",false))){}
+            for(int i=0;i<24;i++){
+                await Task.Delay(500);current=await State();
+                if((string)current["state"]=="ready")break;
+                if((string)current["state"]=="version_mismatch")break;
+            }
+        }
+        return current;
+    }
+    void UpdateState(Dictionary<string,object> value){
+        string state=(string)value["state"];
+        if(state=="ready"){
+            status.Text="本地服务已连接 · 端口 "+value["port"];
+            if(value.ContainsKey("notification_count")&&value["notification_count"]!=null){
+                int count=Convert.ToInt32(value["notification_count"]);
+                if(lastCount.HasValue&&count>lastCount.Value&&notify.Checked){
+                    tray.ShowBalloonTip(4000,"CyberLife","收到 "+(count-lastCount.Value)+" 条主动消息，打开聊天查看。",ToolTipIcon.Info);
+                }
+                lastCount=count;
+            }
+        }else{
+            lastCount=null;
+            status.Text=state=="version_mismatch"?"运行版本不同，请先安全退出旧版。":state=="blocked"?"端口已占用或服务尚未就绪；不会停止未知进程。":"本地服务未运行。";
+        }
+    }
+    async Task Poll(bool first){
+        if(busy)return;busy=true;
+        try{
+            var current=first?await EnsureService():await State();UpdateState(current);
+            if(initial){initial=false;if(!background&&(string)current["state"]=="ready"){var result=await Command("--desktop-open");if(result.Code!=0)status.Text="Edge 应用窗口未打开，请使用浏览器启动脚本。";}}
+        }catch(Exception){status.Text="本地服务检查失败，请检查启动环境。";}
+        finally{busy=false;}
+    }
+    async Task OpenChat(){
+        if(busy)return;busy=true;
+        try{var current=await EnsureService();UpdateState(current);if((string)current["state"]!="ready"){Reveal();return;}var r=await Command("--desktop-open");if(r.Code!=0){status.Text="未找到 Edge 或无法打开应用窗口。";Reveal();}}
+        catch(Exception){status.Text="无法打开聊天窗口。";Reveal();}
+        finally{busy=false;}
+    }
+    async Task Quit(){
+        if(busy)return;
+        if(MessageBox.Show("退出 CyberLife 并安全停止后台服务？正在运行的任务可能中止。","CyberLife",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
+        busy=true;timer.Stop();
+        try{var current=await State();if((string)current["state"]!="ready"&&(string)current["state"]!="free"){status.Text="不是当前版本的可验证服务；控制器不会停止它。";exitAllowed=true;Close();return;}var r=await Command("--stop",25000);if(r.Code!=0){status.Text="无法确认安全退出；没有强制结束其他进程。";Reveal();return;}exitAllowed=true;Close();}
+        catch(Exception){status.Text="停止服务失败，请使用原停止脚本。";Reveal();}
+        finally{busy=false;if(!exitAllowed)timer.Start();}
+    }
+}

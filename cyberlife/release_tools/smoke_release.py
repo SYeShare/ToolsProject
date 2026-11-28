@@ -40,6 +40,9 @@ def main(archive):
                 raise RuntimeError("CLI unexpected result: "+str(args)+"\n"+result.stdout+"\n"+result.stderr)
             return result.stdout
         print(cli("--verify-release").strip(),flush=True)
+        subprocess.run([str(package/"CyberLife.exe"),"--self-test"],cwd=root,env=env,timeout=20,check=True)
+        assert json.loads(cli("--desktop-state"))["state"]=="free"
+        print("PASS native controller self-test and free service detection",flush=True)
         meta=package/"build-info.json"
         original=meta.read_bytes()
         meta.write_bytes(original+b" ")
@@ -69,7 +72,7 @@ def main(archive):
                     raise RuntimeError("Packaged server exited")
                 try:
                     health=request("/api/v1/health")
-                    if health["version"]=="0.5.4" and health["db_schema"]==15:
+                    if health["version"]=="0.6.0" and health["db_schema"]==15:
                         token=request("/api/v1/session")["token"]
                         return
                 except (OSError,ValueError,KeyError):
@@ -86,6 +89,10 @@ def main(archive):
         try:
             start()
             assert b"<html" in request("/")
+            desktop=json.loads(cli("--desktop-state"))
+            assert desktop=={"state":"ready","port":port,"notification_count":0}
+            assert request("/api/v1/desktop/notifications")=={"count":0}
+            print("PASS verified desktop state and notification baseline",flush=True)
             role=request("/api/v1/characters",{"name":"Portable test"})
             cid=request("/api/v1/conversations",{"title":"Portable test","member_ids":[role["id"]]})["id"]
             run=request("/api/v1/conversations/"+cid+"/messages",{"client_message_id":str(uuid4()),"content":"offline"})["run_id"]
@@ -100,6 +107,7 @@ def main(archive):
             print("PASS extracted release health, UI, Mock chat and metrics",flush=True)
             cli("--backup-db",ok=False)
             stop()
+            assert json.loads(cli("--desktop-state"))["state"]=="free"
             cli("--backup-db")
             backup,=list((home/"backups").glob("manual-*.sqlite3"))
             start()

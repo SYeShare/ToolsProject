@@ -147,3 +147,5 @@ v0.3.3：health 增加 private_context；私聊预览新增 memory_count / relat
 v0.5.3: info_network(id=1,mode,proxy,revision)，GET/PATCH /info/settings（mode,proxy,expected_revision,confirm:true）；POST /info/test {service:weather|search,confirm:true} 返回 ok/service/elapsed_ms；weather 返回 cached 与原 retrieved_at；无凭据代理地址存库，恢复重置直连，v13→v14 迁移前备份。
 
 v0.5.4: info_policies(conversation_id,mode,revision,guard,expires_at)、info_audit(id,conversation_id,kind,query,status,source,elapsed_ms,error_code,created_at)，GET/PATCH /conversations/{cid}/info-policy (mode,expected_revision,confirm:true)，POST /info-preview {text} -> plan/policy/approval_token，POST /info-execute {text,approval_token,confirm} -> text/id/source，GET /info-audit -> items。单次计划不持久化，恢复撤销自动授权；迁移前v14备份。
+
+v0.6.0 不新增schema，GET /desktop/notifications（同源会话鉴权）返回 {count}：仅未归档会话已提交的定时/主动角色消息总数，不返回正文、角色或密钥。CLI --desktop-state 只输出 state/free|blocked|version_mismatch|ready、port、ready时notification_count；--desktop-open仅验证后打开固定环回URL。

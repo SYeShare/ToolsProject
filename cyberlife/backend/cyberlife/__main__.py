@@ -18,6 +18,8 @@ def main():
     parser.add_argument("--restore-db", help="Restore a same-schema SQLite backup while stopped")
     parser.add_argument("--confirm-restore", action="store_true", help="Confirm replacement with pre-restore backup and authorization reset")
     parser.add_argument("--verify-release", action="store_true", help="Verify portable release manifest")
+    parser.add_argument("--desktop-state", action="store_true", help="Report verified local desktop service state")
+    parser.add_argument("--desktop-open", action="store_true", help="Open verified local service in Edge app window")
     args = parser.parse_args()
     if args.verify_release:
         from .release import verify_release
@@ -31,6 +33,15 @@ def main():
     if args.open_browser and not args.ui:
         parser.error("--open-browser requires --ui")
     cfg = Settings.load()
+    if args.desktop_state or args.desktop_open:
+        if args.ui or args.stop or args.backup_db or args.restore_db or (args.desktop_state and args.desktop_open):
+            parser.error("Choose only one desktop operation")
+        from .desktop import state,open_window
+        if args.desktop_state:
+            import json
+            print(json.dumps(state(cfg)),flush=True)
+            return 0
+        return open_window(cfg)
     if args.backup_db or args.restore_db:
         if args.stop or args.ui or (args.backup_db and args.restore_db):
             parser.error("Choose only one maintenance operation")
@@ -38,7 +49,7 @@ def main():
         return maintenance(cfg,args.backup_db,args.restore_db,args.confirm_restore)
     if args.stop:
         return stop(cfg)
-    ui = Path(__file__).resolve().parents[2] / "frontend" / "dist-v15-auto-info" if args.ui else None
+    ui = Path(__file__).resolve().parents[2] / "frontend" / "dist-v15-desktop" if args.ui else None
     app = create_app(cfg, ui_dir=ui, stop_callback=lambda: setattr(server,"should_exit",True))
     url = f"http://127.0.0.1:{cfg.port}/"
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=cfg.port,

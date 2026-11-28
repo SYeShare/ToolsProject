@@ -31,6 +31,8 @@
 /frontend/dist-v13-diagnostics/
 /frontend/dist-v14-network/
 /frontend/dist-v15-auto-info/
+/frontend/dist-v15-desktop/
+/.desktop-build/
 /releases/
 instance.identity
 instance.lock

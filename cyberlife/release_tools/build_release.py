@@ -3,6 +3,7 @@ import hashlib
 import importlib.metadata as metadata
 import json
 import os
+import runpy
 from pathlib import Path
 import shutil
 import struct
@@ -13,7 +14,7 @@ from uuid import uuid4
 import zipfile
 
 ROOT=Path(__file__).resolve().parents[1]
-DIST="dist-v15-auto-info"
+DIST="dist-v15-desktop"
 RUNTIME={
     "fastapi":"0.115.12","uvicorn":"0.34.2","httpx":"0.28.1",
     "anyio":"4.16.0","annotated-types":"0.8.0","certifi":"2026.11.20",
@@ -104,6 +105,7 @@ def build():
     for name in ("Start","Stop","Restart","Backup","Restore","Verify"):
         shutil.copy2(ROOT/"release_tools"/(name+"-CyberLife.bat"),package/(name+"-CyberLife.bat"))
     shutil.copy2(ROOT/"release_tools"/"使用说明.txt",package/"使用说明.txt")
+    runpy.run_path(str(ROOT/"desktop"/"build.py"))["compile_desktop"](ROOT,package/"CyberLife.exe")
     manifest={f.relative_to(package).as_posix():digest(f) for f in sorted(package.rglob("*")) if f.is_file()}
     (package/"manifest.json").write_text(json.dumps({"version":version["version"],"sha256":manifest},indent=2,ensure_ascii=False),encoding="utf-8")
     subprocess.run([str(runtime/"python.exe"),"-I","-B","-m","cyberlife","--verify-release"],cwd=package,check=True)

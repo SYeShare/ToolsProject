@@ -2,7 +2,7 @@
 
 状态：草案 v0.1 | CL-001 | 2026-11-26。字段为拟定稳定英文 key。业务时间 UTC ISO8601，显示按用户时区。ID 使用 UUID 字符串。所有表默认单本地 owner，仍保留 owner_id 作为授权边界。
 
-## 1. SQLite schema（设计草案，当前实现 v13）
+## 1. SQLite schema（设计草案，当前实现 v14）
 
 v0.5.2 增加 model_profiles.archived_at、diagnostic_runs(run_id,conversation_id,character_id,detail)、info_calls(id,kind,created_at)。DELETE /models/{mid} {expected_revision} 归档并清除当前凭据，禁止活动/角色引用；POST /models/{mid}/chat-test {approved_revision} 返回 accepted run，GET /runs/{rid} diagnostic{detail,reply}，沿用取消/用量，诊断不进入普通会话/角色列表。POST /info/geocode {query,confirm:true} 返回候选；POST /info/weather {latitude,longitude,confirm:true} 返回 text/source/retrieved_at；POST /info/search {query,confirm:true} 返回 items/source/retrieved_at。查询计数不存关键词。v12→v13 备份迁移。
 
@@ -143,3 +143,5 @@ external_posting = false
 SQLite 启动检查 schema_version；迁移前以 SQLite backup API 生成一致备份（不能直接复制活动 WAL 主文件），迁移与版本写入同一事务，失败回滚并进入只读/维护提示。未知更高版本拒绝写入，旧数据不覆盖。备份包含 DB、必要头像/配置，排除凭据；恢复前验证 schema/文件 hash、路径安全、临时目录空间，关闭写入并保留恢复前备份；导入不得接受绝对路径、..、符号链接逃逸或超额附件。用户需知晓 SQLite 默认非加密，后续若需要磁盘级保密再评估 SQLCipher 或 OS 加密。
 
 v0.3.3：health 增加 private_context；私聊预览新增 memory_count / relation_included，运行快照增加 context_memory_count / context_relation_included（已批准资料计数，仅完成态显示发送结果）。已批准记忆规范化重复返回 DUPLICATE_MEMORY。无 schema 变更。
+
+v0.5.3: info_network(id=1,mode,proxy,revision)，GET/PATCH /info/settings（mode,proxy,expected_revision,confirm:true）；POST /info/test {service:weather|search,confirm:true} 返回 ok/service/elapsed_ms；weather 返回 cached 与原 retrieved_at；无凭据代理地址存库，恢复重置直连，v13→v14 迁移前备份。

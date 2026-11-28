@@ -5,9 +5,13 @@ import math
 import os
 import re
 import html
+import ipaddress
+import socket
+import ssl
+from time import monotonic
+from urllib.request import getproxies, proxy_bypass
 from urllib.parse import urlsplit
 import httpx
-from .gateway import verify_public, GatewayError
 from .service import Problem
 from .storage import now,uid
 
@@ -46,11 +50,80 @@ def weather_code(code):
     if code in (95,96,99):return "雷暴（可能伴冰雹）"
     return "未知天气代码"
 
+HOSTS={"geocoding-api.open-meteo.com":"/v1/search","api.open-meteo.com":"/v1/forecast","api.search.brave.com":"/res/v1/web/search"}
+TOTAL_TIMEOUT=45
+CONNECT_TIMEOUT=15
+READ_TIMEOUT=20
+CACHE_TTL=300
+
+def normalize_proxy(value):
+    # Only explicit credential-free local/private HTTP CONNECT proxies.
+    try:
+        p=urlsplit(value.strip())
+        host=p.hostname
+        if p.scheme!="http" or not host or p.port is None or not 1<=p.port<=65535 or p.username is not None or p.password is not None or p.path not in ("","/") or p.query or p.fragment:
+            raise ValueError()
+        if host=="localhost":
+            host="127.0.0.1"
+        ip=ipaddress.ip_address(host)
+        if not (ip.is_loopback or (ip.version==4 and any(ip in ipaddress.ip_network(n) for n in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16")))):
+            raise ValueError()
+        return "http://"+("["+str(ip)+"]" if ip.version==6 else str(ip))+":"+str(p.port)
+    except (ValueError,AttributeError):
+        raise Problem("INVALID_ARGUMENT","代理须为无账号密码的本机或可信局域网 HTTP 地址，例如 http://127.0.0.1:7890") from None
+
+async def public_addresses(host):
+    try:
+        records=await asyncio.wait_for(asyncio.get_running_loop().getaddrinfo(host,443,type=socket.SOCK_STREAM),8)
+    except (OSError,TimeoutError):
+        raise Problem("INFO_DNS_ERROR",host+"：DNS 解析失败或超时",502) from None
+    ips=list(dict.fromkeys(ipaddress.ip_address(r[4][0]) for r in records))
+    if not ips or any(not ip.is_global for ip in ips):
+        raise Problem("ENDPOINT_BLOCKED",host+"：DNS 返回非公网地址，直连已阻止；可信代理模式可由代理解析",502)
+    return [str(ip) for ip in sorted(ips,key=lambda ip:ip.version)]
+
+def tls_failure(exc):
+    seen=set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(exc,ssl.SSLError):
+            return True
+        exc=exc.__cause__ or exc.__context__
+    return False
+
 class InfoTools:
     def __init__(self,svc,transport=None):
         self.svc=svc
         self.transport=transport
         self.lock=asyncio.Lock()
+        self.cache={}
+
+    def settings(self):
+        return self.svc.db.one('SELECT mode,proxy,revision FROM info_network WHERE id=1')
+
+    def save_settings(self,mode,proxy,revision):
+        proxy=normalize_proxy(proxy) if mode=='manual' else ''
+        if self.lock.locked():
+            raise Problem('RUN_BUSY','查询中，请完成后修改网络设置',409)
+        with self.svc.db.tx():
+            if self.settings()['revision']!=revision:
+                raise Problem('REVISION_CONFLICT','联网设置已变化，请重新打开',409)
+            self.svc.db.execute('UPDATE info_network SET mode=?,proxy=?,revision=revision+1 WHERE id=1',(mode,proxy))
+        self.cache.clear()
+        return self.settings()
+
+    def proxy_for(self,host,settings):
+        if settings['mode']=='manual':
+            return normalize_proxy(settings['proxy'])
+        if settings['mode']=='system':
+            raw=getproxies()
+            proxy=raw.get('https') or raw.get('all')
+            if not proxy or proxy_bypass(host):
+                raise Problem('INFO_PROXY_REQUIRED',host+'：未发现适用的 HTTPS 环境/系统代理，或该域名被代理排除；请选择直连或手动代理',502)
+            if '://' not in proxy:
+                proxy='http://'+proxy
+            return normalize_proxy(proxy)
+        return None
 
     def quota(self,kind):
         if self.svc.paused or self.svc.closing or self.svc.storage_fault:
@@ -62,37 +135,63 @@ class InfoTools:
             self.svc.db.execute("INSERT INTO info_calls VALUES(?,?,?)",(uid(),kind,now()))
 
     async def get(self,host,path,params,kind,headers=None):
+        if HOSTS.get(host)!=path:
+            raise Problem("ENDPOINT_BLOCKED","未知联网服务")
         if self.lock.locked():
             raise Problem("RUN_BUSY","已有联网查询正在执行",409)
         async with self.lock:
             self.quota(kind)
+            settings=self.settings()
+            mode=settings["mode"]
             headers={"Accept":"application/json",**(headers or {})}
-            extensions={}
-            url="https://"+host+path
+            label=host+path+"（"+{"direct":"直连","system":"系统代理","manual":"手动代理"}[mode]+"）"
+            started=monotonic()
             try:
-                async with asyncio.timeout(20):
-                    if self.transport is None:
-                        ip=await verify_public(url)
-                        headers["Host"]=host
-                        extensions["sni_hostname"]=host
-                        url="https://"+("["+ip+"]" if ":" in ip else ip)+path
-                    async with httpx.AsyncClient(transport=self.transport,trust_env=False,follow_redirects=False,timeout=httpx.Timeout(12,connect=8)) as client:
-                        async with client.stream("GET",url,params=params,headers=headers,extensions=extensions) as response:
-                            if response.status_code!=200:
-                                raise Problem("INFO_PROVIDER_ERROR","联网服务返回 HTTP "+str(response.status_code),502)
-                            data=bytearray()
-                            async for chunk in response.aiter_bytes():
-                                if len(data)+len(chunk)>524288:
-                                    raise Problem("INFO_PROVIDER_ERROR","联网响应超出限制",502)
-                                data.extend(chunk)
-                            obj=json.loads(data)
-                            if not isinstance(obj,dict) or obj.get("error"):
-                                raise ValueError("invalid result")
-                            return obj
-            except (TimeoutError,httpx.TimeoutException):
-                raise Problem("NETWORK_TIMEOUT","联网查询超时",504) from None
-            except (GatewayError,httpx.HTTPError,ValueError,TypeError):
-                raise Problem("INFO_PROVIDER_ERROR","联网服务不可达或返回格式不兼容",502) from None
+                async with asyncio.timeout(TOTAL_TIMEOUT):
+                    proxy=self.proxy_for(host,settings)
+                    # Mock transports never make real network requests.
+                    ips=await public_addresses(host) if self.transport is None and not proxy else [None]
+                    attempts=2 if kind=="weather" else 1
+                    for attempt in range(attempts):
+                        if attempt:
+                            self.quota(kind) # Count each outbound retry, not only the UI click.
+                        ip=ips[attempt%len(ips)]
+                        url="https://"+host+path
+                        request_headers=dict(headers)
+                        extensions={}
+                        if ip:
+                            request_headers["Host"]=host
+                            extensions["sni_hostname"]=host
+                            url="https://"+("["+ip+"]" if ":" in ip else ip)+path
+                        try:
+                            async with httpx.AsyncClient(transport=self.transport,proxy=proxy if self.transport is None else None,trust_env=False,follow_redirects=False,timeout=httpx.Timeout(READ_TIMEOUT,connect=CONNECT_TIMEOUT)) as client:
+                                async with client.stream("GET",url,params=params,headers=request_headers,extensions=extensions) as response:
+                                    if response.status_code!=200:
+                                        if kind=="weather" and response.status_code in (502,503,504) and attempt+1<attempts:
+                                            continue
+                                        raise Problem("INFO_PROVIDER_ERROR",label+"：HTTP "+str(response.status_code),502)
+                                    data=bytearray()
+                                    async for chunk in response.aiter_bytes():
+                                        if len(data)+len(chunk)>524288:
+                                            raise Problem("INFO_PROVIDER_ERROR",label+"：联网响应超出限制",502)
+                                        data.extend(chunk)
+                                    obj=json.loads(data)
+                                    if not isinstance(obj,dict) or obj.get("error"):
+                                        raise ValueError("invalid result")
+                                    return obj
+                        except httpx.ProxyError:
+                            raise Problem("INFO_PROXY_ERROR",label+"：代理连接或 CONNECT 失败，请检查代理端口和协议",502) from None
+                        except (httpx.TimeoutException,httpx.ConnectError,httpx.ReadError,httpx.RemoteProtocolError) as exc:
+                            if tls_failure(exc):
+                                raise Problem("INFO_TLS_ERROR",label+"：TLS 证书或握手验证失败",502) from None
+                            phase="连接超时" if isinstance(exc,httpx.ConnectTimeout) else "响应读取超时" if isinstance(exc,httpx.ReadTimeout) else "连接或通信失败"
+                            if attempt+1<attempts and monotonic()-started<TOTAL_TIMEOUT-1:
+                                continue
+                            raise Problem("NETWORK_TIMEOUT" if isinstance(exc,httpx.TimeoutException) else "INFO_NETWORK_ERROR",label+"："+phase+"（尝试 "+str(attempt+1)+" 次）",504 if isinstance(exc,httpx.TimeoutException) else 502) from None
+                        except (httpx.HTTPError,ValueError,TypeError):
+                            raise Problem("INFO_PROVIDER_ERROR",label+"：网络异常或返回格式不兼容",502) from None
+            except TimeoutError:
+                raise Problem("NETWORK_TIMEOUT",label+"：整体查询超过45秒",504) from None
 
     async def geocode(self,query):
         obj=await self.get("geocoding-api.open-meteo.com","/v1/search",{"name":query,"count":5,"language":"zh","format":"json"},"weather")
@@ -109,7 +208,13 @@ class InfoTools:
                 if label:items.append({"label":label,"latitude":lat,"longitude":lon})
         return {"items":items,"source":WEATHER_SOURCE}
 
-    async def weather(self,lat,lon):
+    async def weather(self,lat,lon,force=False):
+        key=(lat,lon,self.settings()["revision"])
+        if self.svc.paused or self.svc.closing or self.svc.storage_fault:
+            raise Problem("PAUSED","服务暂停或不可用",409)
+        entry=self.cache.get(key)
+        if not force and entry and monotonic()-entry[0]<CACHE_TTL:
+            return {**entry[1],"cached":True}
         obj=await self.get("api.open-meteo.com","/v1/forecast",{"latitude":lat,"longitude":lon,"current":CURRENT,"timezone":"auto","forecast_days":1},"weather")
         c=obj.get("current")
         try:
@@ -125,7 +230,11 @@ class InfoTools:
         except ValueError:
             raise Problem("INFO_PROVIDER_ERROR","天气数据缺失或格式无效",502) from None
         zone=clean(obj.get("timezone"),80)
-        return {"text":f"天气模型当前值（非气象站实测）：{c['time']} {zone}；{weather_code(code)}，气温 {temp}°C，体感 {apparent}°C，湿度 {humidity}%，风速 {wind} km/h，降水 {rain} mm。\n来源：Open-Meteo（CC BY 4.0，整理展示） {WEATHER_SOURCE}","source":WEATHER_SOURCE,"retrieved_at":now()}
+        result={"text":f"天气模型当前值（非气象站实测）：{c['time']} {zone}；{weather_code(code)}，气温 {temp}°C，体感 {apparent}°C，湿度 {humidity}%，风速 {wind} km/h，降水 {rain} mm。\n来源：Open-Meteo（CC BY 4.0，整理展示） {WEATHER_SOURCE}","source":WEATHER_SOURCE,"retrieved_at":now(),"cached":False}
+        if len(self.cache)>=64:
+            self.cache.pop(next(iter(self.cache)))
+        self.cache[key]=(monotonic(),result)
+        return result
 
     async def search(self,query):
         key=os.environ.get("CYBERLIFE_SEARCH_BRAVE_KEY","")

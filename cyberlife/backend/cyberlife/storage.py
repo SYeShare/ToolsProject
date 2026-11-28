@@ -72,7 +72,7 @@ class Store:
                           (MOCK,OWNER,"本地 Mock","mock","mock-v1",32768,0.7,2048,1,1))
                 c.execute("PRAGMA user_version=1")
             version = 1
-        elif version not in (1,2,3,4,5,6,7,8,9,10,11,12,13) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
+        elif version not in (1,2,3,4,5,6,7,8,9,10,11,12,13,14) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
             raise RuntimeError("Unsupported or changed database schema; migration required")
         migration = """CREATE TABLE model_profiles_v2(id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES owners(id), label TEXT NOT NULL, provider TEXT NOT NULL CHECK(provider IN ('mock','openai_compatible')), model_name TEXT NOT NULL, context_tokens INTEGER NOT NULL, temperature REAL NOT NULL, max_output_tokens INTEGER NOT NULL, enabled INTEGER NOT NULL, revision INTEGER NOT NULL, base_url TEXT NOT NULL DEFAULT '', secret_ref TEXT NOT NULL DEFAULT '')"""
         checksum2 = hashlib.sha256(migration.encode()).hexdigest()
@@ -239,18 +239,35 @@ class Store:
             "CREATE TABLE info_calls(id TEXT PRIMARY KEY,kind TEXT NOT NULL CHECK(kind IN ('weather','search')),created_at TEXT NOT NULL)"
         )
         checksum13=hashlib.sha256(";".join(migration13).encode()).hexdigest()
-        if version==13:
+        if version>=13:
             if self.one("SELECT checksum FROM schema_migrations WHERE version=13") != {"checksum":checksum13}:
                 raise RuntimeError("Unsupported schema v13 checksum")
+        else:
+            self.backup(12)
+            with self.tx():
+                for sql in migration13:
+                    c.execute(sql)
+                if c.execute("PRAGMA foreign_key_check").fetchone():
+                    raise RuntimeError("Migration foreign key check failed")
+                c.execute("INSERT INTO schema_migrations VALUES(13,?,?)",(now(),checksum13))
+                c.execute("PRAGMA user_version=13")
+        migration14=(
+            "CREATE TABLE info_network(id INTEGER PRIMARY KEY CHECK(id=1),mode TEXT NOT NULL CHECK(mode IN ('direct','system','manual')),proxy TEXT NOT NULL,revision INTEGER NOT NULL)",
+            "INSERT INTO info_network VALUES(1,'direct','',0)"
+        )
+        checksum14=hashlib.sha256(";".join(migration14).encode()).hexdigest()
+        if version==14:
+            if self.one("SELECT checksum FROM schema_migrations WHERE version=14") != {"checksum":checksum14}:
+                raise RuntimeError("Unsupported schema v14 checksum")
             return
-        self.backup(12)
+        self.backup(13)
         with self.tx():
-            for sql in migration13:
+            for sql in migration14:
                 c.execute(sql)
             if c.execute("PRAGMA foreign_key_check").fetchone():
                 raise RuntimeError("Migration foreign key check failed")
-            c.execute("INSERT INTO schema_migrations VALUES(13,?,?)",(now(),checksum13))
-            c.execute("PRAGMA user_version=13")
+            c.execute("INSERT INTO schema_migrations VALUES(14,?,?)",(now(),checksum14))
+            c.execute("PRAGMA user_version=14")
 
     def migrate_v6(self,migration6,checksum6):
         c=self.conn

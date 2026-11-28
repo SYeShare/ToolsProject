@@ -29,6 +29,7 @@
 /frontend/dist-v11-portable/
 /frontend/dist-v12-billing/
 /frontend/dist-v13-diagnostics/
+/frontend/dist-v14-network/
 /releases/
 instance.identity
 instance.lock

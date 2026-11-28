@@ -279,6 +279,16 @@ class ModelPatch(StrictModel):
     config: ModelDraft
 
 
+class InfoNetworkPatch(StrictModel):
+    mode: Literal["direct","system","manual"]
+    proxy: str=Field(default="",max_length=256)
+    expected_revision: int=Field(ge=0,strict=True)
+    confirm: Literal[True]
+
+class InfoTest(StrictModel):
+    service: Literal["weather","search"]
+    confirm: Literal[True]
+
 class InfoQuery(StrictModel):
     query: str=Field(min_length=2,max_length=200)
     confirm: Literal[True]
@@ -410,7 +420,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/health")
     async def health(request:Request):
-        return {"version":__version__,"readiness":"ready","db_schema":13,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
+        return {"version":__version__,"readiness":"ready","db_schema":14,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
 
     @app.get(prefix+"/session")
     async def session(request:Request):
@@ -554,6 +564,24 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
         if not hasattr(svc,"info_tools"):
             svc.info_tools=InfoTools(svc,svc.gateway.transport)
         return svc.info_tools
+
+    @app.get(prefix+"/info/settings")
+    async def info_settings(svc:Auth):
+        return info(svc).settings()
+
+    @app.patch(prefix+"/info/settings")
+    async def save_info_settings(body:InfoNetworkPatch,svc:Auth):
+        return info(svc).save_settings(body.mode,body.proxy,body.expected_revision)
+
+    @app.post(prefix+"/info/test")
+    async def test_info(body:InfoTest,svc:Auth):
+        from time import monotonic
+        start=monotonic()
+        if body.service=="weather":
+            await info(svc).weather(31.81,119.97,force=True)
+        else:
+            await info(svc).search("Open-Meteo")
+        return {"ok":True,"service":body.service,"elapsed_ms":round((monotonic()-start)*1000)}
 
     @app.post(prefix+"/info/geocode")
     async def geocode(body:InfoQuery,svc:Auth):

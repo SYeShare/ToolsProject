@@ -7,7 +7,8 @@ import secrets
 from contextlib import aclosing
 from datetime import datetime, date, time, timedelta, timezone
 from .storage import OWNER, uid, now, encode
-from .providers import ModelRequest
+from .providers import ModelRequest, runtime_context
+from time import monotonic
 from .service import Problem, require
 
 UTC=timezone.utc
@@ -297,7 +298,7 @@ async def execute_proactive(svc,entry):
             for m in db.all("SELECT * FROM messages WHERE run_id=? AND sender_kind='character' ORDER BY seq",(rid,)):
                 history.append({"sender_kind":"user","content":m["display_name_snapshot"]+"："+m["content"]})
             limit=min(AI_OUTPUT,model["max_output_tokens"],svc.settings.max_output_tokens)
-            amount=sum(len(ch[k].encode("utf-8")) for k in ("name","persona","style","background","boundaries"))+len(INSTRUCTION.encode("utf-8"))+256+limit+sum(len(m["content"].encode("utf-8"))+16 for m in history)
+            amount=sum(len(ch[k].encode("utf-8")) for k in ("name","persona","style","background","boundaries"))+len(INSTRUCTION.encode("utf-8"))+len(runtime_context(model).encode("utf-8"))+256+limit+sum(len(m["content"].encode("utf-8"))+16 for m in history)
             if amount>model["context_tokens"]:
                 raise Problem("CONTEXT_LIMIT","主动任务上下文超限",422)
             day=now()[:10]+"%"
@@ -313,6 +314,7 @@ async def execute_proactive(svc,entry):
                 db.event(rid,"run.started",status="running")
             db.event(rid,"turn.started",character_id=ch["id"],turn_index=index)
         parts=[];size=0;finished=False;usage=None
+        started=monotonic()
         adapter=svc.provider if model["provider"]=="mock" else svc.gateway
         async with asyncio.timeout(svc.settings.turn_timeout_sec):
             async with aclosing(adapter.stream(ModelRequest(ch,history,limit,model,(),INSTRUCTION))) as events:
@@ -341,6 +343,8 @@ async def execute_proactive(svc,entry):
             mid=uid()
             cid=run["conversation_id"]
             db.execute("INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?,?,?)",(mid,cid,svc.next_seq(cid),"character",ch["id"],ch["name"],output,"committed",None,rid,now()))
+            snap["elapsed_ms"]=round((monotonic()-started)*1000)
+            db.execute("UPDATE turns SET model_snapshot_json=? WHERE id=?",(encode(snap),turn["id"]))
             db.execute("UPDATE turns SET status='completed',message_id=? WHERE id=?",(mid,turn["id"]))
             if model["provider"]=="mock":
                 db.execute("UPDATE usage SET status='mock_estimate' WHERE turn_id=?",(turn["id"],))
@@ -350,6 +354,7 @@ async def execute_proactive(svc,entry):
                 db.execute("UPDATE usage SET status='unknown' WHERE turn_id=?",(turn["id"],))
             msg=db.one("SELECT * FROM messages WHERE id=?",(mid,))
             msg["turn_index"]=index
+            msg=svc.message_view(msg)
             db.event(rid,"message.committed",message_id=mid,character_id=ch["id"],turn_index=index,message=msg)
             if index==run["max_turns"]:
                 svc.finish(rid,"completed")

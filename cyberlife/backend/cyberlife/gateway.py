@@ -7,7 +7,7 @@ import re
 import socket
 from urllib.parse import urlsplit, urlunsplit
 import httpx
-from .providers import ModelEvent
+from .providers import ModelEvent, runtime_context
 
 
 class GatewayError(Exception):
@@ -148,6 +148,7 @@ class OpenAICompatible:
         headers["Accept"] = "text/event-stream"
         ch = request.character
         system = "\n".join(f"{k}: {ch[k]}" for k in ("name", "persona", "style", "background", "boundaries"))
+        system += runtime_context(model)
         if request.extra_context:
             system += "\n\n" + request.extra_context
         messages = [{"role": "system", "content": system}]

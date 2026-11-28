@@ -26,6 +26,8 @@
 /frontend/dist-v9-proactive/
 /frontend/dist-v10-channels/
 /frontend/dist-v11-memory-policy/
+/frontend/dist-v11-portable/
+/releases/
 instance.identity
 instance.lock
 /frontend/logs/

@@ -56,6 +56,8 @@ def test_external_stream_and_usage(tmp_path,monkeypatch):
         data=json.loads(req.content)
         assert data["messages"][-1]=={"role":"user","content":"测试消息"}
         assert "友善" in data["messages"][0]["content"]
+        assert "不是本地 Mock" in data["messages"][0]["content"]
+        assert "实时天气" in data["messages"][0]["content"] and "fake-model" in data["messages"][0]["content"]
         assert "test-only-not-real" not in req.content.decode()
         return httpx.Response(200,headers={"content-type":"text/event-stream"},text=sse(
             {"choices":[{"delta":{"content":"测试回复"},"finish_reason":None}]},
@@ -74,6 +76,11 @@ def test_external_stream_and_usage(tmp_path,monkeypatch):
         assert len(calls)==1
         history=c.get(f"/api/v1/conversations/{cid}/messages").json()["items"]
         assert [m["content"] for m in history]==["测试消息","测试回复"]
+        source=history[-1]["model_source"]
+        assert source["provider"]=="openai_compatible" and source["model_name"]=="fake-model"
+        assert source["input_tokens"]==20 and source["output_tokens"]==5 and source["elapsed_ms"]>=0
+        assert c.get(f"/api/v1/runs/{rid}").json()["turn_metrics"]==[source]
+        assert "secret_ref" not in source
         usage=c.get("/api/v1/usage").json()
         assert usage["daily_reserved"]==25
         assert usage["input_tokens"]==20 and usage["output_tokens"]==5 and usage["cost"] is None

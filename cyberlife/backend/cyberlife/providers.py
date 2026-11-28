@@ -36,3 +36,10 @@ class MockProvider:
             await asyncio.sleep(0.08)
             yield ModelEvent("delta",text[start:start+4])
         yield ModelEvent("finish")
+
+
+def runtime_context(model):
+    if not model or model["provider"]=="mock":
+        return ""
+    return ("\n\n当前外部API模型："+model["model_name"]+"。不是本地 Mock。"
+            "无联网搜索、实时天气或工具；历史不代表当前路由。")

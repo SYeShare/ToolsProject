@@ -14,13 +14,31 @@ def main():
     parser.add_argument("--ui", action="store_true", help="Serve the built frontend on the API origin")
     parser.add_argument("--open-browser", action="store_true", help="Open the browser after successful startup")
     parser.add_argument("--stop", action="store_true", help="Stop a verified managed instance")
+    parser.add_argument("--backup-db", action="store_true", help="Backup stopped local database")
+    parser.add_argument("--restore-db", help="Restore a same-schema SQLite backup while stopped")
+    parser.add_argument("--confirm-restore", action="store_true", help="Confirm replacement with pre-restore backup and authorization reset")
+    parser.add_argument("--verify-release", action="store_true", help="Verify portable release manifest")
     args = parser.parse_args()
+    if args.verify_release:
+        from .release import verify_release
+        try:
+            count=verify_release(Path(__file__).resolve().parents[2])
+            print(f"Release verified: {count} files.")
+            return 0
+        except (OSError,ValueError,KeyError,RuntimeError) as exc:
+            print("Release verification failed:",exc)
+            return 1
     if args.open_browser and not args.ui:
         parser.error("--open-browser requires --ui")
     cfg = Settings.load()
+    if args.backup_db or args.restore_db:
+        if args.stop or args.ui or (args.backup_db and args.restore_db):
+            parser.error("Choose only one maintenance operation")
+        from .maintenance import maintenance
+        return maintenance(cfg,args.backup_db,args.restore_db,args.confirm_restore)
     if args.stop:
         return stop(cfg)
-    ui = Path(__file__).resolve().parents[2] / "frontend" / "dist-v11-memory-policy" if args.ui else None
+    ui = Path(__file__).resolve().parents[2] / "frontend" / "dist-v11-portable" if args.ui else None
     app = create_app(cfg, ui_dir=ui, stop_callback=lambda: setattr(server,"should_exit",True))
     url = f"http://127.0.0.1:{cfg.port}/"
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=cfg.port,

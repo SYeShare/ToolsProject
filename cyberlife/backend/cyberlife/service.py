@@ -4,8 +4,9 @@ import hmac
 import hashlib
 import secrets
 import os
+from time import monotonic
 from .storage import Store, OWNER, MOCK, ACTIVE, TERMINAL, uid, now, encode
-from .providers import ModelRequest, MockProvider
+from .providers import ModelRequest, MockProvider, runtime_context
 from .gateway import OpenAICompatible, GatewayError, allowed_url
 from .credentials import encrypt, decrypt, SecretError
 from .memory import candidate, relevant, normalize
@@ -52,11 +53,26 @@ class ChatService:
     def run(self,rid):
         return require(self.db.one("SELECT r.* FROM runs r JOIN conversations c ON c.id=r.conversation_id WHERE r.id=? AND c.owner_id=?",(rid,OWNER)))
 
+    def turn_metrics(self,t):
+        snap=json.loads(t["model_snapshot_json"])
+        model=snap["model"]
+        usage=self.db.one("SELECT input_tokens,output_tokens,status FROM usage WHERE turn_id=? ORDER BY attempt_no DESC LIMIT 1",(t["id"],))
+        return {"turn_index":t["turn_index"],"character_name":snap["character"]["name"],"provider":model["provider"],"model_label":model["label"],"model_name":model["model_name"],"base_url":model.get("base_url",""),"status":t["status"],"elapsed_ms":snap.get("elapsed_ms"),"input_tokens":usage["input_tokens"] if usage and usage["status"]=="reported" else None,"output_tokens":usage["output_tokens"] if usage and usage["status"]=="reported" else None,"usage_status":usage["status"] if usage else None}
+
+    def message_view(self,row):
+        row=dict(row)
+        if row["sender_kind"]=="character" and row.get("run_id"):
+            t=self.db.one("SELECT * FROM turns WHERE message_id=?",(row["id"],))
+            if t:
+                row["model_source"]=self.turn_metrics(t)
+        return row
+
     def run_view(self,row):
         if row is None:
             return None
         row=dict(row)
         row.pop("execution_token",None)
+        row["turn_metrics"]=[self.turn_metrics(t) for t in self.db.all("SELECT * FROM turns WHERE run_id=? ORDER BY turn_index",(row["id"],))]
         if self.db.one("SELECT run_id FROM proactive_runs WHERE run_id=?",(row["id"],)):
             row["proactive"]=True
         turn=self.db.one("SELECT character_id FROM turns WHERE run_id=? AND turn_index=?",(row["id"],row["current_turn"]))
@@ -675,7 +691,7 @@ class ChatService:
                 self.db.execute("UPDATE turns SET status='completed' WHERE id=?",(turn["id"],))
                 self.finish(rid,"completed")
                 return
-            estimate=sum(len(v.encode("utf-8")) for v in role.values())+len(text.encode("utf-8"))+272+guard["limit"]
+            estimate=sum(len(v.encode("utf-8")) for v in role.values())+len(text.encode("utf-8"))+272+guard["limit"]+len(runtime_context(snap["model"]).encode("utf-8"))
             if estimate>snap["model"]["context_tokens"]:
                 raise Problem("CONTEXT_LIMIT","草稿超过上下文限制",422)
             self.reserve(turn["id"],estimate)
@@ -1041,7 +1057,7 @@ class ChatService:
                                 entry["content"]=entry["display_name_snapshot"]+"："+entry["content"]
                     limit=min(model["max_output_tokens"],self.settings.max_output_tokens)
                     size=lambda x:len(x.encode("utf-8"))
-                    base=sum(size(ch[k]) for k in ("name","persona","style","background","boundaries"))+256
+                    base=sum(size(ch[k]) for k in ("name","persona","style","background","boundaries"))+256+size(runtime_context(model))
                     recalled=self.recall(cid,ch,model,trigger["content"],snap.get("history_from_seq",1)) if "group_guard" not in snap else []
                     policy=self.policy_row(cid)
                     if policy and policy["mode"]=="off":
@@ -1080,6 +1096,7 @@ class ChatService:
                 output_size=0
                 finished=False
                 usage=None
+                started=monotonic()
                 adapter=self.provider if model["provider"]=="mock" else self.gateway
                 async with asyncio.timeout(self.settings.turn_timeout_sec):
                     async for event in adapter.stream(ModelRequest(ch,history,limit,model,memories,extra_context)):
@@ -1111,7 +1128,8 @@ class ChatService:
                     self.db.execute("INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?,?,?)",(mid,cid,self.next_seq(cid),"character",ch["id"],ch["name"],"".join(parts),"committed",None,rid,now()))
                     if "context_guard" in snap or "group_context_guard" in snap or memories:
                         snap["used_context"]={"text":extra_context,"local_memories":list(memories)}
-                        self.db.execute("UPDATE turns SET model_snapshot_json=? WHERE id=?",(encode(snap),turn["id"]))
+                    snap["elapsed_ms"]=round((monotonic()-started)*1000)
+                    self.db.execute("UPDATE turns SET model_snapshot_json=? WHERE id=?",(encode(snap),turn["id"]))
                     self.db.execute("UPDATE turns SET status='completed',message_id=? WHERE id=?",(mid,turn["id"]))
                     if model["provider"]=="mock":
                         self.db.execute("UPDATE usage SET status='mock_estimate' WHERE turn_id=?",(turn["id"],))
@@ -1121,6 +1139,7 @@ class ChatService:
                         self.db.execute("UPDATE usage SET status='unknown' WHERE turn_id=?",(turn["id"],))
                     message=self.db.one("SELECT * FROM messages WHERE id=?",(mid,))
                     message["turn_index"]=index
+                    message=self.message_view(message)
                     self.db.event(rid,"message.committed",message_id=mid,character_id=ch["id"],turn_index=index,message=message)
                     if index==run["max_turns"]:
                         self.finish(rid,"completed")

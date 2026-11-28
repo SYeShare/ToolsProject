@@ -82,7 +82,9 @@ def test_batch_budget_cancel_and_source_limit(tmp_path):
     def handler(req):
         data=json.loads(req.content);calls.append(data)
         return text_response("普通回复")
-    with client(tmp_path/"budget",handler,daily_token_limit=1600) as c:
+    # Runtime capability text is part of the reserved input; allow three
+    # setup chats while still rejecting the larger batch instruction.
+    with client(tmp_path/"budget",handler,daily_token_limit=1700) as c:
         cid,a,m,sources=prepare(c)
         b={**draft_body(),"source_ids":[s["id"] for s in sources[:2]]}
         p=draft_preview(c,cid,b)

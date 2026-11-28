@@ -4,6 +4,8 @@
 
 ## 1. SQLite schema（设计草案，当前实现 v11）
 
+v0.5.0 无 schema 变更：正常完成的聊天/主动 turn.model_snapshot_json 增加可空 elapsed_ms（单调时钟，非排队）；run_view.turn_metrics 与消息 model_source 返回 turn_index、character_name、provider、model_label、model_name、base_url、status、elapsed_ms、input_tokens/output_tokens（仅 reported，否则 null）、usage_status。SSE提交消息和历史分页使用同一安全投影，不回传完整模型快照/密钥。旧回复通过历史快照还原模型，旧耗时未知。发布备份与恢复不新增业务表。
+
 v0.4.3 新增 memory_policy_defaults(owner_id,mode) 与 conversation_memory_policies(conversation_id,mode,revision,grant_json,updated_at)，mode off/confirm/auto，初始默认 off；旧会话无记录时维持原行为。GET/PATCH /memory-policy-default {mode}；GET /conversations/{cid}/memory-policy 返回 mode/revision/valid/configured，POST /memory-policy/preview 返回一次性 approval_token、revision、kind、targets；PATCH /memory-policy {mode,expected_revision,approval_token?}，auto 必须提交匹配令牌，grant_json 为会话/成员/角色/模型版本与目标地址绑定，不含凭据。发送和重试新增 auto_context:bool=false，true 仅在持久授权有效时允许；每轮校验 auto_policy_revision 与授权范围及上下文摘要。已完成 turn 快照增加 used_context（text/local_memories），run_view.used_contexts 含 turn_index、character_name、text、local_memories；原消息/记忆删除不自动清除历史快照。v10→v11 备份迁移。
 
 CL-402～404 新增 channels、inbound_events、outbox、channel_reads；v9→v10 备份迁移。渠道按账号/目标/模式绑定，默认停用、读写关闭，修改采用 expected_revision。GET/POST /channels、PATCH /channels/{id}；GET /channels/{id}/inbox、POST /channels/{id}/mock-event、POST /channels/{id}/read-x（post_id、expected_revision、confirm=true）。GET/POST /outbox、PATCH /outbox/{id}、POST /outbox/{id}/review（decision、review_digest、expected_revision）、/send（confirm=true、expected_revision）、/resolve（decision、note、expected_revision）。批准十分钟有效，正文与绑定版本固定；发送领取事务标记 sending，随后 sent/failed/unknown；启动恢复 sending 为 unknown。终态禁止重发。手工提交标记不代表平台回执。X 令牌只从环境变量读取；模拟收件和公开帖子内容不自动进入聊天或记忆。详见 channel_design.md。

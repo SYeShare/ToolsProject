@@ -65,3 +65,7 @@ CL-401B/C v0.4.1 输出 dist-v9-proactive，schema v8→v9 自动备份，原任
 CL-402～404 v0.4.2 输出 dist-v10-channels，schema v9→v10 自动备份；旧资源保留。用户正常退出后重新启动或使用 Restart-CyberLife.bat。渠道默认关闭，不主动联网。X 官方 API 实网验收须用户自行申请并配置具有所需用户权限的 OAuth 令牌到 CYBERLIFE_X_USER_TOKEN，重新启动进程，填写数字账号 ID；令牌不提交 Git、不填聊天、不写日志。真实读写会计费，需单次确认。QQ 真实机器人及B站直接投稿仍待平台准入。
 
 v0.4.3 输出 dist-v11-memory-policy，schema v10→v11 一致备份。旧版不兼容 v11；回退前停止进程并保留新版库，再恢复对应备份。原有会话、模型、记忆不改写，默认不授予持续权限。用户自行 Restart-CyberLife.bat 并刷新；无需安装依赖。
+
+## v0.5.0 / CL-501 免安装候选
+
+Build-Release.bat 先构建再打包；现有 .venv 必须符合 release_tools/build_release.py 中锁定依赖及 CPython3.11.9 x64。发布路径 releases/CyberLife-v0.5.0-win64-<UTC>-<id>，同名ZIP及.sha256；不覆盖旧包。目标机解压全目录，Verify→Start；运行依赖已内置，不需要开发环境，仍需浏览器。停止旧版后备份，解压新版本到新目录，启动后保留已有数据根，更新失败保留新数据与旧程序，schema v11 兼容 v0.4.3。包内 Backup/Restore 脚本；恢复必须退出软件并确认同 schema 备份，前置快照、原子替换、授权撤销及全局暂停。配置及环境变量须单独安全备份，不自动删除任何备份；每日首次打开已有库创建一致备份。详见 release_design.md。

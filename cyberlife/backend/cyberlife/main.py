@@ -289,8 +289,12 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     async def lifespan(app):
         cfg=settings or Settings.load()
         with instance_lock(cfg.data_dir):
+            existed=(cfg.data_dir/"data"/"cyberlife.sqlite3").is_file()
             db=Store(cfg.data_dir / "data")
             try:
+                if existed:
+                    from .maintenance import daily_backup
+                    daily_backup(db,cfg.data_dir)
                 db.recover()
                 app.state.chat=ChatService(db,cfg,provider,gateway)
                 app.state.scheduler=Scheduler(app.state.chat,scheduler_clock)
@@ -422,7 +426,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     @app.get(prefix+"/conversations/{cid}/scheduled-messages")
     async def scheduled_messages(cid:UUID,svc:Auth,after_seq:int=Query(0,ge=0,le=2**63-1)):
         svc.conversation(str(cid))
-        return {"items":svc.db.all("SELECT m.*,t.turn_index FROM messages m LEFT JOIN turns t ON t.message_id=m.id WHERE m.conversation_id=? AND m.seq>? AND (EXISTS(SELECT 1 FROM scheduled_occurrences o WHERE o.message_id=m.id) OR EXISTS(SELECT 1 FROM proactive_runs p WHERE p.run_id=m.run_id)) ORDER BY m.seq LIMIT 100",(str(cid),after_seq))}
+        return {"items":[svc.message_view(m) for m in svc.db.all("SELECT m.*,t.turn_index FROM messages m LEFT JOIN turns t ON t.message_id=m.id WHERE m.conversation_id=? AND m.seq>? AND (EXISTS(SELECT 1 FROM scheduled_occurrences o WHERE o.message_id=m.id) OR EXISTS(SELECT 1 FROM proactive_runs p WHERE p.run_id=m.run_id)) ORDER BY m.seq LIMIT 100",(str(cid),after_seq))]}
 
     @app.get(prefix+"/characters")
     async def characters(svc:Auth,cursor:str="",limit:int=Query(50,ge=1,le=100)):
@@ -641,7 +645,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     async def messages(cid:UUID,svc:Auth,before_seq:int=Query(2**63-1,ge=1,le=2**63-1),limit:int=Query(50,ge=1,le=100)):
         svc.conversation(str(cid))
         rows=svc.db.all("SELECT m.*,t.turn_index FROM messages m LEFT JOIN turns t ON t.message_id=m.id WHERE m.conversation_id=? AND m.seq<? ORDER BY m.seq DESC LIMIT ?",(str(cid),before_seq,limit+1))
-        return {"items":list(reversed(rows[:limit])),"next_cursor":rows[limit-1]["seq"] if len(rows)>limit else None}
+        return {"items":[svc.message_view(m) for m in reversed(rows[:limit])],"next_cursor":rows[limit-1]["seq"] if len(rows)>limit else None}
 
     @app.get(prefix+"/conversations/{cid}/export")
     async def export(cid:UUID,svc:Auth):

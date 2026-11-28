@@ -165,9 +165,9 @@ v0.4.2 的启动目录为 frontend/dist-v10-channels，数据库 schema v10；�
 
 合并用户批准的七项聊天修复及P5：外部API系统提示明确模型ID和无联网能力，回复标签来自执行快照，运行状态显示本轮已报告Token与生成耗时；记忆策略收进聊天标题右侧下拉，授权机制不变。旧回复仍按历史快照显示来源，旧耗时无记录显示未知。用户已确认v0.4.3八项人工验收全部通过；v0.4.2剩余8项未确认。
 
-源码版双击 Restart-CyberLife.bat 更新，构建 dist-v11-portable；免安装版使用 Build-Release.bat 在现有开发环境构建，输出 releases 下独立目录、ZIP及SHA256；目标机解压后 Verify、Start、Stop、Restart、Backup、Restore 脚本。程序与数据根分离，schema v11不变，启动已有数据库每日一份一致备份；恢复前保存现有库、核对完整性及schema，恢复后暂停并撤销后台/自动授权。只备份数据库，配置另行安全备份；无自动网络更新，不清理历史备份。详见 release_design.md、deployment.md。干净Windows 10及真实模型仍待人工确认。
+源码版双击 Restart-CyberLife.bat 更新，构建 dist-v11-portable；免安装版使用 Build-Release.bat 在现有开发环境构建，输出 releases 下独立目录、ZIP及SHA256；目标机解压后 Verify、Start、Stop、Restart、Backup、Restore 脚本。程序与数据根分离，schema v11不变，启动已有数据库每日一份一致备份；恢复前保存现有库、核对完整性及schema，恢复后暂停并撤销后台/自动授权。只备份数据库，配置另行安全备份；无自动网络更新，不清理历史备份。详见 release_design.md、deployment.md。用户后续确认 v0.5.0 另一台无开发环境 Windows 10 x64 电脑启动成功，独立部署 B 组 6/6 通过；天气能力说明、备份恢复及升级回退待确认。
 
-本次本机验证通过的候选包：`releases/CyberLife-v0.5.0-win64-20261128-040658-e723df.zip`（16,069,070 bytes）；对应目录与 .sha256 同时生成。100项后端、120项Edge、解压专项通过；干净机及真实数据待验。
+本次本机验证通过的候选包：`releases/CyberLife-v0.5.0-win64-20261128-040658-e723df.zip`（16,069,070 bytes）；对应目录与 .sha256 同时生成。100项后端、120项Edge、解压专项通过；用户人工验收 13/25 通过（A 7/8、B 6/6、C 0/7、D 0/4），12项待确认，未报告失败。真实数据升级及恢复仍待验；该结果仅适用于 v0.5.0。
 
 ## 21. v0.5.1 局域网配置与用量费用
 

@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "product": "lan-updater",
+  "displayName": "局域网设备更新工具",
+  "version": "2026.11.24.1",
+  "packageRoot": "release/LanUpdater-离线包",
+  "include": [
+    "LanUpdater.exe",
+    "pull.ps1",
+    "README.md",
+    "现场部署说明.md",
+    "工具"
+  ],
+  "exclude": [],
+  "notes": "packageRoot 指向离线包目录：现场拿到的是这个包，build-info.json 与 version.json 都落在这里。dist/LanUpdater.exe 是中间产物，由 make_release.py 组装进离线包；exe 内置一份 version.json 兜底，单独拷 exe 也能显示版本。"
+}

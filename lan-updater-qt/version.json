@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "product": "lan-updater-qt",
+  "displayName": "局域网设备更新工具（Qt 版）",
+  "version": "2026.11.28.1",
+  "packageRoot": "release/LanUpdaterQt-离线包",
+  "include": [
+    "LanUpdaterQt.exe",
+    "pull.ps1",
+    "README.md",
+    "现场部署说明.md",
+    "工具"
+  ],
+  "exclude": [],
+  "notes": "界面用 PySide6 重写，后端直接复用 tools/lan-updater/app。HTTP 拉取通道按需启动内置服务（app.server 复用同一套存储实例），目标目录探针与远端目录浏览也走同一份实现；打包时 --paths ../lan-updater 把 app 包一起收进 exe。"
+}

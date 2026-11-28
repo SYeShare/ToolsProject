@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LAN Updater · 局域网设备更新</title>
+<link rel="stylesheet" href="/web/style.css">
+</head>
+<body>
+<div id="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">LU</div>
+      <div class="brand-text">
+        <strong>LAN Updater</strong>
+        <span id="brandAddr">—</span>
+      </div>
+    </div>
+
+    <nav class="nav">
+      <button class="nav-item active" data-step="devices">
+        <span class="nav-idx">1</span>
+        <span class="nav-label">设备<em>扫描与清单</em></span>
+        <span class="nav-badge" id="badgeDevices">0</span>
+      </button>
+      <button class="nav-item" data-step="content">
+        <span class="nav-idx">2</span>
+        <span class="nav-label">更新内容<em>选文件</em></span>
+        <span class="nav-badge" id="badgeFiles">0</span>
+      </button>
+      <button class="nav-item" data-step="run">
+        <span class="nav-idx">3</span>
+        <span class="nav-label">执行<em>下发与进度</em></span>
+        <span class="nav-dot" id="badgeRun"></span>
+      </button>
+      <button class="nav-item" data-step="history">
+        <span class="nav-idx">4</span>
+        <span class="nav-label">记录<em>历史任务</em></span>
+      </button>
+    </nav>
+
+    <div class="side-foot">
+      <button class="ghost-btn" id="btnTheme" title="切换主题">切换主题</button>
+      <button class="ghost-btn" id="btnConfig">设置</button>
+      <div class="ver" id="verText">v1.0.0</div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="tb-left">
+        <h1 id="viewTitle">设备</h1>
+        <p id="viewHint">扫描局域网，把要更新的机器加入清单</p>
+      </div>
+      <div class="tb-right">
+        <span class="pill" id="pillNet">—</span>
+        <span class="pill" id="pillJob">空闲</span>
+      </div>
+    </header>
+
+    <!-- ========== 步骤 1 设备 ========== -->
+    <section class="view active" id="view-devices">
+      <div class="card">
+        <div class="card-head">
+          <h2>局域网扫描</h2>
+          <div class="row-inline">
+            <input id="scanCidr" class="input w-260" placeholder="192.168.1.0/24 或 192.168.1.10-80">
+            <button class="btn primary" id="btnScan">开始扫描</button>
+            <button class="btn" id="btnRefreshOnline">刷新状态</button>
+          </div>
+        </div>
+        <div class="scan-bar hidden" id="scanBar">
+          <div class="progress thin"><div class="progress-fill" id="scanFill"></div></div>
+          <span id="scanText">准备中…</span>
+        </div>
+        <div id="scanResult" class="hidden">
+          <div class="sub-head">
+            <span id="scanSummary">—</span>
+            <div class="row-inline">
+              <button class="btn sm" id="btnScanAll">全选</button>
+              <button class="btn sm primary" id="btnImport">加入设备清单</button>
+            </div>
+          </div>
+          <div class="table-wrap scroll-y" style="max-height:260px">
+            <table class="grid" id="scanTable">
+              <thead><tr>
+                <th class="w-check"><input type="checkbox" id="scanCheckAll"></th>
+                <th>IP</th><th>主机名</th><th>开放端口</th><th class="w-100">状态</th>
+              </tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="empty" id="scanEmpty">填好网段后点「开始扫描」，会并发探测 TCP 端口并 ping 兜底</div>
+      </div>
+
+      <div class="card flex-grow">
+        <div class="card-head">
+          <h2>设备清单 <span class="count" id="devCount">0</span></h2>
+          <div class="row-inline">
+            <input id="bulkTarget" class="input w-320" placeholder="批量设置目标目录，如 D:\App">
+            <button class="btn" id="btnBrowseRemoteDev">浏览目录</button>
+            <button class="btn" id="btnBulkTarget">应用到已选</button>
+            <button class="btn" id="btnAddDevice">＋ 手动添加</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="grid" id="devTable">
+            <thead><tr>
+              <th class="w-check"><input type="checkbox" id="devCheckAll"></th>
+              <th class="w-40">启用</th>
+              <th>名称</th>
+              <th class="w-140">IP</th>
+              <th class="w-110">分组</th>
+              <th>目标目录</th>
+              <th class="w-90">SMB共享</th>
+              <th class="w-100">状态</th>
+              <th class="w-80"></th>
+            </tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="empty" id="devEmpty">
+          <div class="empty-art">⛁</div>
+          <div class="empty-title">还没有设备</div>
+          <div class="empty-sub">在上面填好网段点「开始扫描」，或点右上角「＋ 手动添加」填一个 IP</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========== 步骤 2 更新内容 ========== -->
+    <section class="view" id="view-content">
+      <div class="card">
+        <div class="card-head">
+          <h2>更新源</h2>
+          <div class="row-inline">
+            <input id="sourceDir" class="input w-360" placeholder="存放新版本文件的目录，如 D:\Deploy\site-console">
+            <button class="btn" id="btnBrowse">浏览…</button>
+            <button class="btn primary" id="btnBuild">扫描生成清单</button>
+          </div>
+        </div>
+        <div class="row-inline wrap mt-8">
+          <label class="lbl">排除规则</label>
+          <input id="excludeInput" class="input flex" placeholder="__pycache__, *.pyc, *.log, .git">
+        </div>
+        <div class="scan-bar hidden" id="buildBar">
+          <div class="progress thin"><div class="progress-fill" id="buildFill"></div></div>
+          <span id="buildText">—</span>
+        </div>
+      </div>
+
+      <div class="card flex-grow">
+        <div class="card-head">
+          <h2>选择要更新的文件 <span class="count" id="fileCount">0</span></h2>
+          <div class="row-inline">
+            <input id="fileSearch" class="input w-200" placeholder="筛选文件名…">
+            <button class="btn sm" id="btnSelectAll">全选</button>
+            <button class="btn sm" id="btnSelectNone">清空</button>
+            <button class="btn sm" id="btnSelectChanged">仅 .exe/.dll/.py</button>
+          </div>
+        </div>
+        <div class="tree-toolbar">
+          <span id="treeSummary">尚未生成清单</span>
+          <span class="grow"></span>
+          <span class="muted" id="selSummary">已选 0 个 · 0 B</span>
+        </div>
+        <div class="tree-wrap" id="treeWrap">
+          <div class="empty">点「扫描生成清单」后这里会列出源目录下的所有文件</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========== 步骤 3 执行 ========== -->
+    <section class="view" id="view-run">
+      <div class="run-layout">
+        <div class="card run-config">
+          <div class="card-head"><h2>下发配置</h2></div>
+          <div class="form">
+            <div class="field">
+              <label>目标设备</label>
+              <div class="dev-picker" id="devPicker">
+                <div class="empty sm">设备清单为空</div>
+              </div>
+              <div class="row-inline mt-6">
+                <button class="btn xs" id="btnPickAll">全选</button>
+                <button class="btn xs" id="btnPickNone">全不选</button>
+                <span class="muted" id="pickSummary">已选 0 台</span>
+              </div>
+            </div>
+
+            <div class="field">
+              <label>传输通道</label>
+              <div class="seg" id="channelSeg">
+                <button class="seg-item active" data-ch="smb">SMB 直写<em>中心机直接写目标机共享</em></button>
+                <button class="seg-item" data-ch="http">HTTP 拉取<em>设备端跑脚本主动下载</em></button>
+              </div>
+            </div>
+
+            <div class="field">
+              <label>目标目录（留空用各设备自己的配置）</label>
+              <div class="row-inline">
+                <input id="targetOverride" class="input flex" placeholder="D:\EbsVisionFlowMaster">
+                <button class="btn" id="btnBrowseRemote">浏览目标机</button>
+              </div>
+            </div>
+
+            <div class="field">
+              <label class="check"><input type="checkbox" id="optSkipSame" checked> 目标文件哈希一致时跳过</label>
+              <label class="check"><input type="checkbox" id="optBackup" checked> 覆盖前备份为 .lanupd.bak</label>
+            </div>
+
+            <div class="run-actions">
+              <button class="btn primary lg" id="btnStart">开始下发</button>
+              <button class="btn lg" id="btnCancelJob" disabled>停止</button>
+            </div>
+            <div class="hint" id="runHint">选择文件与设备后开始。SMB 直写需要目标机开启管理共享（C$/D$）并有权限。</div>
+          </div>
+        </div>
+
+        <div class="card run-progress">
+          <div class="card-head">
+            <h2>进度</h2>
+            <span class="muted" id="jobIdText">—</span>
+          </div>
+          <div class="pbar-block">
+            <div class="progress"><div class="progress-fill" id="jobFill"></div></div>
+            <div class="pbar-meta">
+              <span id="jobStatText">等待开始</span>
+              <span id="jobByteText"></span>
+            </div>
+          </div>
+          <div class="dev-progress" id="devProgress">
+            <div class="empty sm">还没有进行中的任务</div>
+          </div>
+          <div class="card-head sub"><h2>日志</h2>
+            <button class="btn xs" id="btnClearLog">清屏</button>
+          </div>
+          <pre class="log" id="logBox"></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========== 步骤 4 记录 ========== -->
+    <section class="view" id="view-history">
+      <div class="card">
+        <div class="card-head">
+          <h2>历史任务</h2>
+          <button class="btn sm" id="btnReloadJobs">刷新</button>
+        </div>
+        <div class="table-wrap">
+          <table class="grid" id="jobTable">
+            <thead><tr>
+              <th>任务</th><th class="w-110">通道</th><th class="w-90">状态</th>
+              <th class="w-200">进度</th><th class="w-150">时间</th><th class="w-80"></th>
+            </tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="empty" id="jobEmpty">还没有执行过任务</div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- ========== 弹窗：目录浏览 ========== -->
+<div class="modal hidden" id="modalBrowse">
+  <div class="modal-box">
+    <div class="modal-head">
+      <h3>选择源目录</h3>
+      <button class="icon-btn" data-close>✕</button>
+    </div>
+    <div class="path-bar">
+      <button class="btn xs" id="browseUp">↑ 上级</button>
+      <input class="input flex" id="browsePath" readonly>
+    </div>
+    <div class="browse-list" id="browseList"></div>
+    <div class="modal-foot">
+      <button class="btn" data-close>取消</button>
+      <button class="btn primary" id="browsePick">选择此目录</button>
+    </div>
+  </div>
+</div>
+
+<!-- ========== 弹窗：设置 ========== -->
+<div class="modal hidden" id="modalConfig">
+  <div class="modal-box">
+    <div class="modal-head">
+      <h3>设置</h3>
+      <button class="icon-btn" data-close>✕</button>
+    </div>
+    <div class="modal-body form">
+      <div class="grid-2">
+        <div class="field"><label>监听端口</label><input class="input" data-cfg="port" type="number"></div>
+        <div class="field"><label>并发数</label><input class="input" data-cfg="concurrency" type="number" min="1" max="16"></div>
+      </div>
+      <div class="field"><label>默认目标目录</label><input class="input" data-cfg="default_target" placeholder="D:\App"></div>
+      <div class="grid-2">
+        <div class="field"><label>SMB 用户名（留空用当前身份）</label><input class="input" data-cfg="smb_user" placeholder="Administrator"></div>
+        <div class="field"><label>SMB 密码</label><input class="input" data-cfg="smb_password" type="password" placeholder="不修改请留空"></div>
+      </div>
+      <div class="grid-2">
+        <div class="field"><label>默认共享名</label><input class="input" data-cfg="smb_share" placeholder="C$"></div>
+        <div class="field"><label>扫描并发</label><input class="input" data-cfg="scan_workers" type="number"></div>
+      </div>
+      <label class="check"><input type="checkbox" data-cfg="verify_after_copy"> 复制后校验目标端哈希</label>
+      <div class="hint">修改端口需重启服务生效。密码保存在本地 data/config.json 中。</div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" data-close>取消</button>
+      <button class="btn primary" id="cfgSave">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- ========== 弹窗：添加设备 ========== -->
+<div class="modal hidden" id="modalDevice">
+  <div class="modal-box narrow">
+    <div class="modal-head"><h3>添加设备</h3><button class="icon-btn" data-close>✕</button></div>
+    <div class="modal-body form">
+      <div class="field"><label>IP 地址</label><input class="input" id="ndIp" placeholder="192.168.1.21"></div>
+      <div class="field"><label>名称</label><input class="input" id="ndName" placeholder="1#工控机"></div>
+      <div class="grid-2">
+        <div class="field"><label>分组</label><input class="input" id="ndGroup" placeholder="产线A"></div>
+        <div class="field"><label>SMB 共享</label><input class="input" id="ndShare" placeholder="留空自动用 D$"></div>
+      </div>
+      <div class="field"><label>目标目录</label><input class="input" id="ndTarget" placeholder="D:\EbsVisionFlowMaster"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" data-close>取消</button>
+      <button class="btn primary" id="ndSave">添加</button>
+    </div>
+  </div>
+</div>
+
+<!-- ========== 弹窗：HTTP 拉取命令 ========== -->
+<div class="modal hidden" id="modalAgent">
+  <div class="modal-box">
+    <div class="modal-head"><h3>设备端拉取命令</h3><button class="icon-btn" data-close>✕</button></div>
+    <div class="modal-body form">
+      <div class="hint">在目标设备上以管理员身份运行以下命令，或在目标机双击 <code>pull.ps1</code>：</div>
+      <pre class="code-block" id="agentCmd"></pre>
+      <div class="hint">脚本会按清单逐个下载、校验 SHA256，已一致的文件自动跳过。</div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" data-close>关闭</button>
+      <button class="btn primary" id="agentCopy">复制命令</button>
+    </div>
+  </div>
+</div>
+
+<!-- ========== 弹窗：浏览目标机目录 ========== -->
+<div class="modal hidden" id="modalRemote">
+  <div class="modal-box wide">
+    <div class="modal-head">
+      <h3>浏览目标机目录</h3>
+      <button class="icon-btn" data-close>✕</button>
+    </div>
+    <div class="remote-bar">
+      <select class="input w-180" id="remoteDevice"></select>
+      <select class="input w-100" id="remoteShare"></select>
+      <button class="btn xs" id="remoteUp">↑ 上级</button>
+      <input class="input flex mono" id="remotePath" readonly>
+      <button class="btn xs" id="remoteReload">刷新</button>
+    </div>
+    <div class="remote-list" id="remoteList"></div>
+    <div class="modal-foot">
+      <span class="muted" id="remoteInfo"></span>
+      <span class="grow"></span>
+      <button class="btn" data-close>取消</button>
+      <button class="btn" id="remotePickRun">用作本次下发目标</button>
+      <button class="btn primary" id="remotePickDev">设为该设备目标目录</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast-wrap" id="toastWrap"></div>
+<script src="/web/app.js"></script>
+</body>
+</html>

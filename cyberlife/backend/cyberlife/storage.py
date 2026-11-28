@@ -72,7 +72,7 @@ class Store:
                           (MOCK,OWNER,"本地 Mock","mock","mock-v1",32768,0.7,2048,1,1))
                 c.execute("PRAGMA user_version=1")
             version = 1
-        elif version not in (1,2,3,4,5,6,7,8,9,10,11,12) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
+        elif version not in (1,2,3,4,5,6,7,8,9,10,11,12,13) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
             raise RuntimeError("Unsupported or changed database schema; migration required")
         migration = """CREATE TABLE model_profiles_v2(id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES owners(id), label TEXT NOT NULL, provider TEXT NOT NULL CHECK(provider IN ('mock','openai_compatible')), model_name TEXT NOT NULL, context_tokens INTEGER NOT NULL, temperature REAL NOT NULL, max_output_tokens INTEGER NOT NULL, enabled INTEGER NOT NULL, revision INTEGER NOT NULL, base_url TEXT NOT NULL DEFAULT '', secret_ref TEXT NOT NULL DEFAULT '')"""
         checksum2 = hashlib.sha256(migration.encode()).hexdigest()
@@ -221,18 +221,36 @@ class Store:
             "CREATE TABLE billing_entries(usage_id TEXT PRIMARY KEY REFERENCES usage(id),price_json TEXT NOT NULL,currency TEXT,reserved_nanos INTEGER,cost_nanos INTEGER,cached_tokens INTEGER,source TEXT NOT NULL CHECK(source IN ('live','backfill')))"
         )
         checksum12=hashlib.sha256(";".join(migration12).encode()).hexdigest()
-        if version==12:
+        if version>=12:
             if self.one("SELECT checksum FROM schema_migrations WHERE version=12") != {"checksum":checksum12}:
                 raise RuntimeError("Unsupported schema v12 checksum")
+        else:
+            self.backup(11)
+            with self.tx():
+                for sql in migration12:
+                    c.execute(sql)
+                if c.execute("PRAGMA foreign_key_check").fetchone():
+                    raise RuntimeError("Migration foreign key check failed")
+                c.execute("INSERT INTO schema_migrations VALUES(12,?,?)",(now(),checksum12))
+                c.execute("PRAGMA user_version=12")
+        migration13=(
+            "ALTER TABLE model_profiles ADD COLUMN archived_at TEXT",
+            "CREATE TABLE diagnostic_runs(run_id TEXT PRIMARY KEY REFERENCES runs(id),conversation_id TEXT NOT NULL REFERENCES conversations(id),character_id TEXT NOT NULL REFERENCES characters(id),detail TEXT)",
+            "CREATE TABLE info_calls(id TEXT PRIMARY KEY,kind TEXT NOT NULL CHECK(kind IN ('weather','search')),created_at TEXT NOT NULL)"
+        )
+        checksum13=hashlib.sha256(";".join(migration13).encode()).hexdigest()
+        if version==13:
+            if self.one("SELECT checksum FROM schema_migrations WHERE version=13") != {"checksum":checksum13}:
+                raise RuntimeError("Unsupported schema v13 checksum")
             return
-        self.backup(11)
+        self.backup(12)
         with self.tx():
-            for sql in migration12:
+            for sql in migration13:
                 c.execute(sql)
             if c.execute("PRAGMA foreign_key_check").fetchone():
                 raise RuntimeError("Migration foreign key check failed")
-            c.execute("INSERT INTO schema_migrations VALUES(12,?,?)",(now(),checksum12))
-            c.execute("PRAGMA user_version=12")
+            c.execute("INSERT INTO schema_migrations VALUES(13,?,?)",(now(),checksum13))
+            c.execute("PRAGMA user_version=13")
 
     def migrate_v6(self,migration6,checksum6):
         c=self.conn
@@ -345,6 +363,8 @@ class Store:
                 self.execute("UPDATE turns SET status='failed',error_code='INTERRUPTED' WHERE run_id=? AND status NOT IN ('completed','failed','cancelled')", (rid,))
                 self.execute("UPDATE usage SET status='unknown' WHERE status='reserved' AND turn_id IN (SELECT id FROM turns WHERE run_id=?)", (rid,))
                 self.event(rid,"run.failed",error_code="INTERRUPTED",status="interrupted")
+            self.execute("UPDATE conversations SET archived_at=COALESCE(archived_at,?) WHERE id IN (SELECT conversation_id FROM diagnostic_runs)",(now(),))
+            self.execute("UPDATE characters SET archived_at=COALESCE(archived_at,?),enabled=0 WHERE id IN (SELECT character_id FROM diagnostic_runs)",(now(),))
 
     def close(self):
         self.conn.close()

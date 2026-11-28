@@ -71,3 +71,5 @@ v0.4.3 输出 dist-v11-memory-policy，schema v10→v11 一致备份。旧版不
 Build-Release.bat 先构建再打包；现有 .venv 必须符合 release_tools/build_release.py 中锁定依赖及 CPython3.11.9 x64。发布路径 releases/CyberLife-v0.5.0-win64-<UTC>-<id>，同名ZIP及.sha256；不覆盖旧包。目标机解压全目录，Verify→Start；运行依赖已内置，不需要开发环境，仍需浏览器。停止旧版后备份，解压新版本到新目录，启动后保留已有数据根，更新失败保留新数据与旧程序，schema v11 兼容 v0.4.3。包内 Backup/Restore 脚本；恢复必须退出软件并确认同 schema 备份，前置快照、原子替换、授权撤销及全局暂停。配置及环境变量须单独安全备份，不自动删除任何备份；每日首次打开已有库创建一致备份。详见 release_design.md。
 
 v0.5.1 输出 dist-v12-billing，schema v11→v12 自动备份；需停止旧版后再启动新版，旧版不能打开v12。退回旧版应先保留v12库，再恢复迁移前v11备份。恢复同schema数据库会清除LAN界面白名单、停用局域网模型，授权按既有机制撤销。界面白名单保存在数据库，备份包含价格、用量及预算；config.toml不被改写，首次保存界面名单后其优先于TOML。
+
+v0.5.2 输出 dist-v13-diagnostics，schema v12→v13 自动备份；回退v0.5.1需迁移前v12备份。无新增运行依赖。搜索需用户自行配置独立 CYBERLIFE_SEARCH_BRAVE_KEY 环境变量并重启，勿提交密钥；天气个人非商用免费端点。实际网络连通性及供应商费用由用户验证。

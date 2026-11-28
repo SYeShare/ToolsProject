@@ -2,7 +2,9 @@
 
 状态：草案 v0.1 | CL-001 | 2026-11-26。字段为拟定稳定英文 key。业务时间 UTC ISO8601，显示按用户时区。ID 使用 UUID 字符串。所有表默认单本地 owner，仍保留 owner_id 作为授权边界。
 
-## 1. SQLite schema（设计草案，当前实现 v12）
+## 1. SQLite schema（设计草案，当前实现 v13）
+
+v0.5.2 增加 model_profiles.archived_at、diagnostic_runs(run_id,conversation_id,character_id,detail)、info_calls(id,kind,created_at)。DELETE /models/{mid} {expected_revision} 归档并清除当前凭据，禁止活动/角色引用；POST /models/{mid}/chat-test {approved_revision} 返回 accepted run，GET /runs/{rid} diagnostic{detail,reply}，沿用取消/用量，诊断不进入普通会话/角色列表。POST /info/geocode {query,confirm:true} 返回候选；POST /info/weather {latitude,longitude,confirm:true} 返回 text/source/retrieved_at；POST /info/search {query,confirm:true} 返回 items/source/retrieved_at。查询计数不存关键词。v12→v13 备份迁移。
 
 v0.5.1 新增 lan_settings(owner_id,urls_json,revision)、model_prices(model_id,target_json,price_json,revision,updated_at)、money_budgets(currency,daily_nanos,monthly_nanos,revision)、billing_entries(usage_id,price_json,currency,reserved_nanos,cost_nanos,cached_tokens,source)。GET/PATCH /lan-settings（urls,expected_revision,confirm）；GET/PATCH /models/{mid}/price（price含currency,input_mills,output_mills,cache_mills；expected_revision,model_revision）；POST /models/{mid}/price/backfill（版本、confirm、preview_token）；GET/PATCH /money-budgets[/{currency}]；GET /billing/report?period=today|month|all&dimension=date|model|character|supplier，GET /billing/export?period=... 返回csv。整数nanos为权威本地估算金额，usage.estimated_cost为兼容字段，实际cost仍null。turn_metrics新增estimated_cost/currency/cached_tokens，/usage新增estimated_costs。v11→v12备份；详见 billing_design.md。
 

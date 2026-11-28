@@ -42,4 +42,4 @@ def runtime_context(model):
     if not model or model["provider"]=="mock":
         return ""
     return ("\n\n当前外部API模型："+model["model_name"]+"。不是本地 Mock。"
-            "无联网搜索、实时天气或工具；历史不代表当前路由。")
+            "无自主联网搜索或实时天气；用户可手动联网查询，自然交流。")

@@ -97,13 +97,17 @@ class ChatService:
                 if summary:
                     draft.update(summary)
             row["draft"]=draft
+        diagnostic=self.db.one("SELECT detail FROM diagnostic_runs WHERE run_id=?",(row["id"],))
+        if diagnostic:
+            reply=self.db.one("SELECT content FROM messages WHERE run_id=? AND sender_kind='character'",(row["id"],))
+            row["diagnostic"]={"detail":diagnostic["detail"],"reply":reply["content"] if reply else None}
         return row
 
     def character(self,cid):
         return require(self.db.one("SELECT * FROM characters WHERE id=? AND owner_id=?",(cid,OWNER)))
 
     def model(self,mid):
-        return require(self.db.one("SELECT * FROM model_profiles WHERE id=? AND owner_id=?",(mid,OWNER)))
+        return require(self.db.one("SELECT * FROM model_profiles WHERE id=? AND owner_id=? AND archived_at IS NULL",(mid,OWNER)))
 
     def model_view(self,model):
         result=dict(model)
@@ -180,6 +184,47 @@ class ChatService:
                 self.db.execute("UPDATE model_prices SET price_json='null',revision=revision+1,updated_at=? WHERE model_id=?",(now(),mid))
         return self.model_view(self.model(mid))
 
+    def archive_model(self,mid,revision):
+        with self.db.tx():
+            model=self.model(mid)
+            if model["provider"]=="mock":
+                raise Problem("INVALID_ARGUMENT","默认 Mock 不能删除")
+            if model["revision"]!=revision:
+                raise Problem("REVISION_CONFLICT","模型配置已变化",409)
+            if self.db.one("SELECT id FROM characters WHERE model_profile_id=? AND archived_at IS NULL",(mid,)):
+                raise Problem("MODEL_IN_USE","模型仍绑定角色或测试运行中，请先更换角色模型或等待测试结束",409)
+            if self.db.one("SELECT t.id FROM turns t JOIN runs r ON r.id=t.run_id WHERE r.status IN ('queued','running','cancel_requested') AND json_extract(t.model_snapshot_json,'$.model.id')=?",(mid,)):
+                raise Problem("MODEL_IN_USE","该模型仍有活动请求，请先停止",409)
+            self.db.execute("DELETE FROM model_credentials WHERE model_id=?",(mid,))
+            self.db.execute("UPDATE model_profiles SET archived_at=?,enabled=0,secret_ref='',secret_source='env',revision=revision+1 WHERE id=?",(now(),mid))
+        return {"id":mid,"archived":True}
+
+    def diagnostic_test(self,mid,revision):
+        with self.db.tx():
+            model=self.model(mid)
+            if model["provider"]=="mock" or not model["enabled"] or not model["model_name"]:
+                raise Problem("INVALID_ARGUMENT","请先填写模型ID并启用外部模型")
+            if model["revision"]!=revision:
+                raise Problem("REVISION_CONFLICT","模型配置已变化",409)
+            self.verify_endpoint(model["base_url"])
+            if self.db.one("SELECT d.run_id FROM diagnostic_runs d JOIN runs r ON r.id=d.run_id WHERE r.status IN ('queued','running','cancel_requested')"):
+                raise Problem("RUN_BUSY","已有聊天测试正在运行",409)
+            cid,role_id,msg_id=uid(),uid(),uid()
+            self.check_capacity(cid)
+            stamp=now()
+            self.db.execute("INSERT INTO characters VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",(role_id,OWNER,"接口测试","","","","",mid,1,None,1,stamp,stamp))
+            self.db.execute("INSERT INTO conversations VALUES(?,?,?,?,?,?,?)",(cid,OWNER,"private","接口测试",stamp,None,1))
+            self.db.execute("INSERT INTO members(conversation_id,character_id,joined_at,history_from_seq,left_at,position) VALUES(?,?,?,?,NULL,0)",(cid,role_id,stamp,1))
+            self.db.execute("INSERT INTO conversation_memory_policies VALUES(?,?,?,?,?)",(cid,"off",1,None,stamp))
+            self.db.execute("INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?,?,?)",(msg_id,cid,1,"user",None,"我","请仅回复 OK，用于接口连通测试。","committed",uid(),None,stamp))
+            snap=self.snapshot(cid)
+            snap["model"]["max_output_tokens"]=128
+            rid=self.create_run(cid,msg_id,[snap])
+            self.db.execute("UPDATE messages SET run_id=? WHERE id=?",(rid,msg_id))
+            self.db.execute("INSERT INTO diagnostic_runs VALUES(?,?,?,NULL)",(rid,cid,role_id))
+        self.schedule(rid)
+        return self.accepted(rid)
+
     def create_character(self, draft):
         self.model(draft["model_profile_id"])
         stamp, cid = now(),uid()
@@ -217,7 +262,7 @@ class ChatService:
         for member in ids:
             ch=self.character(member)
             model=self.model(ch["model_profile_id"])
-            if not ch["enabled"] or ch["archived_at"] or not model["enabled"]:
+            if not ch["enabled"] or ch["archived_at"] or not model["enabled"] or self.db.one("SELECT run_id FROM diagnostic_runs WHERE character_id=?",(member,)):
                 raise Problem("INVALID_ARGUMENT","角色或模型不可用")
 
     def create_conversation(self,title,member_ids,kind="private"):
@@ -899,6 +944,8 @@ class ChatService:
 
     def retry_plan(self,rid):
         old=self.run(rid)
+        if self.db.one("SELECT run_id FROM diagnostic_runs WHERE run_id=?",(rid,)):
+            raise Problem("INVALID_ARGUMENT","接口测试请手动重新发起",409)
         if self.db.one("SELECT run_id FROM proactive_runs WHERE run_id=?",(rid,)):
             raise Problem("INVALID_ARGUMENT","主动任务不自动重试，请重新配置任务",409)
         if self.db.one("SELECT run_id FROM draft_jobs WHERE run_id=?",(rid,)):
@@ -981,6 +1028,10 @@ class ChatService:
         self.db.execute("UPDATE turns SET status=?,error_code=? WHERE run_id=? AND status!='completed'",(status,error,rid))
         self.db.execute("UPDATE usage SET status='unknown' WHERE status='reserved' AND turn_id IN (SELECT id FROM turns WHERE run_id=?)",(rid,))
         self.db.event(rid,"run."+status,status=status,error_code=error)
+        diagnostic=self.db.one("SELECT conversation_id,character_id FROM diagnostic_runs WHERE run_id=?",(rid,))
+        if diagnostic:
+            self.db.execute("UPDATE conversations SET archived_at=? WHERE id=?",(now(),diagnostic["conversation_id"]))
+            self.db.execute("UPDATE characters SET archived_at=?,enabled=0 WHERE id=?",(now(),diagnostic["character_id"]))
 
     def reserve(self,turn,amount):
         stamp=now()
@@ -1012,6 +1063,8 @@ class ChatService:
             if code=="STORAGE_ERROR":
                 self.storage_fault=True
             with self.db.tx():
+                if isinstance(error,GatewayError):
+                    self.db.execute("UPDATE diagnostic_runs SET detail=? WHERE run_id=?",(error.detail,rid))
                 self.finish(rid,"failed",code)
         finally:
             self.executing.discard(rid)

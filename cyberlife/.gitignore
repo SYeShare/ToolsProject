@@ -28,6 +28,7 @@
 /frontend/dist-v11-memory-policy/
 /frontend/dist-v11-portable/
 /frontend/dist-v12-billing/
+/frontend/dist-v13-diagnostics/
 /releases/
 instance.identity
 instance.lock

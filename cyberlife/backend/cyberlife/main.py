@@ -279,6 +279,22 @@ class ModelPatch(StrictModel):
     config: ModelDraft
 
 
+class InfoQuery(StrictModel):
+    query: str=Field(min_length=2,max_length=200)
+    confirm: Literal[True]
+
+    @model_validator(mode='after')
+    def check_query(self):
+        self.query=self.query.strip()
+        if len(self.query)<2:
+            raise ValueError('Query is empty')
+        return self
+
+class WeatherQuery(StrictModel):
+    latitude: float=Field(ge=-90,le=90,allow_inf_nan=False)
+    longitude: float=Field(ge=-180,le=180,allow_inf_nan=False)
+    confirm: Literal[True]
+
 class ModelProbe(StrictModel):
     approved_revision: int=Field(ge=1)
 
@@ -394,7 +410,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/health")
     async def health(request:Request):
-        return {"version":__version__,"readiness":"ready","db_schema":12,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
+        return {"version":__version__,"readiness":"ready","db_schema":13,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
 
     @app.get(prefix+"/session")
     async def session(request:Request):
@@ -461,7 +477,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/characters")
     async def characters(svc:Auth,cursor:str="",limit:int=Query(50,ge=1,le=100)):
-        rows=svc.db.all("SELECT * FROM characters WHERE owner_id=? AND id>? ORDER BY id LIMIT ?",(OWNER,cursor,limit+1))
+        rows=svc.db.all("SELECT * FROM characters WHERE owner_id=? AND id>? AND NOT EXISTS(SELECT 1 FROM diagnostic_runs d WHERE d.character_id=characters.id) ORDER BY id LIMIT ?",(OWNER,cursor,limit+1))
         return {"items":rows[:limit],"next_cursor":rows[limit-1]["id"] if len(rows)>limit else None}
 
     @app.get(prefix+"/channels")
@@ -533,9 +549,27 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     async def archive_character(cid:UUID,body:Archive,svc:Auth):
         return svc.archive_character(str(cid),body.expected_revision)
 
+    def info(svc):
+        from .info_tools import InfoTools
+        if not hasattr(svc,"info_tools"):
+            svc.info_tools=InfoTools(svc,svc.gateway.transport)
+        return svc.info_tools
+
+    @app.post(prefix+"/info/geocode")
+    async def geocode(body:InfoQuery,svc:Auth):
+        return await info(svc).geocode(body.query.strip())
+
+    @app.post(prefix+"/info/weather")
+    async def weather(body:WeatherQuery,svc:Auth):
+        return await info(svc).weather(body.latitude,body.longitude)
+
+    @app.post(prefix+"/info/search")
+    async def search(body:InfoQuery,svc:Auth):
+        return await info(svc).search(body.query.strip())
+
     @app.get(prefix+"/models")
     async def models(svc:Auth):
-        return {"items":[svc.model_view(m) for m in svc.db.all("SELECT * FROM model_profiles WHERE owner_id=?",(OWNER,))],"next_cursor":None}
+        return {"items":[svc.model_view(m) for m in svc.db.all("SELECT * FROM model_profiles WHERE owner_id=? AND archived_at IS NULL",(OWNER,))],"next_cursor":None}
 
     @app.get(prefix+"/model-presets")
     async def model_presets(svc:Auth):
@@ -585,6 +619,14 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     async def patch_model(mid:UUID,body:ModelPatch,svc:Auth):
         return svc.update_model(str(mid),body.expected_revision,body.config.model_dump())
 
+    @app.delete(prefix+"/models/{mid}")
+    async def archive_model(mid:UUID,body:Archive,svc:Auth):
+        return svc.archive_model(str(mid),body.expected_revision)
+
+    @app.post(prefix+"/models/{mid}/chat-test",status_code=202)
+    async def chat_test(mid:UUID,body:ModelProbe,svc:Auth):
+        return svc.diagnostic_test(str(mid),body.approved_revision)
+
     @app.post(prefix+"/models/{mid}/credential")
     async def set_credential(mid:UUID,body:CredentialDraft,svc:Auth):
         return svc.set_credential(str(mid),body.expected_revision,body.key)
@@ -605,16 +647,16 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
                 async with asyncio.timeout(20):
                     ids=await svc.gateway.list_models(model)
             except TimeoutError:
-                raise Problem("NETWORK_TIMEOUT","模型列表请求超时",504) from None
+                raise Problem("NETWORK_TIMEOUT","模型列表请求超时："+model["base_url"]+"/models",504) from None
             except GatewayError as exc:
-                message="此供应商不支持模型列表，可手动填写模型 ID" if exc.code=="MODELS_UNSUPPORTED" else "模型列表获取失败："+exc.code
+                message="模型列表获取失败："+model["base_url"]+"/models · "+exc.code+" · "+(exc.detail or "请核对接口地址、/v1 前缀、密钥及网络")
                 raise Problem(exc.code,message,502) from None
         return {"model_ids":ids,"configured_model_found":model["model_name"] in ids,
                 "scope":"models_only","revision":model["revision"]}
 
     @app.get(prefix+"/conversations")
     async def conversations(svc:Auth,cursor:str="",limit:int=Query(50,ge=1,le=100)):
-        rows=svc.db.all("SELECT * FROM conversations WHERE owner_id=? AND archived_at IS NULL AND id>? ORDER BY id LIMIT ?",(OWNER,cursor,limit+1))
+        rows=svc.db.all("SELECT * FROM conversations WHERE owner_id=? AND archived_at IS NULL AND id>? AND NOT EXISTS(SELECT 1 FROM diagnostic_runs d WHERE d.conversation_id=conversations.id) ORDER BY id LIMIT ?",(OWNER,cursor,limit+1))
         for row in rows[:limit]:
             row["member_ids"]=[m["character_id"] for m in svc.members(row["id"])]
         return {"items":rows[:limit],"next_cursor":rows[limit-1]["id"] if len(rows)>limit else None}

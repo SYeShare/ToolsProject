@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from .storage import Store, uid, now
 
-SCHEMA=12
+SCHEMA=13
 
 def sidecars(path):
     return any(Path(str(path)+suffix).exists() for suffix in ("-wal","-shm","-journal"))

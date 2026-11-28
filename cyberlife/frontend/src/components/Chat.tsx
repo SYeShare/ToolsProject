@@ -1,6 +1,8 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {AtSign,Send,Square,Users,RefreshCw,Download,ArrowDown,ChevronUp} from 'lucide-react'
 import {Avatar,Empty} from './Shell'
+import {Markdown} from './Markdown'
+import {InfoTools} from './InfoTools'
 import type {Character,Conversation,Message,Run,MemoryPolicy,MemoryMode} from '../types'
 import {active} from '../types'
 
@@ -12,6 +14,7 @@ export function Chat(p:Props){
   const prepend=useRef<number|null>(null)
   const [newBelow,setNewBelow]=useState(false)
   const [mentionOpen,setMentionOpen]=useState(false)
+  const [infoOpen,setInfoOpen]=useState(false)
   const group=p.conversation.kind==='group'
   const members=p.conversation.member_ids.map(id=>p.roles.find(r=>r.id===id)).filter((r):r is Character=>!!r)
   const running=active(p.run)
@@ -40,7 +43,7 @@ export function Chat(p:Props){
       {!p.messages.length&&!running&&<Empty title="开始新的对话" description="输入一条消息，与当前角色开始交流。"/>}
       {p.messages.map(m=><div className={'message '+(m.sender_kind==='user'?'user-message':'ai-message')} key={m.id}>
         <Avatar role={p.roles.find(r=>r.id===m.character_id)} name={m.display_name_snapshot}/>
-        <div className="message-body"><div className="message-meta"><strong>{m.display_name_snapshot}</strong>{m.sender_kind==='system'&&<span className="ai-badge">主动任务</span>}{m.sender_kind==='character'&&<span className="ai-badge">{!p.demo&&!m.run_id?"定时":"AI"}</span>}{m.model_source&&<span className="model-source" title={(m.model_source.model_name||m.model_source.model_label)+" · "+(m.model_source.base_url||"本地 Mock")}>{m.model_source.provider==="mock"?"Mock":m.model_source.model_label}</span>}<time>{time(m.created_at)}</time></div><div className="bubble">{m.content}</div></div>
+        <div className="message-body"><div className="message-meta"><strong>{m.display_name_snapshot}</strong>{m.sender_kind==='system'&&<span className="ai-badge">主动任务</span>}{m.sender_kind==='character'&&<span className="ai-badge">{!p.demo&&!m.run_id?"定时":"AI"}</span>}{m.model_source&&<span className="model-source" title={(m.model_source.model_name||m.model_source.model_label)+" · "+(m.model_source.base_url||"本地 Mock")}>{m.model_source.provider==="mock"?"Mock":m.model_source.model_label}</span>}<time>{time(m.created_at)}</time></div><div className="bubble">{m.sender_kind==="character"?<Markdown text={m.content}/>:m.content}</div></div>
       </div>)}
       {running&&(p.run?.status==='queued'||p.run?.completed_turns===undefined||p.run.current_turn>p.run.completed_turns)&&<div className="message ai-message"><Avatar role={p.speaker??members[0]}/><div className="message-body"><div className="message-meta"><strong>{p.speaker?.name??members[0]?.name??'角色'}</strong><span className="ai-badge">AI</span></div><div className="bubble typing">{p.partial||<><span className="typing-dots"><i/><i/><i/></span>{p.run?.status==='queued'?'等待运行…':'正在输入…'}</>}</div></div></div>}
       {p.run&&!running&&<div className="run-note">{p.run.status==='completed'?'本轮交流结束':p.run.status==='cancelled'?'已停止 · 未完成回复不会保存':p.run.status==='interrupted'?'运行已中断':'运行失败'}{p.run.error_code&&p.run.status!=='cancelled'?' · '+p.run.error_code:''}{p.run.status==='completed'&&p.run.context_memory_count!==undefined?' · 已发送记忆 '+p.run.context_memory_count+' 条'+(p.run.context_relation_included?'、关系设定':''):''}{p.run.status==='completed'&&p.run.group_memory_deliveries!==undefined?' · 记忆发送合计 '+p.run.group_memory_deliveries+' 条次':''}</div>}
@@ -52,10 +55,12 @@ export function Chat(p:Props){
       <div className="mention-wrap"><button className="icon-button mention-button" title={group?'指定首位发言者':'私聊无需 @'} disabled={!group||!p.onMention||running||p.busy||p.pending} onClick={()=>setMentionOpen(v=>!v)}><AtSign size={20}/></button>
         {mentionOpen&&group&&<div className="mention-menu"><button onClick={()=>{p.onMention?.('');setMentionOpen(false)}}>自动轮转</button>{members.map(r=><button key={r.id} onClick={()=>{p.onMention?.(r.id);setMentionOpen(false)}}>{r.name}</button>)}</div>}
       </div>
+      {!p.demo&&<button className="secondary info-button" title="联网查询" disabled={p.busy||running||p.pending||p.disabled} onClick={()=>setInfoOpen(true)}>联网查询</button>}
       <textarea aria-label="输入消息" placeholder={p.mention?'@'+members.find(r=>r.id===p.mention)?.name+' 输入消息…':'输入消息…（Enter 发送，Shift + Enter 换行）'} value={p.draft} maxLength={8000} disabled={p.pending} onChange={e=>p.onDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing&&e.keyCode!==229){e.preventDefault();send()}}}/>
       {p.onRetry&&<button className="secondary" disabled={p.busy||running} onClick={p.onRetry}><RefreshCw size={14}/>重试</button>}
       <button className="secondary stop" disabled={!running||p.busy} onClick={p.onStop}><Square size={14} fill="currentColor"/>停止</button>
       <button className="primary" disabled={p.disabled||p.busy||running||!p.draft.trim()} onClick={send}><Send size={16}/>{p.pending?'确认发送':'发送'}</button>
     </div>
+    {infoOpen&&<InfoTools onClose={()=>setInfoOpen(false)} onInsert={value=>{const next=(p.draft?p.draft+"\n\n":"")+value;if(next.length>8000){window.alert("插入后超过输入长度限制，请先缩短消息。");return}p.onDraft(next);setInfoOpen(false)}}/>}
   </section>
 }

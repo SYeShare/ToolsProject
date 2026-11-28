@@ -11,8 +11,9 @@ from .providers import ModelEvent, runtime_context
 
 
 class GatewayError(Exception):
-    def __init__(self, code):
+    def __init__(self, code, detail=""):
         self.code = code
+        self.detail = detail
         super().__init__(code)
 
 
@@ -120,27 +121,35 @@ class OpenAICompatible:
             async with httpx.AsyncClient(transport=self.transport, trust_env=False, follow_redirects=False,
                                          timeout=httpx.Timeout(15, connect=10)) as client:
                 async with client.stream("GET", url + "/models", headers=headers, extensions=extensions) as response:
+                    status="HTTP "+str(response.status_code)
                     if response.status_code in (401,403):
-                        raise GatewayError("PROVIDER_AUTH")
+                        raise GatewayError("PROVIDER_AUTH",status+"：密钥或权限错误")
                     if response.status_code == 429:
-                        raise GatewayError("RATE_LIMITED")
+                        raise GatewayError("RATE_LIMITED","HTTP 429：请求频率或配额限制")
                     if response.status_code in (404,405,501):
-                        raise GatewayError("MODELS_UNSUPPORTED")
+                        raise GatewayError("MODELS_UNSUPPORTED",status+"：路径不存在或不支持模型列表，检查 /v1 前缀")
                     if response.status_code != 200:
-                        raise GatewayError("PROVIDER_ERROR")
+                        raise GatewayError("PROVIDER_ERROR",status+"：接口拒绝请求或发生重定向")
                     data = bytearray()
                     async for chunk in response.aiter_bytes():
                         if len(data)+len(chunk)>1048576:
                             raise GatewayError("PROVIDER_ERROR")
                         data.extend(chunk)
-                    obj=json.loads(data)
+                    if "text/html" in response.headers.get("content-type","").lower() or bytes(data).lstrip().startswith(b"<"):
+                        raise GatewayError("PROVIDER_ERROR",status+"：返回网页而非 JSON，请检查 /v1 前缀")
+                    try:
+                        obj=json.loads(data)
+                    except ValueError:
+                        raise GatewayError("PROVIDER_ERROR",status+"：响应不是有效 JSON") from None
                     if not isinstance(obj,dict) or not isinstance(obj.get("data"),list):
-                        raise GatewayError("PROVIDER_ERROR")
+                        raise GatewayError("PROVIDER_ERROR",status+"：JSON 缺少兼容的 data 模型列表")
                     return sorted({m["id"] for m in obj["data"] if isinstance(m,dict) and isinstance(m.get("id"),str) and 0<len(m["id"])<=160})[:200]
         except httpx.TimeoutException:
-            raise GatewayError("NETWORK_TIMEOUT") from None
-        except (httpx.HTTPError,ValueError,TypeError,AttributeError,KeyError):
-            raise GatewayError("PROVIDER_ERROR") from None
+            raise GatewayError("NETWORK_TIMEOUT","连接或响应超时") from None
+        except httpx.HTTPError:
+            raise GatewayError("PROVIDER_ERROR","网络连接失败，请检查服务、端口及 TLS") from None
+        except (ValueError,TypeError,AttributeError,KeyError):
+            raise GatewayError("PROVIDER_ERROR","响应格式不兼容") from None
 
     async def stream(self, request):
         model = request.model
@@ -165,14 +174,17 @@ class OpenAICompatible:
             async with httpx.AsyncClient(transport=self.transport, trust_env=False, follow_redirects=False,
                                          timeout=httpx.Timeout(30, connect=10)) as client:
                 async with client.stream("POST", url + "/chat/completions", headers=headers, json=body, extensions=extensions) as response:
+                    status="HTTP "+str(response.status_code)
                     if response.status_code in (401, 403):
-                        raise GatewayError("PROVIDER_AUTH")
+                        raise GatewayError("PROVIDER_AUTH",status+"：密钥或权限错误")
                     if response.status_code == 429:
-                        raise GatewayError("RATE_LIMITED")
+                        raise GatewayError("RATE_LIMITED","HTTP 429：请求频率或配额限制")
                     if response.status_code == 402:
-                        raise GatewayError("PROVIDER_BALANCE")
-                    if response.status_code != 200 or "text/event-stream" not in response.headers.get("content-type", ""):
-                        raise GatewayError("PROVIDER_ERROR")
+                        raise GatewayError("PROVIDER_BALANCE","HTTP 402：余额不足")
+                    if response.status_code != 200:
+                        raise GatewayError("PROVIDER_ERROR",status+"：检查模型 ID、路径、权限或请求参数")
+                    if "text/event-stream" not in response.headers.get("content-type", ""):
+                        raise GatewayError("PROVIDER_ERROR",status+"：未返回 SSE 流式响应")
                     data = []
                     event_size = 0
                     async for line in response.aiter_lines():
@@ -231,6 +243,8 @@ class OpenAICompatible:
                 yield ModelEvent("usage", usage=usage)
             yield ModelEvent("finish")
         except httpx.TimeoutException:
-            raise GatewayError("NETWORK_TIMEOUT") from None
-        except (httpx.HTTPError, ValueError, TypeError, AttributeError, KeyError):
-            raise GatewayError("PROVIDER_ERROR") from None
+            raise GatewayError("NETWORK_TIMEOUT","连接或响应超时") from None
+        except httpx.HTTPError:
+            raise GatewayError("PROVIDER_ERROR","网络连接失败，请检查服务、端口及 TLS") from None
+        except (ValueError, TypeError, AttributeError, KeyError):
+            raise GatewayError("PROVIDER_ERROR","SSE 响应格式不兼容") from None

@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "name": "同工位一次拍照",
+  "groups": [
+    {
+      "name": "PLC-T1",
+      "host": "127.0.0.1",
+      "port": 50010,
+      "connections": 1,
+      "autoReconnect": true,
+      "enabled": true,
+      "protocol": {
+        "format": "text",
+        "templates": [
+          "T1,1,{barcode}",
+          "T1,1,Data_Get"
+        ],
+        "frameTail": "none",
+        "customTail": ""
+      },
+      "send": {
+        "mode": "lockstep",
+        "intervalMs": 1000,
+        "randomMinMs": 200,
+        "randomMaxMs": 1500,
+        "burstCount": 5,
+        "burstEveryMs": 2000,
+        "totalSend": 6,
+        "startDelayMs": 0
+      },
+      "framing": {
+        "splitChunks": 1,
+        "splitDelayMs": 0,
+        "coalesceN": 1
+      },
+      "response": {
+        "timeoutMs": 10000
+      }
+    },
+    {
+      "name": "PLC-T2",
+      "host": "127.0.0.1",
+      "port": 50012,
+      "connections": 1,
+      "autoReconnect": true,
+      "enabled": true,
+      "protocol": {
+        "format": "text",
+        "templates": [
+          "T2,1,{barcode}",
+          "T2,1,Data_Get"
+        ],
+        "frameTail": "none",
+        "customTail": ""
+      },
+      "send": {
+        "mode": "lockstep",
+        "intervalMs": 1000,
+        "randomMinMs": 200,
+        "randomMaxMs": 1500,
+        "burstCount": 5,
+        "burstEveryMs": 2000,
+        "totalSend": 6,
+        "startDelayMs": 0
+      },
+      "framing": {
+        "splitChunks": 1,
+        "splitDelayMs": 0,
+        "coalesceN": 1
+      },
+      "response": {
+        "timeoutMs": 10000
+      }
+    }
+  ]
+}

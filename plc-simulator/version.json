@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "product": "plc-simulator",
+  "displayName": "PLC TCP 并发模拟器",
+  "version": "2026.11.20.1",
+  "packageRoot": "dist/plc-simulator",
+  "include": [
+    "plc_simulator",
+    "scenarios",
+    "run_gui.bat",
+    "run_cli.bat",
+    "_find_python.bat",
+    "requirements.txt",
+    "README.md",
+    "离线使用说明.md"
+  ],
+  "exclude": [
+    "result.csv"
+  ]
+}

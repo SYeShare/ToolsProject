@@ -2,7 +2,9 @@
 
 状态：草案 v0.1 | CL-001 | 2026-11-26。字段为拟定稳定英文 key。业务时间 UTC ISO8601，显示按用户时区。ID 使用 UUID 字符串。所有表默认单本地 owner，仍保留 owner_id 作为授权边界。
 
-## 1. SQLite schema（设计草案，当前实现 v11）
+## 1. SQLite schema（设计草案，当前实现 v12）
+
+v0.5.1 新增 lan_settings(owner_id,urls_json,revision)、model_prices(model_id,target_json,price_json,revision,updated_at)、money_budgets(currency,daily_nanos,monthly_nanos,revision)、billing_entries(usage_id,price_json,currency,reserved_nanos,cost_nanos,cached_tokens,source)。GET/PATCH /lan-settings（urls,expected_revision,confirm）；GET/PATCH /models/{mid}/price（price含currency,input_mills,output_mills,cache_mills；expected_revision,model_revision）；POST /models/{mid}/price/backfill（版本、confirm、preview_token）；GET/PATCH /money-budgets[/{currency}]；GET /billing/report?period=today|month|all&dimension=date|model|character|supplier，GET /billing/export?period=... 返回csv。整数nanos为权威本地估算金额，usage.estimated_cost为兼容字段，实际cost仍null。turn_metrics新增estimated_cost/currency/cached_tokens，/usage新增estimated_costs。v11→v12备份；详见 billing_design.md。
 
 v0.5.0 无 schema 变更：正常完成的聊天/主动 turn.model_snapshot_json 增加可空 elapsed_ms（单调时钟，非排队）；run_view.turn_metrics 与消息 model_source 返回 turn_index、character_name、provider、model_label、model_name、base_url、status、elapsed_ms、input_tokens/output_tokens（仅 reported，否则 null）、usage_status。SSE提交消息和历史分页使用同一安全投影，不回传完整模型快照/密钥。旧回复通过历史快照还原模型，旧耗时未知。发布备份与恢复不新增业务表。
 

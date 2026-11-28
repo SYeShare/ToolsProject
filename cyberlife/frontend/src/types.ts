@@ -1,12 +1,12 @@
 export type CharacterDraft = {name:string; persona:string; style:string; background:string; boundaries:string; model_profile_id:string; enabled:boolean}
 export type Character = Omit<CharacterDraft,'enabled'> & { id:string; enabled:boolean|number; revision:number; archived_at:string|null; color?:string }
 export type Conversation = {id:string; title:string; kind:'private'|'group'; member_ids:string[];revision?:number}
-export type TurnMetrics={turn_index:number;character_name:string;provider:string;model_label:string;model_name:string;base_url:string;status:string;elapsed_ms:number|null;input_tokens:number|null;output_tokens:number|null;usage_status:string|null}
+export type TurnMetrics={turn_index:number;character_name:string;provider:string;model_label:string;model_name:string;base_url:string;status:string;elapsed_ms:number|null;input_tokens:number|null;output_tokens:number|null;usage_status:string|null;estimated_cost?:string|null;currency?:string|null;cached_tokens?:number|null}
 export type Message = {id:string; seq:number; sender_kind:'user'|'character'|'system'; character_id:string|null; display_name_snapshot:string; content:string; created_at:string; run_id?:string|null;turn_index?:number|null;model_source?:TurnMetrics}
 export type RunStatus = 'queued'|'running'|'cancel_requested'|'completed'|'cancelled'|'failed'|'interrupted'
 export type Run = {id:string; conversation_id:string; status:RunStatus; max_turns:number; current_turn:number; error_code:string|null; last_seq?:number; trigger_message_id?:string;current_character_id?:string|null;completed_turns?:number;context_memory_count?:number;context_relation_included?:boolean;group_memory_deliveries?:number;proactive?:boolean;turn_metrics?:TurnMetrics[];used_contexts?:{turn_index:number;character_name:string;text:string;local_memories:string[]}[]}
 export type ConversationDetail = Conversation & {latest_run:Run|null}
-export type Usage = {daily_reserved:number; monthly_reserved:number; daily_limit:number; monthly_limit:number; unit:string; cost:number|null;input_tokens?:number;output_tokens?:number;reported_count?:number}
+export type Usage = {daily_reserved:number; monthly_reserved:number; daily_limit:number; monthly_limit:number; unit:string; cost:number|null;input_tokens?:number;output_tokens?:number;reported_count?:number;estimated_costs?:CostGroup[]}
 export type Page<T,C=string> = {items:T[];next_cursor:C|null}
 export type Accepted = {message_id:string;run_id:string;status:RunStatus;max_turns?:number}
 export type StreamEvent = {name:string;run_id:string;seq:number;delta?:string;character_id?:string;status?:RunStatus;error_code?:string|null;turn_index?:number;message?:Message}
@@ -20,3 +20,4 @@ export type GroupPreview={approval_token:string;requires_confirmation:boolean;ex
 export type ContextPreview={context_approval:string;context_text:string;memory_count:number;relation_included:boolean;base_url:string;model_name:string;model_id:string;model_revision:number}
 export type MemoryMode='off'|'confirm'|'auto'
 export type MemoryPolicy={mode:MemoryMode;revision:number;valid:boolean;configured:boolean}
+export type CostGroup={key:string[];currency:string;known:number;unknown:number;cost:string|null;reserved:string;input_tokens:number;output_tokens:number}

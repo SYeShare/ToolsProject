@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from .storage import Store, uid, now
 
-SCHEMA=11
+SCHEMA=12
 
 def sidecars(path):
     return any(Path(str(path)+suffix).exists() for suffix in ("-wal","-shm","-journal"))
@@ -41,6 +41,10 @@ def daily_backup(db,root):
     folder=root/"backups"
     folder.mkdir(parents=True,exist_ok=True)
     target=folder/("daily-"+datetime.now(timezone.utc).strftime("%Y-%m-%d")+".sqlite3")
+    if target.exists():
+        with closing(sqlite3.connect(target.as_uri()+"?mode=ro&immutable=1",uri=True)) as prior:
+            if prior.execute("PRAGMA user_version").fetchone()[0]!=SCHEMA:
+                target=folder/("daily-v"+str(SCHEMA)+"-"+datetime.now(timezone.utc).strftime("%Y-%m-%d")+".sqlite3")
     if not target.exists():
         copy_db(db.conn,target)
     return target
@@ -77,6 +81,8 @@ def restore_database(root,source):
             # A restored database must not replay old external authorizations.
             with db.tx():
                 db.execute("UPDATE scheduler_state SET paused=1 WHERE id=1")
+                db.execute("UPDATE model_profiles SET enabled=0,revision=revision+1 WHERE base_url LIKE 'http://%' OR base_url LIKE 'https://10.%' OR base_url LIKE 'https://172.%' OR base_url LIKE 'https://192.168.%'")
+                db.execute("UPDATE lan_settings SET urls_json='[]',revision=revision+1")
                 db.execute("UPDATE scheduled_jobs SET enabled=0,next_due_at=NULL,approval_json=NULL,revision=revision+1")
                 db.execute("UPDATE channels SET enabled=0,revision=revision+1,updated_at=?",(now(),))
                 db.execute("UPDATE conversation_memory_policies SET mode='confirm',grant_json=NULL,revision=revision+1,updated_at=? WHERE mode='auto'",(now(),))

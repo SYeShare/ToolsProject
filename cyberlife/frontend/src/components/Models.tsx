@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react'
 import {Box,Plus,Edit3} from 'lucide-react'
 import type {ModelProfile,ModelDraft} from '../types'
 import {api,errorText} from '../api/client'
+import {LanSettings,PriceEditor} from './Billing'
 const defaults:ModelDraft={label:'',model_name:'',base_url:'https://api.example.com/v1',secret_ref:'CYBERLIFE_API_KEY_DEFAULT',context_tokens:32768,temperature:0.7,max_output_tokens:1024,enabled:false,include_usage:true}
 type Preset={id:string;label:string;base_url:string;secret_ref:string;include_usage:boolean}
 type Presets={items:Preset[];trusted_lan_base_urls:string[];local_encryption:boolean}
@@ -16,6 +17,8 @@ export function Models({models,onChange}:{models:ModelProfile[];onChange:(m:Mode
   const [presets,setPresets]=useState<Presets|null>(null)
   const [credential,setCredential]=useState<ModelProfile|null>(null)
   const [key,setKey]=useState('')
+  const [pricing,setPricing]=useState<ModelProfile|null>(null)
+  async function refreshLan(){const [p,m]=await Promise.all([api<Presets>('/model-presets'),api<{items:ModelProfile[]}>('/models')]);setPresets(p);m.items.forEach(onChange)}
   const pending=useRef(false)
   useEffect(()=>{const c=new AbortController();void api<Presets>('/model-presets',{signal:c.signal}).then(setPresets).catch(e=>{if(!c.signal.aborted)setError(errorText(e))});return()=>c.abort()},[])
   function template(id:string){
@@ -55,7 +58,7 @@ export function Models({models,onChange}:{models:ModelProfile[];onChange:(m:Mode
   }
   function usePicked(){if(!probe||!picked)return;const m=models.find(x=>x.id===probe.model.id);if(!m||m.revision!==probe.model.revision){setError('模型配置已变化，请重新获取列表');setProbe(null);return}edit(m);setDraft(d=>({...d,model_name:picked}))}
   return <section className="detail-card model-manager"><h2><Box size={20}/>模型管理</h2><p className="muted">默认 Mock。新增配置先停用；外部模型发送前会显示授权提示。支持公网 HTTPS OpenAI 兼容文本接口及精确配置的可信局域网接口。</p>
-    <div className="model-list">{models.map(m=><article className="model-row" key={m.id}><div><strong>{m.label}</strong><p>{m.model_name} · {m.provider==='mock'?'离线 Mock':m.enabled?'已启用':'已停用'}</p>{m.base_url&&<><p className="muted">{m.base_url}</p><p className="muted">{credentialLabels[m.credential_status??'none']} · {m.include_usage?'请求流式用量':'兼容模式（不请求流式用量）'}</p></>}</div>{m.provider!=='mock'&&<div className="role-actions"><button className="secondary" disabled={busy} onClick={()=>edit(m)}><Edit3 size={15}/>编辑</button><button className="secondary" disabled={busy} onClick={()=>void check(m)}>连接测试 / 模型列表</button><button className="secondary" disabled={busy||!presets?.local_encryption} onClick={()=>{setCredential(m);setKey('');setError('')}}>设置密钥</button>{(m.secret_source==='dpapi'||m.secret_ref)&&<button className="secondary" disabled={busy} onClick={()=>void changeKey(m,true)}>清除密钥配置</button>}</div>}</article>)}</div>
+    <LanSettings onChange={refreshLan}/><div className="model-list">{models.map(m=><article className="model-row" key={m.id}><div><strong>{m.label}</strong><p>{m.model_name} · {m.provider==='mock'?'离线 Mock':m.enabled?'已启用':'已停用'}</p>{m.base_url&&<><p className="muted">{m.base_url}</p><p className="muted">{credentialLabels[m.credential_status??'none']} · {m.include_usage?'请求流式用量':'兼容模式（不请求流式用量）'}</p></>}</div>{m.provider!=='mock'&&<div className="role-actions"><button className="secondary" disabled={busy} onClick={()=>edit(m)}><Edit3 size={15}/>编辑</button><button className="secondary" disabled={busy} onClick={()=>setPricing(m)}>计费配置</button><button className="secondary" disabled={busy} onClick={()=>void check(m)}>连接测试 / 模型列表</button><button className="secondary" disabled={busy||!presets?.local_encryption} onClick={()=>{setCredential(m);setKey('');setError('')}}>设置密钥</button>{(m.secret_source==='dpapi'||m.secret_ref)&&<button className="secondary" disabled={busy} onClick={()=>void changeKey(m,true)}>清除密钥配置</button>}</div>}</article>)}</div>
     {editing===undefined&&!credential&&error&&<p className="chat-error" role="alert">{error}</p>}
     {probe&&<div className="probe-results"><strong>{probe.model.label} · 列表请求成功</strong><p>{probe.found?'列表包含已配置的模型。':'返回的列表中未找到已配置的模型。'} 不代表聊天接口已通过验证。</p><select aria-label="返回的模型列表" size={Math.min(6,Math.max(2,probe.ids.length))} value={picked} onChange={e=>setPicked(e.target.value)}>{probe.ids.map(id=><option key={id}>{id}</option>)}</select><button className="secondary" disabled={busy||!picked} onClick={usePicked}>使用选中模型</button></div>}
     <button className="primary" disabled={busy} onClick={()=>edit(null)}><Plus size={16}/>添加模型</button>
@@ -70,10 +73,11 @@ export function Models({models,onChange}:{models:ModelProfile[];onChange:(m:Mode
       <label>最大输出 Token<input required type="number" min={128} max={2048} value={draft.max_output_tokens} onChange={e=>setDraft({...draft,max_output_tokens:e.target.valueAsNumber})}/></label>
       {editing?<label className="check-label"><input type="checkbox" checked={draft.enabled} onChange={e=>setDraft({...draft,enabled:e.target.checked})}/>启用（发送时仍需授权）</label>:<p className="muted">新增后请编辑确认启用。保存不发送任何请求。</p>}
       <label className="check-label"><input type="checkbox" checked={draft.include_usage} disabled={busy} onChange={e=>setDraft({...draft,include_usage:e.target.checked})}/>请求流式用量（不兼容时关闭，不自动重试）</label>
-      <p className="muted">局域网仅允许 config.toml 中 gateway.trusted_lan_base_urls 的精确地址。HTTP 会明文传输密钥和消息；地址修改需重新授权。</p>
+      <p className="muted">局域网仅允许上方可信白名单的精确地址。HTTP 会明文传输密钥和消息；地址修改需重新授权。</p>
       {error&&<p className="chat-error" role="alert">{error}</p>}
       <div className="modal-actions"><button type="button" disabled={busy} onClick={()=>setEditing(undefined)}>取消</button><button className="primary" disabled={busy}>保存</button></div>
     </form></div>}
+    {pricing&&<PriceEditor model={pricing} onClose={()=>setPricing(null)}/>}
     {credential&&<div className="modal-backdrop"><form className="modal" onSubmit={e=>{e.preventDefault();void changeKey(credential)}}><h2>设置 API Key</h2><p className="muted">{credential.label} · {credential.base_url}</p><p>仅 Windows 当前用户可解密。保存后停用模型，需重新启用；不会发送网络请求。现有密钥不会回显。</p><label>API Key<input aria-label="API Key" type="password" autoComplete="off" required maxLength={8192} value={key} onChange={e=>setKey(e.target.value)}/></label>{error&&<p role="alert" className="chat-error">{error}</p>}<div className="modal-actions"><button type="button" disabled={busy} onClick={()=>{setKey('');setCredential(null);setError('')}}>取消</button><button className="primary" disabled={busy||!key}>加密保存</button></div></form></div>}
   </section>
 }

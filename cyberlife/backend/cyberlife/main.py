@@ -243,6 +243,37 @@ class ModelDraft(StrictModel):
         return self
 
 
+class LanDraft(StrictModel):
+    urls: list[Annotated[str,Field(min_length=1,max_length=512)]]=Field(max_length=16)
+    expected_revision: int=Field(ge=0,strict=True)
+    confirm: Literal[True]
+
+Currency=Literal["CNY","USD","JPY","EUR","HKD"]
+Rate=Annotated[int,Field(ge=0,le=100000000,strict=True)]
+MoneyLimit=Annotated[int,Field(ge=0,le=1000000000000000,strict=True)]
+
+class PriceDraft(StrictModel):
+    currency: Currency
+    input_mills: Rate
+    output_mills: Rate
+    cache_mills: Rate | None=None
+
+class PricePatch(StrictModel):
+    expected_revision: int=Field(ge=0,strict=True)
+    model_revision: int=Field(ge=1,strict=True)
+    price: PriceDraft | None
+
+class MoneyBudgetPatch(StrictModel):
+    expected_revision: int=Field(ge=0,strict=True)
+    daily_nanos: MoneyLimit | None
+    monthly_nanos: MoneyLimit | None
+
+class BackfillDraft(StrictModel):
+    expected_revision: int=Field(ge=1,strict=True)
+    model_revision: int=Field(ge=1,strict=True)
+    confirm: bool=False
+    preview_token: str | None=Field(default=None,pattern="^[0-9a-f]{64}$")
+
 class ModelPatch(StrictModel):
     expected_revision: int=Field(ge=1)
     config: ModelDraft
@@ -363,7 +394,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/health")
     async def health(request:Request):
-        return {"version":__version__,"readiness":"ready","db_schema":11,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
+        return {"version":__version__,"readiness":"ready","db_schema":12,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
 
     @app.get(prefix+"/session")
     async def session(request:Request):
@@ -508,7 +539,43 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/model-presets")
     async def model_presets(svc:Auth):
-        return {"items":PRESETS,"trusted_lan_base_urls":svc.settings.trusted_lan_base_urls,"local_encryption":__import__("os").name=="nt"}
+        return {"items":PRESETS,"trusted_lan_base_urls":svc.gateway.lan_urls,"local_encryption":__import__("os").name=="nt"}
+
+    @app.get(prefix+"/lan-settings")
+    async def lan_settings(svc:Auth):
+        return svc.billing.lan()
+
+    @app.patch(prefix+"/lan-settings")
+    async def set_lan_settings(body:LanDraft,svc:Auth):
+        return svc.billing.save_lan(body.urls,body.expected_revision)
+
+    @app.get(prefix+"/models/{mid}/price")
+    async def model_price(mid:UUID,svc:Auth):
+        return svc.billing.price(str(mid))
+
+    @app.patch(prefix+"/models/{mid}/price")
+    async def set_model_price(mid:UUID,body:PricePatch,svc:Auth):
+        return svc.billing.save_price(str(mid),body.model_revision,body.expected_revision,body.price.model_dump() if body.price else None)
+
+    @app.post(prefix+"/models/{mid}/price/backfill")
+    async def backfill_price(mid:UUID,body:BackfillDraft,svc:Auth):
+        return svc.billing.backfill(str(mid),body.expected_revision,body.model_revision,body.confirm,body.preview_token)
+
+    @app.get(prefix+"/money-budgets")
+    async def money_budgets(svc:Auth):
+        return svc.billing.budgets()
+
+    @app.patch(prefix+"/money-budgets/{currency}")
+    async def set_money_budget(currency:Currency,body:MoneyBudgetPatch,svc:Auth):
+        return svc.billing.set_budget(currency,body.expected_revision,body.daily_nanos,body.monthly_nanos)
+
+    @app.get(prefix+"/billing/report")
+    async def billing_report(svc:Auth,period:Literal["today","month","all"]="month",dimension:Literal["date","model","character","supplier"]="model"):
+        return svc.billing.report(period,dimension)
+
+    @app.get(prefix+"/billing/export")
+    async def billing_export(svc:Auth,period:Literal["today","month","all"]="month"):
+        return {"csv":svc.billing.export_csv(period)}
 
     @app.post(prefix+"/models",status_code=201)
     async def add_model(body:ModelDraft,svc:Auth):
@@ -736,7 +803,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
         def total(prefix):
             return svc.db.one("SELECT COALESCE(SUM(reserved_tokens),0) AS n FROM usage WHERE created_at LIKE ?",(prefix+"%",))["n"]
         actual=svc.db.one("SELECT COALESCE(SUM(input_tokens),0) AS input_tokens, COALESCE(SUM(output_tokens),0) AS output_tokens, COUNT(*) AS reported_count FROM usage WHERE status='reported' AND created_at LIKE ?",(stamp[:10]+"%",))
-        return {"daily_reserved":total(stamp[:10]),"monthly_reserved":total(stamp[:7]),"daily_limit":svc.settings.daily_token_limit,"monthly_limit":svc.settings.monthly_token_limit,"unit":"mixed_estimate_and_reported" if svc.db.one("SELECT 1 FROM model_profiles WHERE provider='openai_compatible' LIMIT 1") else "mock_utf8_estimate","cost":None,**actual}
+        return {"daily_reserved":total(stamp[:10]),"monthly_reserved":total(stamp[:7]),"daily_limit":svc.settings.daily_token_limit,"monthly_limit":svc.settings.monthly_token_limit,"unit":"mixed_estimate_and_reported" if svc.db.one("SELECT 1 FROM model_profiles WHERE provider='openai_compatible' LIMIT 1") else "mock_utf8_estimate","cost":None,"estimated_costs":svc.billing.summarize(svc.billing.rows("today")),**actual}
 
     if ui_dir is not None:
         ui = Path(ui_dir).resolve()

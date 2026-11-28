@@ -17,7 +17,7 @@ class ModelRequest:
 class ModelEvent:
     kind: str
     delta: str = ""
-    usage: tuple[int, int] | None = None
+    usage: tuple[int, int] | tuple[int, int, int] | None = None
 
 
 class Provider(Protocol):

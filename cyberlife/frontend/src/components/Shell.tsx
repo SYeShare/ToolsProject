@@ -8,7 +8,7 @@ const dateTime=new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'2-digit',d
 
 export const number=(n:number)=>n.toLocaleString('zh-CN')
 export const percentage=(used:number,limit:number)=>limit>0?Math.max(0,Math.min(100,Math.round(used/limit*100))):0
-export const navItems=[{id:'roles',label:'角色库',Icon:Users},{id:'memory',label:'记忆',Icon:Layers},{id:'social',label:'关系与日记',Icon:MessageCircle},{id:'tasks',label:'任务',Icon:ListTodo},{id:'channels',label:'渠道',Icon:Link2},{id:'review',label:'审核中心',Icon:ShieldCheck},{id:'settings',label:'系统设置',Icon:Settings}] as const
+export const navItems=[{id:'roles',label:'角色库',Icon:Users},{id:'memory',label:'记忆',Icon:Layers},{id:'social',label:'关系与日记',Icon:MessageCircle},{id:'tasks',label:'任务',Icon:ListTodo},{id:'channels',label:'渠道',Icon:Link2},{id:'review',label:'审核中心',Icon:ShieldCheck},{id:'billing',label:'用量与费用',Icon:Database},{id:'settings',label:'系统设置',Icon:Settings}] as const
 export function Avatar({role,name,size='normal'}:{role?:Character;name?:string;size?:'small'|'normal'|'large'}){
   const label=name??role?.name??'我'
   const color=role?.color??'#8a83df'

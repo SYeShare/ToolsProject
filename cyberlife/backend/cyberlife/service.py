@@ -29,7 +29,9 @@ class ChatService:
         self.db, self.settings = store,settings
         self.provider = provider or MockProvider()
         self.gateway = gateway or OpenAICompatible()
-        self.gateway.lan_urls=settings.trusted_lan_base_urls
+        from .billing import Billing
+        self.billing=Billing(self)
+        self.gateway.lan_urls=tuple(self.billing.lan()["urls"])
         self.gateway.resolve_secret=self.resolve_secret
         self.probe_lock = asyncio.Lock()
         self.slots = asyncio.Semaphore(settings.max_parallel_runs)
@@ -56,8 +58,9 @@ class ChatService:
     def turn_metrics(self,t):
         snap=json.loads(t["model_snapshot_json"])
         model=snap["model"]
-        usage=self.db.one("SELECT input_tokens,output_tokens,status FROM usage WHERE turn_id=? ORDER BY attempt_no DESC LIMIT 1",(t["id"],))
-        return {"turn_index":t["turn_index"],"character_name":snap["character"]["name"],"provider":model["provider"],"model_label":model["label"],"model_name":model["model_name"],"base_url":model.get("base_url",""),"status":t["status"],"elapsed_ms":snap.get("elapsed_ms"),"input_tokens":usage["input_tokens"] if usage and usage["status"]=="reported" else None,"output_tokens":usage["output_tokens"] if usage and usage["status"]=="reported" else None,"usage_status":usage["status"] if usage else None}
+        from .billing import money
+        usage=self.db.one("SELECT u.input_tokens,u.output_tokens,u.status,b.cost_nanos,b.currency,b.cached_tokens FROM usage u LEFT JOIN billing_entries b ON b.usage_id=u.id WHERE u.turn_id=? ORDER BY u.attempt_no DESC LIMIT 1",(t["id"],))
+        return {"turn_index":t["turn_index"],"character_name":snap["character"]["name"],"provider":model["provider"],"model_label":model["label"],"model_name":model["model_name"],"base_url":model.get("base_url",""),"status":t["status"],"elapsed_ms":snap.get("elapsed_ms"),"input_tokens":usage["input_tokens"] if usage and usage["status"]=="reported" else None,"output_tokens":usage["output_tokens"] if usage and usage["status"]=="reported" else None,"usage_status":usage["status"] if usage else None,"estimated_cost":money(usage["cost_nanos"]) if usage else None,"currency":usage["currency"] if usage else None,"cached_tokens":usage["cached_tokens"] if usage else None}
 
     def message_view(self,row):
         row=dict(row)
@@ -114,9 +117,9 @@ class ChatService:
 
     def verify_endpoint(self,url):
         try:
-            return allowed_url(url,self.settings.trusted_lan_base_urls)
+            return allowed_url(url,self.gateway.lan_urls)
         except GatewayError:
-            raise Problem("ENDPOINT_BLOCKED","地址不在允许范围内。局域网需先配置精确 Base URL 白名单并重启。",400) from None
+            raise Problem("ENDPOINT_BLOCKED","地址不在允许范围内。局域网需先在系统设置配置精确 Base URL 白名单。",400) from None
 
     def resolve_secret(self,model):
         current=self.model(model["id"])
@@ -173,6 +176,8 @@ class ChatService:
                 raise Problem("INVALID_ARGUMENT","请先清除本机加密密钥，再修改接口地址或环境变量")
             self.db.execute("UPDATE model_profiles SET label=?,model_name=?,context_tokens=?,temperature=?,max_output_tokens=?,enabled=?,base_url=?,secret_ref=?,include_usage=?,revision=revision+1 WHERE id=?",
                 tuple(draft[k] for k in ("label","model_name","context_tokens","temperature","max_output_tokens","enabled","base_url","secret_ref","include_usage"))+(mid,))
+            if old["base_url"]!=draft["base_url"] or old["model_name"]!=draft["model_name"]:
+                self.db.execute("UPDATE model_prices SET price_json='null',revision=revision+1,updated_at=? WHERE model_id=?",(now(),mid))
         return self.model_view(self.model(mid))
 
     def create_character(self, draft):
@@ -775,7 +780,7 @@ class ChatService:
             self.db.execute("UPDATE draft_jobs SET outcome=?,result_id=? WHERE run_id=?",(outcome,result["id"] if result else None,rid))
             self.db.execute("UPDATE turns SET status='completed' WHERE id=?",(turn["id"],))
             if usage is not None:
-                self.db.execute("UPDATE usage SET status='reported',input_tokens=?,output_tokens=?,reserved_tokens=? WHERE turn_id=?",(usage[0],usage[1],sum(usage),turn["id"]))
+                self.billing.settle(turn["id"],usage)
             else:
                 self.db.execute("UPDATE usage SET status='unknown' WHERE turn_id=?",(turn["id"],))
             self.finish(rid,"completed")
@@ -983,7 +988,9 @@ class ChatService:
             consumed=self.db.one("SELECT COALESCE(SUM(reserved_tokens),0) AS n FROM usage WHERE created_at LIKE ?",(prefix+"%",))["n"]
             if consumed+amount>limit:
                 raise Problem("BUDGET_EXCEEDED","本地 token 预算不足",429)
-        self.db.execute("INSERT INTO usage VALUES(?,?,?,?,?,?,?,?,?,?)",(uid(),turn,1,None,None,None,None,"reserved",amount,stamp))
+        usage_id=uid()
+        self.db.execute("INSERT INTO usage VALUES(?,?,?,?,?,?,?,?,?,?)",(usage_id,turn,1,None,None,None,None,"reserved",amount,stamp))
+        self.billing.reserve(usage_id,turn,amount,stamp)
 
     async def worker(self,rid):
         acquired=False
@@ -1134,7 +1141,7 @@ class ChatService:
                     if model["provider"]=="mock":
                         self.db.execute("UPDATE usage SET status='mock_estimate' WHERE turn_id=?",(turn["id"],))
                     elif usage is not None:
-                        self.db.execute("UPDATE usage SET status='reported',input_tokens=?,output_tokens=?,reserved_tokens=? WHERE turn_id=?",(usage[0],usage[1],sum(usage),turn["id"]))
+                        self.billing.settle(turn["id"],usage)
                     else:
                         self.db.execute("UPDATE usage SET status='unknown' WHERE turn_id=?",(turn["id"],))
                     message=self.db.one("SELECT * FROM messages WHERE id=?",(mid,))

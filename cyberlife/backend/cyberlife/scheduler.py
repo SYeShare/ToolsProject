@@ -349,7 +349,7 @@ async def execute_proactive(svc,entry):
             if model["provider"]=="mock":
                 db.execute("UPDATE usage SET status='mock_estimate' WHERE turn_id=?",(turn["id"],))
             elif usage is not None:
-                db.execute("UPDATE usage SET status='reported',input_tokens=?,output_tokens=?,reserved_tokens=? WHERE turn_id=?",(usage[0],usage[1],sum(usage),turn["id"]))
+                svc.billing.settle(turn["id"],usage)
             else:
                 db.execute("UPDATE usage SET status='unknown' WHERE turn_id=?",(turn["id"],))
             msg=db.one("SELECT * FROM messages WHERE id=?",(mid,))

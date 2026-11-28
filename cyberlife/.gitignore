@@ -27,6 +27,7 @@
 /frontend/dist-v10-channels/
 /frontend/dist-v11-memory-policy/
 /frontend/dist-v11-portable/
+/frontend/dist-v12-billing/
 /releases/
 instance.identity
 instance.lock

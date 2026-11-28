@@ -199,7 +199,16 @@ class OpenAICompatible:
                         if isinstance(u, dict):
                             a, b = u.get("prompt_tokens"), u.get("completion_tokens")
                             if type(a) is int and type(b) is int and 0 <= a <= 10**9 and 0 <= b <= 10**9:
-                                usage = (a, b)
+                                cached=None
+                                details=u.get("prompt_tokens_details")
+                                if isinstance(details,dict):
+                                    c=details.get("cached_tokens")
+                                    if type(c) is int and 0<=c<=a:
+                                        cached=c
+                                hit,miss=u.get("prompt_cache_hit_tokens"),u.get("prompt_cache_miss_tokens")
+                                if type(hit) is int and type(miss) is int and 0<=hit<=a and 0<=miss<=a and hit+miss==a:
+                                    cached=hit if cached is None or cached==hit else None
+                                usage = (a, b) if cached is None else (a,b,cached)
                         choices = obj.get("choices", [])
                         if not isinstance(choices, list) or len(choices) > 1:
                             raise GatewayError("PROVIDER_ERROR")

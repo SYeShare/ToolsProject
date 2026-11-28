@@ -1,0 +1,7 @@
+# 本机解释器路径与个人训练数据
+/python_exe.txt
+/config.json
+/exports/
+*.xlsx
+*.xlsm
+*.xls

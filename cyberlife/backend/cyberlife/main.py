@@ -279,6 +279,18 @@ class ModelPatch(StrictModel):
     config: ModelDraft
 
 
+class AutoInfoPolicy(StrictModel):
+    mode: Literal["off","confirm","auto"]
+    expected_revision: int=Field(ge=0,strict=True)
+    confirm: Literal[True]
+
+class AutoInfoPlan(StrictModel):
+    text: str=Field(min_length=1,max_length=8000)
+
+class AutoInfoExecute(AutoInfoPlan):
+    approval_token: str=Field(pattern="^[0-9a-f]{64}$")
+    confirm: bool=False
+
 class InfoNetworkPatch(StrictModel):
     mode: Literal["direct","system","manual"]
     proxy: str=Field(default="",max_length=256)
@@ -420,7 +432,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/health")
     async def health(request:Request):
-        return {"version":__version__,"readiness":"ready","db_schema":14,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
+        return {"version":__version__,"readiness":"ready","db_schema":15,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
 
     @app.get(prefix+"/session")
     async def session(request:Request):
@@ -564,6 +576,32 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
         if not hasattr(svc,"info_tools"):
             svc.info_tools=InfoTools(svc,svc.gateway.transport)
         return svc.info_tools
+
+    def auto_info(svc):
+        from .auto_info import AutoInfo
+        if not hasattr(svc,"auto_info"):
+            svc.auto_info=AutoInfo(svc,info(svc))
+        return svc.auto_info
+
+    @app.get(prefix+"/conversations/{cid}/info-policy")
+    async def info_policy(cid:UUID,svc:Auth):
+        return auto_info(svc).policy(str(cid))
+
+    @app.patch(prefix+"/conversations/{cid}/info-policy")
+    async def set_info_policy(cid:UUID,body:AutoInfoPolicy,svc:Auth):
+        return auto_info(svc).save(str(cid),body.mode,body.expected_revision)
+
+    @app.post(prefix+"/conversations/{cid}/info-preview")
+    async def info_preview(cid:UUID,body:AutoInfoPlan,svc:Auth):
+        return auto_info(svc).preview(str(cid),body.text)
+
+    @app.post(prefix+"/conversations/{cid}/info-execute")
+    async def info_execute(cid:UUID,body:AutoInfoExecute,svc:Auth):
+        return await auto_info(svc).execute(str(cid),body.text,body.approval_token,body.confirm)
+
+    @app.get(prefix+"/conversations/{cid}/info-audit")
+    async def info_audit(cid:UUID,svc:Auth):
+        return {"items":auto_info(svc).audit(str(cid))}
 
     @app.get(prefix+"/info/settings")
     async def info_settings(svc:Auth):

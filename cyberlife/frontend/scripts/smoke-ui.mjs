@@ -14,7 +14,7 @@ const edge=process.env.CYBERLIFE_EDGE || [
   join(process.env.ProgramFiles||'C:/Program Files','Microsoft/Edge/Application/msedge.exe')
 ].find(existsSync)
 assert(edge&&existsSync(edge),'Microsoft Edge executable not found')
-assert(existsSync(join(root,'dist-v14-network/index.html')),'Run npm run build first')
+assert(existsSync(join(root,'dist-v15-auto-info/index.html')),'Run npm run build first')
 const profile=await mkdtemp(join(tmpdir(),'cyberlife-ui-'))
 const testHome=local?await mkdtemp(join(tmpdir(),'cyberlife-backend-')):null
 const evidence=join(root,'logs','ui-smoke')
@@ -99,7 +99,7 @@ try{
   await screenshot('desktop-1280x800.png')
   const buildStamp=await evaluate('document.querySelector(".version-date time")?.dateTime')
   assert(buildStamp&&Number.isFinite(Date.parse(buildStamp)))
-  await check('document.querySelector(".version-number")?.textContent==="CyberLife v0.5.3"&&document.querySelector(".version-date")?.textContent.includes("构建时间")','sidebar build version and time')
+  await check('document.querySelector(".version-number")?.textContent==="CyberLife v0.5.4"&&document.querySelector(".version-date")?.textContent.includes("构建时间")','sidebar build version and time')
   await evaluate('(()=>{const e=document.querySelector(".turn-setting select");e.value="1";e.dispatchEvent(new Event("change",{bubbles:true}));return true})()')
   await click('document.querySelector(".mention-button")')
   await click('Array.from(document.querySelectorAll(".mention-menu button")).find(e=>e.textContent==="晚星")')
@@ -163,6 +163,13 @@ try{
     console.log('PASS database history and mock budget')
     await click(button('系统设置'))
     await check('document.querySelector(".model-manager")?.textContent.includes("本地 Mock")','model settings loaded')
+    const fits='(()=>{const p=document.querySelector(".settings-grid").closest(".page");return p.scrollWidth<=p.clientWidth+2&&Array.from(p.querySelectorAll(".settings-grid>.detail-card")).every(c=>c.scrollWidth<=c.clientWidth+2)})()'
+    for(const [w,h] of [[1376,1100],[1280,800],[1000,700],[760,700]]){
+      await size(w,h)
+      await check(fits,'settings layout no horizontal overflow '+w)
+    }
+    await size(1280,800)
+    await screenshot('settings-responsive-1280x800.png')
     await check('!!document.querySelector("[aria-label=联网连接方式]")&&!'+button('保存联网设置')+'?.disabled','network settings loaded')
     await evaluate('window.confirm=()=>true')
     await evaluate('(()=>{const e=document.querySelector("[aria-label=联网连接方式]");e.value="manual";e.dispatchEvent(new Event("change",{bubbles:true}));return true})()')
@@ -232,6 +239,7 @@ try{
     await click('document.querySelector(".session")')
     await check('document.querySelector(".chat-subtitle")?.textContent.includes("外部模型私聊")','external model shown in chat')
     await eventually(()=>evaluate('!!'+button('联网查询')+'&&!'+button('联网查询')+'?.disabled'),'information tools ready')
+    await check('!!document.querySelector("[aria-label=联网策略]")','conversation information policy loaded')
     await click(button('联网查询'))
     await check('!!document.querySelector("[aria-label=联网查询]")&&!!document.querySelector("[aria-label=查询关键词]")','manual information tools dialog')
     await click(button('关闭'))

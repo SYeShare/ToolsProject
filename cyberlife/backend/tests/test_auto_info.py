@@ -1,0 +1,93 @@
+from uuid import uuid4
+import httpx
+from test_gateway import client,configure
+from test_info_network import weather_response
+from cyberlife.auto_info import intent
+from test_provider_compatibility import auth
+
+def test_explicit_intent():
+    assert intent("今天常州天气怎么样？")=={"kind":"weather","query":"常州"}
+    assert intent("常州今天的实时天气")=={"kind":"weather","query":"常州"}
+    assert intent("当前常州市天气")=={"kind":"weather","query":"常州"}
+    assert intent("搜索：公开新闻")=={"kind":"search","query":"公开新闻"}
+    for text in ("我家附近天气","你知道我家地址吗","以前的聊天记录","搜索： https://example.com","明天常州天气怎么样","常州天气预报"):
+        assert intent(text) is None,text
+
+def test_confirm_auto_policy_and_replay(tmp_path):
+    calls=[]
+    def handler(req):
+        calls.append(req)
+        assert "Authorization" not in req.headers
+        if req.url.host=="geocoding-api.open-meteo.com":
+            assert req.url.params["name"]=="常州"
+            return httpx.Response(200,json={"results":[{"name":"常州","admin1":"江苏","country":"中国","latitude":31.81,"longitude":119.97}]})
+        assert req.url.host=="api.open-meteo.com"
+        return weather_response()
+    with client(tmp_path,handler) as c:
+        auth(c)
+        role=c.post("/api/v1/characters",json={"name":"测试"}).json()
+        cid=c.post("/api/v1/conversations",json={"title":"测试","member_ids":[role["id"]]}).json()["id"]
+        path="/api/v1/conversations/"+cid
+        body={"text":"今天常州天气怎么样？"}
+        assert c.post(path+"/info-preview",json=body).json()["plan"] is None and not calls
+        def mode(value,revision):
+            return c.patch(path+"/info-policy",json={"mode":value,"expected_revision":revision,"confirm":True})
+        assert mode("confirm",0).status_code==200
+        p=c.post(path+"/info-preview",json=body).json()
+        def run(p,confirm=False,**extra):
+            return c.post(path+"/info-execute",json={**body,"approval_token":p["approval_token"],"confirm":confirm,**extra})
+        assert run(p).status_code==403 and not calls
+        p=c.post(path+"/info-preview",json=body).json()
+        r=run(p,True)
+        assert r.status_code==200,r.text
+        assert "12°C" in r.json()["text"] and len(calls)==2
+        assert run(p,True).status_code==403
+        assert mode("auto",1).json()["valid"]
+        p=c.post(path+"/info-preview",json=body).json()
+        assert run(p).status_code==200 and len(calls)==3
+        audit=c.get(path+"/info-audit").json()["items"]
+        assert len(audit)==2 and all(a["status"]=="completed" for a in audit)
+        p=c.post(path+"/info-preview",json=body).json()
+        assert c.patch("/api/v1/info/settings",json={"mode":"direct","expected_revision":0,"confirm":True}).status_code==200
+        assert run(p).status_code==403 and len(calls)==3
+        assert not c.get(path+"/info-policy").json()["valid"]
+        assert c.post(path+"/info-preview",json=body).status_code==403
+        assert mode("off",2).status_code==200
+        assert c.post(path+"/info-preview",json=body).json()["plan"] is None
+
+def test_ambiguous_weather_no_second_request(tmp_path):
+    calls=[]
+    def handler(req):
+        calls.append(req)
+        return httpx.Response(200,json={"results":[{"name":"常州","country":"中国","latitude":31.81,"longitude":119.97},{"name":"常州","country":"中国","latitude":30.81,"longitude":119.97}]})
+    with client(tmp_path,handler) as c:
+        auth(c)
+        role=c.post("/api/v1/characters",json={"name":"测试"}).json()
+        cid=c.post("/api/v1/conversations",json={"title":"测试","member_ids":[role["id"]]}).json()["id"]
+        path="/api/v1/conversations/"+cid
+        c.patch(path+"/info-policy",json={"mode":"auto","expected_revision":0,"confirm":True})
+        body={"text":"常州天气"}
+        plan=c.post(path+"/info-preview",json=body).json()
+        r=c.post(path+"/info-execute",json={**body,"approval_token":plan["approval_token"]})
+        assert r.json()["error"]["code"]=="INFO_LOCATION_AMBIGUOUS" and len(calls)==1
+        assert c.get(path+"/info-audit").json()["items"][0]["status"]=="failed"
+
+def test_search_only_explicit_keyword(tmp_path,monkeypatch):
+    monkeypatch.setenv("CYBERLIFE_SEARCH_BRAVE_KEY","fixture")
+    calls=[]
+    def handler(req):
+        calls.append(req)
+        assert req.url.host=="api.search.brave.com" and req.url.params["q"]=="公开新闻"
+        assert req.headers["X-Subscription-Token"]=="fixture"
+        return httpx.Response(200,json={"web":{"results":[{"title":"结果","description":"公开摘要","url":"https://example.com"}]}})
+    with client(tmp_path,handler) as c:
+        auth(c)
+        role=c.post("/api/v1/characters",json={"name":"测试","persona":"private persona"}).json()
+        cid=c.post("/api/v1/conversations",json={"title":"测试","member_ids":[role["id"]]}).json()["id"]
+        path="/api/v1/conversations/"+cid
+        c.patch(path+"/info-policy",json={"mode":"auto","expected_revision":0,"confirm":True})
+        body={"text":"搜索：公开新闻"}
+        plan=c.post(path+"/info-preview",json=body).json()
+        r=c.post(path+"/info-execute",json={**body,"approval_token":plan["approval_token"]})
+        assert r.status_code==200 and "公开摘要" in r.json()["text"] and len(calls)==1
+        assert "private persona" not in str(calls[0].url)

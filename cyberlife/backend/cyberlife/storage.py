@@ -72,7 +72,7 @@ class Store:
                           (MOCK,OWNER,"本地 Mock","mock","mock-v1",32768,0.7,2048,1,1))
                 c.execute("PRAGMA user_version=1")
             version = 1
-        elif version not in (1,2,3,4,5,6,7,8,9,10,11,12,13,14) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
+        elif version not in (1,2,3,4,5,6,7,8,9,10,11,12,13,14,15) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
             raise RuntimeError("Unsupported or changed database schema; migration required")
         migration = """CREATE TABLE model_profiles_v2(id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES owners(id), label TEXT NOT NULL, provider TEXT NOT NULL CHECK(provider IN ('mock','openai_compatible')), model_name TEXT NOT NULL, context_tokens INTEGER NOT NULL, temperature REAL NOT NULL, max_output_tokens INTEGER NOT NULL, enabled INTEGER NOT NULL, revision INTEGER NOT NULL, base_url TEXT NOT NULL DEFAULT '', secret_ref TEXT NOT NULL DEFAULT '')"""
         checksum2 = hashlib.sha256(migration.encode()).hexdigest()
@@ -256,18 +256,36 @@ class Store:
             "INSERT INTO info_network VALUES(1,'direct','',0)"
         )
         checksum14=hashlib.sha256(";".join(migration14).encode()).hexdigest()
-        if version==14:
+        if version>=14:
             if self.one("SELECT checksum FROM schema_migrations WHERE version=14") != {"checksum":checksum14}:
                 raise RuntimeError("Unsupported schema v14 checksum")
+        else:
+            self.backup(13)
+            with self.tx():
+                for sql in migration14:
+                    c.execute(sql)
+                if c.execute("PRAGMA foreign_key_check").fetchone():
+                    raise RuntimeError("Migration foreign key check failed")
+                c.execute("INSERT INTO schema_migrations VALUES(14,?,?)",(now(),checksum14))
+                c.execute("PRAGMA user_version=14")
+        migration15=(
+            "CREATE TABLE info_policies(conversation_id TEXT PRIMARY KEY REFERENCES conversations(id),mode TEXT NOT NULL CHECK(mode IN ('off','confirm','auto')),revision INTEGER NOT NULL,guard TEXT,expires_at TEXT)",
+            "CREATE TABLE info_audit(id TEXT PRIMARY KEY,conversation_id TEXT NOT NULL REFERENCES conversations(id),kind TEXT NOT NULL,query TEXT NOT NULL,status TEXT NOT NULL,source TEXT,elapsed_ms INTEGER,error_code TEXT,created_at TEXT NOT NULL)",
+            "CREATE INDEX info_audit_conv ON info_audit(conversation_id,created_at)"
+        )
+        checksum15=hashlib.sha256(";".join(migration15).encode()).hexdigest()
+        if version==15:
+            if self.one("SELECT checksum FROM schema_migrations WHERE version=15") != {"checksum":checksum15}:
+                raise RuntimeError("Unsupported schema v15 checksum")
             return
-        self.backup(13)
+        self.backup(14)
         with self.tx():
-            for sql in migration14:
+            for sql in migration15:
                 c.execute(sql)
             if c.execute("PRAGMA foreign_key_check").fetchone():
                 raise RuntimeError("Migration foreign key check failed")
-            c.execute("INSERT INTO schema_migrations VALUES(14,?,?)",(now(),checksum14))
-            c.execute("PRAGMA user_version=14")
+            c.execute("INSERT INTO schema_migrations VALUES(15,?,?)",(now(),checksum15))
+            c.execute("PRAGMA user_version=15")
 
     def migrate_v6(self,migration6,checksum6):
         c=self.conn
@@ -374,6 +392,7 @@ class Store:
     def recover(self):
         with self.tx():
             self.execute("UPDATE outbox SET status='unknown',error_code='INTERRUPTED',revision=revision+1,updated_at=? WHERE status='sending'",(now(),))
+            self.execute("UPDATE info_audit SET status='failed',error_code='INTERRUPTED' WHERE status='started'")
             for row in self.all("SELECT id FROM runs WHERE status IN ('queued','running','cancel_requested')"):
                 rid = row["id"]
                 self.execute("UPDATE runs SET status='interrupted',error_code='INTERRUPTED',ended_at=? WHERE id=?", (now(),rid))

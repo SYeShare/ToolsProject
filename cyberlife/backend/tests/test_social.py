@@ -88,7 +88,7 @@ def test_v4_backup_migration(tmp_path):
     target=tmp_path/"new"/"data";target.mkdir(parents=True)
     shutil.copyfile(fixture,target/"cyberlife.sqlite3")
     db=Store(target)
-    assert db.one("PRAGMA user_version")["user_version"]==29
+    assert db.one("PRAGMA user_version")["user_version"]==30
     assert db.all("SELECT * FROM relations")==[]
     assert db.all("SELECT * FROM diaries")==[]
     assert not db.all("PRAGMA foreign_key_check")

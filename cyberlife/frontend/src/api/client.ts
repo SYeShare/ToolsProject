@@ -101,3 +101,14 @@ export async function streamRun(id:string,signal:AbortSignal,onEvent:(event:Stre
     }
   }finally{await reader.cancel().catch(()=>{});reader.releaseLock()}
 }
+
+export async function uploadFileAsset<T>(path:string,body:Blob,signal?:AbortSignal):Promise<T>{
+  if(!token)throw new Error('请先连接本地服务')
+  return checked(await fetch(BASE+path,{method:'POST',body,signal,cache:'no-store',headers:{'X-Session-Token':token,'Content-Type':'application/octet-stream'}})).then(r=>r.json()) as Promise<T>
+}
+export async function downloadFileAsset(path:string,signal?:AbortSignal):Promise<Blob>{
+  if(!token)throw new Error('请先连接本地服务')
+  const res=await checked(await fetch(BASE+path,{signal,cache:'no-store',headers:{'X-Session-Token':token}}))
+  if(res.headers.get('content-type')?.split(';')[0]!=='application/octet-stream')throw new Error('文件响应类型无效')
+  return res.blob()
+}

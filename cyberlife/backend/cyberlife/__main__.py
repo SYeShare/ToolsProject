@@ -15,7 +15,7 @@ def main():
     parser.add_argument("--open-browser", action="store_true", help="Open the browser after successful startup")
     parser.add_argument("--stop", action="store_true", help="Stop a verified managed instance")
     parser.add_argument("--backup-db", action="store_true", help="Backup stopped local database")
-    parser.add_argument("--restore-db", help="Restore a same-schema SQLite backup while stopped")
+    parser.add_argument("--restore-db", help="Restore a same-schema SQLite or file asset ZIP backup while stopped")
     parser.add_argument("--confirm-restore", action="store_true", help="Confirm replacement with pre-restore backup and authorization reset")
     parser.add_argument("--verify-release", action="store_true", help="Verify portable release manifest")
     parser.add_argument("--desktop-state", action="store_true", help="Report verified local desktop service state")
@@ -49,7 +49,7 @@ def main():
         return maintenance(cfg,args.backup_db,args.restore_db,args.confirm_restore)
     if args.stop:
         return stop(cfg)
-    ui = Path(__file__).resolve().parents[2] / "frontend" / "dist-v29-image-governance" if args.ui else None
+    ui = Path(__file__).resolve().parents[2] / "frontend" / "dist-v30-file-assets" if args.ui else None
     app = create_app(cfg, ui_dir=ui, stop_callback=lambda: setattr(server,"should_exit",True))
     url = f"http://127.0.0.1:{cfg.port}/"
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=cfg.port,

@@ -8,7 +8,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from .storage import Store, uid, now
 
-SCHEMA=29
+SCHEMA=30
+from .file_assets import records,check_files,asset_path,verify,publish,inventory,MAX_TOTAL,MAX_OBJECTS
+from .file_backup import create_bundle,extract_bundle
 
 def sidecars(path):
     return any(Path(str(path)+suffix).exists() for suffix in ("-wal","-shm","-journal"))
@@ -20,6 +22,7 @@ def check(db):
         raise RuntimeError("Database foreign key check failed")
     if db.execute("PRAGMA user_version").fetchone()[0]!=SCHEMA:
         raise RuntimeError("Backup schema does not match this release")
+    records(db)
     if db.execute("SELECT id FROM owners WHERE id='local'").fetchone() is None:
         raise RuntimeError("Not a CyberLife database")
     from .voice_engine import validate_clip, MAX_TOTAL_BYTES
@@ -80,6 +83,11 @@ def copy_db(source, target):
 def daily_backup(db,root):
     folder=root/"backups"
     folder.mkdir(parents=True,exist_ok=True)
+    check_files(db.conn,root)
+    if records(db.conn):
+        target=folder/("daily-v"+str(SCHEMA)+"-"+datetime.now(timezone.utc).strftime("%Y-%m-%d")+".zip")
+        if not target.exists():create_bundle(db.conn,root,target,copy_db)
+        return target
     target=folder/("daily-"+datetime.now(timezone.utc).strftime("%Y-%m-%d")+".sqlite3")
     if target.exists():
         with closing(sqlite3.connect(target.as_uri()+"?mode=ro&immutable=1",uri=True)) as prior:
@@ -100,6 +108,8 @@ def backup_database(root,prefix="manual"):
     # opened immutable without creating WAL/SHM sidecars. Never ignore an existing WAL.
     options="?mode=ro" if sidecars(path) else "?mode=ro&immutable=1"
     with closing(sqlite3.connect(path.as_uri()+options,uri=True)) as src:
+        check_files(src,root)
+        if records(src):return create_bundle(src,root,target.with_suffix(".zip"),copy_db)
         return copy_db(src,target)
 
 def restore_database(root,source):
@@ -112,9 +122,17 @@ def restore_database(root,source):
     with TemporaryDirectory(prefix="restore-",dir=path.parent) as name:
         stage=Path(name)
         staged=stage/"cyberlife.sqlite3"
-        with closing(sqlite3.connect(source.as_uri()+"?mode=ro",uri=True)) as src:
-            check(src)
-            copy_db(src,staged)
+        imported=[]
+        bundle=stage/"bundle"
+        if source.suffix.lower()==".zip":
+            snapshot,imported=extract_bundle(source,bundle,check)
+            with closing(sqlite3.connect(snapshot.as_uri()+"?mode=ro&immutable=1",uri=True)) as src:
+                copy_db(src,staged)
+        else:
+            with closing(sqlite3.connect(source.as_uri()+"?mode=ro",uri=True)) as src:
+                check(src)
+                if records(src):raise RuntimeError("File assets require a portable ZIP backup")
+                copy_db(src,staged)
         db=Store(stage)
         try:
             db.recover()
@@ -146,6 +164,19 @@ def restore_database(root,source):
         prior=backup_database(root,"before-restore") if path.exists() else None
         if sidecars(path):
             raise RuntimeError("Database sidecars remain; restore refused")
+        count,total=inventory(root)
+        missing=[]
+        for aid,size,digest in imported:
+            final=asset_path(root,aid)
+            if final.exists() or final.is_symlink():verify(final,size,digest)
+            else:missing.append((aid,size,digest))
+        if count+len(missing)>MAX_OBJECTS or total+sum(n for _,n,_ in missing)>MAX_TOTAL:
+            raise RuntimeError("Insufficient file asset capacity for safe restore; old files retained")
+        for aid,size,digest in missing:
+            publish(root,aid,bundle/"file-assets"/(aid+".bin"),size,digest)
+        # Immutable existing files are never removed. Database switch is last.
+        with closing(sqlite3.connect(staged.as_uri()+"?mode=ro&immutable=1",uri=True)) as dst:
+            check_files(dst,root)
         os.replace(staged,path)
         return prior
 

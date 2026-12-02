@@ -535,6 +535,8 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
                 if existed:
                     from .maintenance import daily_backup
                     daily_backup(db,cfg.data_dir)
+                from .file_assets import check_files
+                check_files(db.conn,cfg.data_dir)
                 db.recover()
                 app.state.chat=ChatService(db,cfg,provider,gateway)
                 app.state.stt_active=False
@@ -595,7 +597,8 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
         raw_stt=request.method=="POST" and re.fullmatch(r"/api/v1/conversations/[0-9a-fA-F-]{36}/stt-transcribe",request.url.path)
         raw_avatar=request.method=="POST" and re.fullmatch(r"/api/v1/characters/[0-9a-fA-F-]{36}/avatar",request.url.path)
         raw_image=request.method=="POST" and request.url.path=="/api/v1/media/images"
-        expected_type="audio/wav" if raw_stt else "image/png" if raw_avatar or raw_image else "application/json"
+        raw_file=request.method=="POST" and request.url.path=="/api/v1/media/files"
+        expected_type="application/octet-stream" if raw_file else "audio/wav" if raw_stt else "image/png" if raw_avatar or raw_image else "application/json"
         if request.method in ("POST","PATCH","DELETE") and request.headers.get("content-type","").split(";")[0].lower()!=expected_type:
             return fail("INVALID_ARGUMENT","请求内容类型不正确",415)
         response=await call_next(request)
@@ -625,7 +628,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/health")
     async def health(request:Request):
-        return {"version":__version__,"readiness":"ready","db_schema":29,"image_resource_policy":True,"comfyui_image_generation":True,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
+        return {"version":__version__,"readiness":"ready","db_schema":30,"local_file_assets":True,"image_resource_policy":True,"comfyui_image_generation":True,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
 
     @app.get(prefix+"/session")
     async def session(request:Request):
@@ -964,6 +967,36 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     @app.post(prefix+"/media/image-generation/jobs/{jid}/discard")
     async def image_generation_discard(jid:UUID,body:TTSDelete,svc:Auth):
         return ImageGeneration(svc).discard(str(jid))
+
+    @app.get(prefix+"/media/files")
+    async def file_list(svc:Auth):
+        from .file_assets import Files
+        return Files(svc).listing()
+
+    @app.post(prefix+"/media/files")
+    async def file_import(request:Request,svc:Auth,name:str=Query(min_length=1,max_length=160)):
+        from .file_assets import Files,MAX_FILE,safe_name
+        Media(svc).check()
+        if not safe_name(name):raise Problem("INVALID_ARGUMENT","文件名不合法",400)
+        if getattr(request.app.state,"file_upload_active",False):raise Problem("MEDIA_BUSY","已有文件导入任务",409)
+        request.app.state.file_upload_active=True
+        try:
+            buf=bytearray()
+            try:
+                async with asyncio.timeout(30):
+                    async for part in request.stream():
+                        if len(buf)+len(part)>MAX_FILE:raise Problem("ASSET_TOO_LARGE","单文件最大32MiB",413)
+                        buf.extend(part)
+            except TimeoutError:raise Problem("MEDIA_LIMIT","文件上传超时",408) from None
+            return Files(svc).add(name,buf)
+        finally:request.app.state.file_upload_active=False
+
+    @app.get(prefix+"/media/files/{aid}")
+    async def file_download(aid:UUID,svc:Auth):
+        from .file_assets import Files
+        from urllib.parse import quote
+        row,data=Files(svc).content(str(aid))
+        return Response(data,media_type="application/octet-stream",headers={"Content-Disposition":"attachment; filename*=UTF-8''"+quote(row["name"],safe="")})
 
     @app.get(prefix+"/media/image-policy")
     async def image_policy(svc:Auth):

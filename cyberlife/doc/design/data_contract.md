@@ -211,3 +211,6 @@ image_generation_comfy(id=1,enabled,base_url,checkpoint,daily_limit,revision)，
 
 ## v0.7.1-alpha.8 schema29
 image_policy(id=1,limit_bytes,retention_days,revision)，默认33554432/0/1；limit_bytes限制4194304–33554432，retention_days 0–365，策略修改不删除图。image_cleanup_log(id,mode,count,bytes,created_at)，mode=single|manual，仅成功删除审计，最近20条查询。库图容量按原图+缩略图逻辑字节，生成预览独立，不改变原表/引用和生成任务记录；备份保留策略及审计，仍以原硬上限校验，不要求既有数据低于动态上限。v28迁移备份保留。
+
+## v0.7.1-alpha.9 schema30
+file_assets(id,owner_id,name,bytes,sha256,created_at)，id UUID，owner local，文件路径由ID派生为CYBERLIFE_HOME/file-assets/UUID.bin；不持久化原文件路径。单文件32MiB，独立物理256MiB/1024对象。短图、语音和生成预览表不变。索引仅在文件写入并校验完成后登记；失败或恢复后旧对象可能未索引，计入物理容量，暂不删除。完整备份含文件索引时用ZIP，清单hash与库一致，先文件后库切换，恢复不改变原外部授权停用策略。

@@ -49,7 +49,7 @@ def history(c,cid):
 
 def test_auth_and_revision(tmp_path):
     with client(tmp_path) as c:
-        assert c.get("/api/v1/health").json()["db_schema"]==29
+        assert c.get("/api/v1/health").json()["db_schema"]==30
         assert c.get("/api/v1/characters").status_code==401
         assert c.get("/api/v1/session",headers={"Origin":"https://evil.example"}).status_code==403
         ch,cid=setup(c)

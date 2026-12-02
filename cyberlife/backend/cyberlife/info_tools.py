@@ -17,6 +17,7 @@ from .storage import now,uid
 
 WEATHER_SOURCE="https://open-meteo.com/"
 BRAVE_SOURCE="https://search.brave.com/"
+SEARCH_PROVIDERS={"brave":("Brave Search","CYBERLIFE_SEARCH_BRAVE_KEY",BRAVE_SOURCE),"tavily":("Tavily","CYBERLIFE_SEARCH_TAVILY_KEY","https://tavily.com/"),"deepseek":("DeepSeek Search","CYBERLIFE_SEARCH_DEEPSEEK_KEY","https://api-docs.deepseek.com/guides/search/")}
 CURRENT="temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,precipitation"
 
 def clean(value,limit):
@@ -40,6 +41,22 @@ def public_link(value):
         pass
     return ""
 
+def public_page_host(url):
+    # Only explicitly supplied public HTTPS page URLs, no IP literals,
+    # nonstandard ports, userinfo, query strings or fragments.
+    try:
+        if len(url)>1000 or any(ord(c)<=32 or ord(c)==127 for c in url) or "\\" in url or "?" in url or "#" in url:
+            raise ValueError()
+        p=urlsplit(url)
+        host=(p.hostname or "").lower()
+        if p.scheme!="https" or p.username is not None or p.password is not None or p.port not in (None,443) or not re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}",host):
+            raise ValueError()
+        if host.endswith((".local",".internal",".localhost",".test",".invalid",".lan",".home",".onion")) or host in ("localhost","localdomain"):
+            raise ValueError()
+    except ValueError:
+        raise Problem("INVALID_ARGUMENT","仅支持公开 HTTPS 网页地址，不允许内网、账号凭据、查询参数或片段",400) from None
+    return host
+
 def weather_code(code):
     if code==0:return "晴"
     if code in (1,2,3):return {1:"大部晴朗",2:"局部多云",3:"阴"}[code]
@@ -50,7 +67,8 @@ def weather_code(code):
     if code in (95,96,99):return "雷暴（可能伴冰雹）"
     return "未知天气代码"
 
-HOSTS={"geocoding-api.open-meteo.com":"/v1/search","api.open-meteo.com":"/v1/forecast","api.search.brave.com":"/res/v1/web/search"}
+HOSTS={"geocoding-api.open-meteo.com":"/v1/search","api.open-meteo.com":"/v1/forecast","api.search.brave.com":"/res/v1/web/search","api.tavily.com":"/search"}
+DEEPSEEK_PATHS=frozenset(("/v1/tools/search","/v1/tools/fetch"))
 TOTAL_TIMEOUT=45
 CONNECT_TIMEOUT=15
 READ_TIMEOUT=20
@@ -125,22 +143,95 @@ class InfoTools:
             return normalize_proxy(proxy)
         return None
 
-    def quota(self,kind):
+    def config_row(self):
+        return self.svc.db.one("SELECT * FROM info_network WHERE id=1")
+
+    def provider(self):
+        return self.config_row()["search_provider"] or self.svc.settings.search_provider
+
+    def save_config(self,provider,search_limit,weather_limit,fetch,native_limit,revision):
+        if self.lock.locked():
+            raise Problem("RUN_BUSY","查询执行中，请稍后修改",409)
+        with self.svc.db.tx():
+            if self.settings()["revision"]!=revision:
+                raise Problem("REVISION_CONFLICT","联网设置已变化，请重新打开",409)
+            self.svc.db.execute("UPDATE info_network SET search_provider=?,daily_search_limit=?,daily_weather_limit=?,fetch_enabled=?,daily_native_limit=?,revision=revision+1 WHERE id=1",(provider,search_limit,weather_limit,int(fetch),native_limit))
+        self.cache.clear()
+        return self.status()
+
+    def native_limit(self):
+        return self.config_row()["daily_native_limit"]
+
+    def native_used(self):
+        return self.svc.db.one("SELECT COUNT(*) AS n FROM native_tool_runs WHERE created_at LIKE ?",(now()[:10]+"%",))["n"]
+
+    def reserve_native(self,rid):
+        if self.native_used()>=self.native_limit():
+            raise Problem("BUDGET_EXCEEDED","原生联网请求额度不足或未启用",429)
+        self.svc.db.execute("INSERT INTO native_tool_runs VALUES(?,?)",(rid,now()))
+
+    def search_name(self):
+        return SEARCH_PROVIDERS.get(self.provider(),("关闭","",""))[0]
+
+    def limits(self):
+        row=self.config_row()
+        return {k:row["daily_"+k+"_limit"] if row["daily_"+k+"_limit"] is not None else getattr(self.svc.settings,"daily_"+k+"_limit") for k in ("search","weather")}
+
+    def usage(self,kind):
+        return self.svc.db.one("SELECT COUNT(*) AS n FROM info_calls WHERE kind=? AND created_at LIKE ?",(kind,now()[:10]+"%"))["n"]
+
+    def fetch_enabled(self):
+        return self.provider()=="deepseek" and self.fetch_preference()
+
+    def fetch_preference(self):
+        value=self.config_row()["fetch_enabled"]
+        return bool(value) if value is not None else self.svc.settings.deepseek_fetch_enabled
+
+    def validate_search_query(self,query):
+        if self.provider()=="deepseek" and len(query)>128:
+            raise Problem("INVALID_ARGUMENT","DeepSeek 搜索词最多128字符，请缩短后重试",400)
+
+    def request_stats(self):
+        rows=self.svc.db.all("SELECT d.provider,d.operation,d.status,COUNT(*) AS count,SUM(d.cost_mills) AS cost_mills FROM info_request_details d JOIN info_calls c ON c.id=d.call_id WHERE c.created_at LIKE ? GROUP BY d.provider,d.operation,d.status ORDER BY d.provider,d.operation,d.status",(now()[:10]+"%",))
+        return rows
+
+    def recent_requests(self):
+        return self.svc.db.all("SELECT d.*,c.created_at FROM info_request_details d JOIN info_calls c ON c.id=d.call_id ORDER BY c.created_at DESC,c.id DESC LIMIT 100")
+
+    def status(self):
+        return {"request_stats":self.request_stats(),"revision":self.settings()["revision"],"native_limit":self.native_limit(),"native_used":self.native_used(),"fetch_preference":self.fetch_preference(),"provider":self.provider(),"provider_name":self.search_name(),"fetch_enabled":self.fetch_enabled(),"search_max_chars":128 if self.provider()=="deepseek" else 200,"providers":[{"id":k,"name":v[0],"key_env":v[1]} for k,v in SEARCH_PROVIDERS.items()],"limits":self.limits(),"used":{k:self.usage(k) for k in self.limits()},"day_utc":now()[:10]}
+
+    def require_provider(self,expected):
+        if self.provider()=="off":
+            raise Problem("SEARCH_DISABLED","网页搜索已关闭",403)
+        if expected!=self.provider():
+            raise Problem("APPROVAL_REQUIRED","搜索供应商已变化，请重新确认",403)
+
+    def quota(self,kind,provider,operation):
         if self.svc.paused or self.svc.closing or self.svc.storage_fault:
             raise Problem("PAUSED","服务暂停或不可用",409)
         with self.svc.db.tx():
-            n=self.svc.db.one("SELECT COUNT(*) AS n FROM info_calls WHERE kind=? AND created_at LIKE ?",(kind,now()[:10]+"%"))["n"]
-            if n>=(5 if kind=="search" else 20):
+            n=self.usage(kind)
+            if n>=self.limits()[kind]:
                 raise Problem("BUDGET_EXCEEDED","联网工具当日次数已达上限",429)
-            self.svc.db.execute("INSERT INTO info_calls VALUES(?,?,?)",(uid(),kind,now()))
+            call_id=uid()
+            self.svc.db.execute("INSERT INTO info_calls VALUES(?,?,?)",(call_id,kind,now()))
+            self.svc.db.execute("INSERT INTO info_request_details VALUES(?,?,?,?,?,?)",(call_id,provider,operation,"started",None,None))
+        return call_id
 
-    async def get(self,host,path,params,kind,headers=None):
-        if HOSTS.get(host)!=path:
+    def finish_call(self,call_id,status,started,cost=None):
+        self.svc.db.execute("UPDATE info_request_details SET status=?,elapsed_ms=?,cost_mills=? WHERE call_id=? AND status='started'",(status,round((monotonic()-started)*1000),cost,call_id))
+
+    async def get(self,host,path,params,kind,headers=None,json_body=None):
+        if HOSTS.get(host)!=path and not (host=="api.deepseek.com" and path in DEEPSEEK_PATHS and kind=="search" and json_body is not None):
             raise Problem("ENDPOINT_BLOCKED","未知联网服务")
         if self.lock.locked():
             raise Problem("RUN_BUSY","已有联网查询正在执行",409)
         async with self.lock:
-            self.quota(kind)
+            provider="open-meteo" if kind=="weather" else self.provider()
+            operation="fetch" if path.endswith("/fetch") else "geocode" if host.startswith("geocoding") else kind
+            call_id=self.quota(kind,provider,operation)
+            attempt_started=monotonic()
             settings=self.settings()
             mode=settings["mode"]
             headers={"Accept":"application/json",**(headers or {})}
@@ -154,7 +245,9 @@ class InfoTools:
                     attempts=2 if kind=="weather" else 1
                     for attempt in range(attempts):
                         if attempt:
-                            self.quota(kind) # Count each outbound retry, not only the UI click.
+                            self.finish_call(call_id,"failed",attempt_started)
+                            call_id=self.quota(kind,provider,operation) # Count each outbound retry.
+                            attempt_started=monotonic()
                         ip=ips[attempt%len(ips)]
                         url="https://"+host+path
                         request_headers=dict(headers)
@@ -165,8 +258,9 @@ class InfoTools:
                             url="https://"+("["+ip+"]" if ":" in ip else ip)+path
                         try:
                             async with httpx.AsyncClient(transport=self.transport,proxy=proxy if self.transport is None else None,trust_env=False,follow_redirects=False,timeout=httpx.Timeout(READ_TIMEOUT,connect=CONNECT_TIMEOUT)) as client:
-                                async with client.stream("GET",url,params=params,headers=request_headers,extensions=extensions) as response:
+                                async with client.stream("POST" if json_body is not None else "GET",url,params=params,json=json_body,headers=request_headers,extensions=extensions) as response:
                                     if response.status_code!=200:
+                                        self.finish_call(call_id,"failed",attempt_started,0 if provider=="deepseek" else None)
                                         if kind=="weather" and response.status_code in (502,503,504) and attempt+1<attempts:
                                             continue
                                         raise Problem("INFO_PROVIDER_ERROR",label+"：HTTP "+str(response.status_code),502)
@@ -178,6 +272,12 @@ class InfoTools:
                                     obj=json.loads(data)
                                     if not isinstance(obj,dict) or obj.get("error"):
                                         raise ValueError("invalid result")
+                                    cost=None
+                                    if provider=="deepseek":
+                                        data=obj.get("content") if operation=="fetch" else obj.get("results")
+                                        valid=isinstance(data,str) if operation=="fetch" else isinstance(data,list)
+                                        if valid:cost=5 if data else 0
+                                    self.finish_call(call_id,"completed",attempt_started,cost)
                                     return obj
                         except httpx.ProxyError:
                             raise Problem("INFO_PROXY_ERROR",label+"：代理连接或 CONNECT 失败，请检查代理端口和协议",502) from None
@@ -192,6 +292,8 @@ class InfoTools:
                             raise Problem("INFO_PROVIDER_ERROR",label+"：网络异常或返回格式不兼容",502) from None
             except TimeoutError:
                 raise Problem("NETWORK_TIMEOUT",label+"：整体查询超过45秒",504) from None
+            finally:
+                self.finish_call(call_id,"unknown",attempt_started)
 
     async def geocode(self,query):
         obj=await self.get("geocoding-api.open-meteo.com","/v1/search",{"name":query,"count":5,"language":"zh","format":"json"},"weather")
@@ -209,6 +311,8 @@ class InfoTools:
         return {"items":items,"source":WEATHER_SOURCE}
 
     async def weather(self,lat,lon,force=False):
+        if self.limits()["weather"]==0:
+            raise Problem("BUDGET_EXCEEDED","天气查询已关闭",429)
         key=(lat,lon,self.settings()["revision"])
         if self.svc.paused or self.svc.closing or self.svc.storage_fault:
             raise Problem("PAUSED","服务暂停或不可用",409)
@@ -236,17 +340,57 @@ class InfoTools:
         self.cache[key]=(monotonic(),result)
         return result
 
-    async def search(self,query):
-        key=os.environ.get("CYBERLIFE_SEARCH_BRAVE_KEY","")
+    @staticmethod
+    def search_key(key_env):
+        key=os.environ.get(key_env,"")
         if not key or len(key)>8192 or not all(33<=ord(c)<=126 for c in key):
-            raise Problem("SEARCH_KEY_REQUIRED","请配置 CYBERLIFE_SEARCH_BRAVE_KEY 环境变量并重启",400)
-        obj=await self.get("api.search.brave.com","/res/v1/web/search",{"q":query,"count":5,"safesearch":"moderate","text_decorations":"false"},"search",{"X-Subscription-Token":key})
-        web=obj.get("web")
-        results=web.get("results") if isinstance(web,dict) else []
+            raise Problem("SEARCH_KEY_REQUIRED","请配置 "+key_env+" 环境变量并重启",400)
+        return key
+
+    async def fetch(self,url):
+        self.require_provider("deepseek")
+        if not self.fetch_enabled():
+            raise Problem("SEARCH_DISABLED","网页阅读未启用",403)
+        host=public_page_host(url)
+        if self.svc.paused or self.svc.closing or self.svc.storage_fault:
+            raise Problem("PAUSED","服务暂停或不可用",409)
+        key=self.search_key("CYBERLIFE_SEARCH_DEEPSEEK_KEY")
+        # Verify public DNS before transmitting a URL; isolated Mock never resolves externally.
+        if self.transport is None:
+            await public_addresses(host)
+        obj=await self.get("api.deepseek.com","/v1/tools/fetch",None,"search",{"Authorization":"Bearer "+key},json_body={"url":url})
+        content=obj.get("content")
+        if not isinstance(content,str) or not content.strip():
+            raise Problem("INFO_PROVIDER_ERROR","DeepSeek 网页阅读未返回正文",502)
+        # Plain text preview; do not render remote HTML or automatically execute links.
+        text=content[:4000]
+        return {"title":clean(obj.get("title"),180),"text":text,"url":url,"source":SEARCH_PROVIDERS["deepseek"][2],"retrieved_at":now(),"truncated":len(content)>4000}
+
+    async def search(self,query):
+        provider=self.provider()
+        self.require_provider(provider)
+        self.validate_search_query(query)
+        _,key_env,source=SEARCH_PROVIDERS[provider]
+        key=self.search_key(key_env)
+        if provider=="brave":
+            obj=await self.get("api.search.brave.com","/res/v1/web/search",{"q":query,"count":5,"safesearch":"moderate","text_decorations":"false"},"search",{"X-Subscription-Token":key})
+            web=obj.get("web")
+            results=web.get("results") if isinstance(web,dict) else []
+            description_field="description"
+        elif provider=="tavily":
+            obj=await self.get("api.tavily.com","/search",None,"search",{"Authorization":"Bearer "+key},json_body={"query":query,"search_depth":"basic","max_results":5,"auto_parameters":False,"include_answer":False,"include_raw_content":False,"include_images":False})
+            results=obj.get("results",[])
+            description_field="content"
+        else:
+            obj=await self.get("api.deepseek.com","/v1/tools/search",None,"search",{"Authorization":"Bearer "+key},json_body={"query":query,"count":5,"need_content":False})
+            results=obj.get("results")
+            if not isinstance(results,list):
+                raise Problem("INFO_PROVIDER_ERROR","DeepSeek 搜索响应缺少结果列表",502)
+            description_field="snippet"
         items=[]
         if isinstance(results,list):
             for r in results[:5]:
                 if not isinstance(r,dict):continue
                 url=public_link(r.get("url"));title=clean(r.get("title"),180)
-                if url and title:items.append({"title":title,"url":url,"description":clean(r.get("description"),350)})
-        return {"items":items,"source":BRAVE_SOURCE,"retrieved_at":now()}
+                if url and title:items.append({"title":title,"url":url,"description":clean(r.get(description_field),350)})
+        return {"items":items,"source":source,"retrieved_at":now()}

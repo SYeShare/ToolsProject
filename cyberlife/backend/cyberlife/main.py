@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager, contextmanager
 import asyncio
 import secrets
+import re
 import sqlite3
 from datetime import date
 from pathlib import Path
@@ -8,7 +9,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 from fastapi import FastAPI, Request, Depends, Query, Header
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, StreamingResponse, FileResponse
+from fastapi.responses import JSONResponse, StreamingResponse, FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ConfigDict, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -17,6 +18,16 @@ from .storage import Store, OWNER, TERMINAL, uid, encode, now
 from .service import ChatService, Problem
 from .scheduler import Scheduler
 from .channels import Channels
+from .media import Media
+from .stt import STT, MAX_BYTES
+from .tts import TTS
+from .audio_resources import AudioResources
+from .images import Images
+from .vision import Vision
+from . import image_assets
+from .assets import AssetError
+from .auto_speech import AutoSpeech
+from . import voice_engine
 from .gateway import normalize_model_url, valid_ref, GatewayError
 from .presets import PRESETS
 from .lifecycle import IDENTITY, proof
@@ -52,6 +63,87 @@ def instance_lock(root):
 class StrictModel(BaseModel):
     model_config=ConfigDict(extra="forbid",str_strip_whitespace=False)
 
+
+class MediaProfileCreate(StrictModel):
+    id: UUID
+    label: str=Field(min_length=1,max_length=64)
+    capability: Literal["stt","tts"]
+    adapter: Literal["mock"]="mock"
+
+class MediaProfilePatch(StrictModel):
+    label: str=Field(min_length=1,max_length=64)
+    enabled: bool=Field(strict=True)
+    expected_revision: int=Field(ge=1,strict=True)
+
+class MediaSettingsPatch(StrictModel):
+    daily_stt_limit: int=Field(ge=0,le=100,strict=True)
+    daily_tts_limit: int=Field(ge=0,le=100,strict=True)
+    expected_revision: int=Field(ge=1,strict=True)
+
+class MediaTest(StrictModel):
+    expected_revision: int=Field(ge=1,strict=True)
+    settings_revision: int=Field(ge=1,strict=True)
+    client_key: UUID
+    confirm: bool=Field(strict=True)
+
+class STTSettingsPatch(StrictModel):
+    enabled: bool=Field(strict=True)
+    daily_calls: int=Field(ge=0,le=100,strict=True)
+    daily_seconds: int=Field(ge=0,le=3600,strict=True)
+    daily_budget_micros: int=Field(ge=0,le=1000000,strict=True)
+    expected_revision: int=Field(ge=1,strict=True)
+
+class AutoSpeechPreview(StrictModel):
+    continuous: bool=Field(strict=True)
+
+class AutoSpeechStart(StrictModel):
+    preview_id: UUID
+
+class AutoSpeechGrant(StrictModel):
+    grant_id: UUID
+
+class AudioPolicyPatch(StrictModel):
+    capacity_mib: int=Field(ge=4,le=64,strict=True)
+    retention_days: int=Field(ge=0,le=365,strict=True)
+    auto_cleanup: bool=Field(strict=True)
+    expected_revision: int=Field(ge=1,strict=True)
+
+class TTSSettingsPatch(StrictModel):
+    enabled: bool=Field(strict=True)
+    daily_calls: int=Field(ge=0,le=100,strict=True)
+    daily_characters: int=Field(ge=0,le=50000,strict=True)
+    expected_revision: int=Field(ge=1,strict=True)
+
+class VoicePatch(StrictModel):
+    provider: Literal["off","mock","windows"]
+    profile_id: str|None=Field(default=None,max_length=64)
+    voice_id: str=Field(max_length=128)
+    rate: int=Field(ge=-5,le=5,strict=True)
+    expected_revision: int=Field(ge=0,strict=True)
+
+class TTSPreview(StrictModel):
+    client_key: UUID
+
+class TTSGenerate(StrictModel):
+    approval_token: str=Field(min_length=1,max_length=8192)
+
+class AvatarSelect(StrictModel):
+    asset_id: UUID
+    expected_revision: int=Field(ge=1,strict=True)
+
+class TTSDelete(StrictModel):
+    confirm: Literal[True]
+
+class STTPreview(StrictModel):
+    provider: Literal["mock","openai"]
+    profile_id: str=Field(min_length=1,max_length=64)
+    client_key: UUID
+    sha256: str=Field(pattern="^[0-9a-f]{64}$")
+    bytes: int=Field(ge=46,le=MAX_BYTES,strict=True)
+    duration_ms: int=Field(ge=1,le=60000,strict=True)
+
+class MediaArchive(StrictModel):
+    expected_revision: int=Field(ge=1,strict=True)
 
 class CharacterDraft(StrictModel):
     name: str=Field(min_length=1,max_length=64)
@@ -94,11 +186,16 @@ class JobConfig(StrictModel):
     window_end: str | None=Field(default=None,pattern="^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
     idle_minutes: int=Field(default=0,ge=0,le=10080,strict=True)
     turns: int=Field(default=1,ge=1,le=3,strict=True)
+    include_memory: bool=False
+    include_relation: bool=False
+    cooldown_minutes: int=Field(default=0,ge=0,le=10080,strict=True)
 
     @model_validator(mode="after")
     def check(self):
         if self.window_end is not None and (self.frequency!="daily" or self.clock>=self.window_end):
             raise ValueError("Invalid random window")
+        if self.generation=="text" and (self.include_memory or self.include_relation):
+            raise ValueError("Context requires AI task")
         if self.generation=="text" and self.turns!=1:
             raise ValueError("Text task must have one turn")
         if not self.title.strip() or not self.content.strip() or (self.frequency=="once" and self.local_date is None):
@@ -193,7 +290,15 @@ class MemoryPolicyPatch(MemoryDefault):
     expected_revision: int=Field(ge=0)
     approval_token: str | None=Field(default=None,pattern="^[0-9a-f]{64}$")
 
+class VisionCapabilityPatch(StrictModel):
+    enabled: bool=Field(strict=True)
+    confirm: bool=Field(default=False,strict=True)
+    expected_revision: int=Field(ge=0,strict=True)
+    model_revision: int=Field(ge=1,strict=True)
+
 class MessageDraft(StrictModel):
+    attachment_ids: list[UUID]=Field(default_factory=list,max_length=4)
+    vision_approval: str|None=Field(default=None,max_length=8192)
     client_message_id: UUID
     content: str=Field(min_length=1,max_length=8000)
     mention_ids: list[UUID]=Field(default_factory=list,max_length=1)
@@ -204,6 +309,9 @@ class MessageDraft(StrictModel):
     context_approval: str | None = Field(default=None,pattern="^[0-9a-f]{64}$")
     include_group_memory: bool=False
     auto_context: bool=False
+    tool_mode: Literal["off","native","native_read","universal","auto"]="off"
+    tool_confirm: bool=False
+    tool_revision: int|None=Field(default=None,ge=0,strict=True)
 
 
 class DraftRequest(StrictModel):
@@ -288,6 +396,7 @@ class AutoInfoPlan(StrictModel):
     text: str=Field(min_length=1,max_length=8000)
 
 class AutoInfoExecute(AutoInfoPlan):
+    expected_provider: Literal["brave","tavily","deepseek","off"]="brave"
     approval_token: str=Field(pattern="^[0-9a-f]{64}$")
     confirm: bool=False
 
@@ -297,11 +406,22 @@ class InfoNetworkPatch(StrictModel):
     expected_revision: int=Field(ge=0,strict=True)
     confirm: Literal[True]
 
+class InfoConfigPatch(StrictModel):
+    provider: Literal["brave","tavily","deepseek","off"]
+    daily_search_limit: int=Field(ge=0,le=1000,strict=True)
+    daily_weather_limit: int=Field(ge=0,le=1000,strict=True)
+    fetch_enabled: bool
+    daily_native_limit: int=Field(ge=0,le=100,strict=True)
+    expected_revision: int=Field(ge=0,strict=True)
+    confirm: Literal[True]
+
 class InfoTest(StrictModel):
+    expected_provider: Literal["brave","tavily","deepseek","off"]="brave"
     service: Literal["weather","search"]
     confirm: Literal[True]
 
 class InfoQuery(StrictModel):
+    expected_provider: Literal["brave","tavily","deepseek","off"]="brave"
     query: str=Field(min_length=2,max_length=200)
     confirm: Literal[True]
 
@@ -311,6 +431,11 @@ class InfoQuery(StrictModel):
         if len(self.query)<2:
             raise ValueError('Query is empty')
         return self
+
+class InfoFetch(StrictModel):
+    url: str=Field(min_length=1,max_length=1000)
+    expected_provider: Literal["deepseek"]
+    confirm: Literal[True]
 
 class WeatherQuery(StrictModel):
     latitude: float=Field(ge=-90,le=90,allow_inf_nan=False)
@@ -366,6 +491,8 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
                     daily_backup(db,cfg.data_dir)
                 db.recover()
                 app.state.chat=ChatService(db,cfg,provider,gateway)
+                app.state.stt_active=False
+                app.state.tts_active=False
                 app.state.scheduler=Scheduler(app.state.chat,scheduler_clock)
                 app.state.channels=Channels(app.state.chat,channel_adapter)
                 app.state.token=secrets.token_urlsafe(32)
@@ -374,9 +501,25 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
                 if stop_callback:
                     (cfg.data_dir/IDENTITY).write_bytes(app.state.instance_key)
                 app.state.scheduler.start()
+                async def audio_cleanup_loop():
+                    while True:
+                        await asyncio.sleep(60)
+                        svc=app.state.chat
+                        if app.state.tts_active or app.state.stt_active:continue
+                        try:
+                            if AudioResources(svc).active_grant():continue
+                            AudioResources(svc).automatic()
+                        except Exception:
+                            # Never repeatedly delete on a failing maintenance path.
+                            svc.storage_fault=True
+                            return
+                app.state.audio_cleanup_task=asyncio.create_task(audio_cleanup_loop())
                 yield
             finally:
                 try:
+                    if hasattr(app.state,"audio_cleanup_task"):
+                        app.state.audio_cleanup_task.cancel()
+                        await asyncio.gather(app.state.audio_cleanup_task,return_exceptions=True)
                     if hasattr(app.state,"scheduler"):
                         await app.state.scheduler.stop()
                     if hasattr(app.state,"chat"):
@@ -403,8 +546,12 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
             return fail("UNAUTHORIZED","不允许跨源访问",403)
         if request.headers.get("sec-fetch-site") in ("cross-site","same-site"):
             return fail("UNAUTHORIZED","不允许跨站访问",403)
-        if request.method in ("POST","PATCH","DELETE") and request.headers.get("content-type","").split(";")[0].lower()!="application/json":
-            return fail("INVALID_ARGUMENT","需要 JSON 请求",415)
+        raw_stt=request.method=="POST" and re.fullmatch(r"/api/v1/conversations/[0-9a-fA-F-]{36}/stt-transcribe",request.url.path)
+        raw_avatar=request.method=="POST" and re.fullmatch(r"/api/v1/characters/[0-9a-fA-F-]{36}/avatar",request.url.path)
+        raw_image=request.method=="POST" and request.url.path=="/api/v1/media/images"
+        expected_type="audio/wav" if raw_stt else "image/png" if raw_avatar or raw_image else "application/json"
+        if request.method in ("POST","PATCH","DELETE") and request.headers.get("content-type","").split(";")[0].lower()!=expected_type:
+            return fail("INVALID_ARGUMENT","请求内容类型不正确",415)
         response=await call_next(request)
         response.headers["Cache-Control"]="no-store"
         response.headers["X-Content-Type-Options"]="nosniff"
@@ -432,7 +579,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/health")
     async def health(request:Request):
-        return {"version":__version__,"readiness":"ready","db_schema":15,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
+        return {"version":__version__,"readiness":"ready","db_schema":25,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
 
     @app.get(prefix+"/session")
     async def session(request:Request):
@@ -454,6 +601,9 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
         with svc.db.tx():
             svc.db.execute("UPDATE scheduler_state SET paused=? WHERE id=1",(int(body.paused),))
         svc.paused=body.paused
+        if body.paused:
+            svc.auto_speech_grant=None
+            svc.auto_speech_preview=None
         if body.paused:
             request.app.state.scheduler.cancel_active()
         return {**svc.runtime(),"managed":stop_callback is not None}
@@ -504,7 +654,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/characters")
     async def characters(svc:Auth,cursor:str="",limit:int=Query(50,ge=1,le=100)):
-        rows=svc.db.all("SELECT * FROM characters WHERE owner_id=? AND id>? AND NOT EXISTS(SELECT 1 FROM diagnostic_runs d WHERE d.character_id=characters.id) ORDER BY id LIMIT ?",(OWNER,cursor,limit+1))
+        rows=svc.db.all("SELECT c.*,(SELECT a.id FROM role_avatars v JOIN image_resources a ON a.id=v.asset_id WHERE v.character_id=c.id AND a.owner_id=c.owner_id) AS avatar_asset_id FROM characters c WHERE c.owner_id=? AND c.id>? AND NOT EXISTS(SELECT 1 FROM diagnostic_runs d WHERE d.character_id=c.id) ORDER BY c.id LIMIT ?",(OWNER,cursor,limit+1))
         return {"items":rows[:limit],"next_cursor":rows[limit-1]["id"] if len(rows)>limit else None}
 
     @app.get(prefix+"/channels")
@@ -577,10 +727,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
         return svc.archive_character(str(cid),body.expected_revision)
 
     def info(svc):
-        from .info_tools import InfoTools
-        if not hasattr(svc,"info_tools"):
-            svc.info_tools=InfoTools(svc,svc.gateway.transport)
-        return svc.info_tools
+        return svc.get_info_tools()
 
     def auto_info(svc):
         from .auto_info import AutoInfo
@@ -602,11 +749,289 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.post(prefix+"/conversations/{cid}/info-execute")
     async def info_execute(cid:UUID,body:AutoInfoExecute,svc:Auth):
-        return await auto_info(svc).execute(str(cid),body.text,body.approval_token,body.confirm)
+        return await auto_info(svc).execute(str(cid),body.text,body.approval_token,body.confirm,body.expected_provider)
 
     @app.get(prefix+"/conversations/{cid}/info-audit")
     async def info_audit(cid:UUID,svc:Auth):
         return {"items":auto_info(svc).audit(str(cid))}
+
+    @app.post(prefix+"/conversations/{cid}/voice-policy/preview")
+    async def auto_speech_preview(cid:UUID,body:AutoSpeechPreview,svc:Auth):
+        return AutoSpeech(svc).preview(str(cid),body.continuous)
+
+    @app.post(prefix+"/conversations/{cid}/voice-policy")
+    async def auto_speech_start(cid:UUID,body:AutoSpeechStart,svc:Auth):
+        return AutoSpeech(svc).start(str(cid),str(body.preview_id))
+
+    @app.get(prefix+"/conversations/{cid}/voice-policy/{gid}")
+    async def auto_speech_status(cid:UUID,gid:UUID,svc:Auth):
+        a=AutoSpeech(svc)
+        return a.view(a.current(str(cid),str(gid),True))
+
+    @app.delete(prefix+"/conversations/{cid}/voice-policy")
+    async def auto_speech_stop(cid:UUID,body:AutoSpeechGrant,svc:Auth):
+        return AutoSpeech(svc).revoke(str(cid),str(body.grant_id))
+
+    @app.post(prefix+"/conversations/{cid}/voice-next")
+    async def auto_speech_next(cid:UUID,body:AutoSpeechGrant,request:Request,svc:Auth):
+        if request.app.state.tts_active or request.app.state.stt_active:
+            raise Problem("MEDIA_LIMIT","已有语音操作执行中",429)
+        request.app.state.tts_active=True
+        try:
+            return await AutoSpeech(svc).next(str(cid),str(body.grant_id))
+        finally:
+            request.app.state.tts_active=False
+
+    @app.get(prefix+"/media/audio")
+    async def audio_resources(svc:Auth,offset:int=Query(default=0,ge=0,le=1000000)):
+        return AudioResources(svc).list(offset)
+
+    @app.patch(prefix+"/media/audio-policy")
+    async def audio_policy(body:AudioPolicyPatch,svc:Auth):
+        return AudioResources(svc).save(body)
+
+    @app.get(prefix+"/media/audio-usage")
+    async def audio_usage(svc:Auth):
+        return AudioResources(svc).usage()
+
+    @app.get(prefix+"/media/audio/{jid}/wav")
+    async def audio_resource_wav(jid:UUID,svc:Auth):
+        return Response(AudioResources(svc).audio(str(jid)),media_type="audio/wav",headers={"Content-Disposition":"inline; filename=speech.wav"})
+
+    @app.delete(prefix+"/media/audio/{jid}")
+    async def audio_resource_delete(jid:UUID,body:TTSDelete,svc:Auth,request:Request):
+        if request.app.state.tts_active or AudioResources(svc).active_grant():
+            raise Problem("MEDIA_LIMIT","请先停止朗读与合成",409)
+        return AudioResources(svc).delete(str(jid))
+
+    @app.post(prefix+"/media/audio-cleanup/preview")
+    async def audio_cleanup_preview(svc:Auth):
+        return AudioResources(svc).preview()
+
+    @app.post(prefix+"/media/audio-cleanup")
+    async def audio_cleanup(body:TTSGenerate,svc:Auth,request:Request):
+        if request.app.state.tts_active or AudioResources(svc).active_grant():
+            raise Problem("MEDIA_LIMIT","请先停止朗读与合成",409)
+        return AudioResources(svc).cleanup(body.approval_token)
+
+    @app.get(prefix+"/media/tts-settings")
+    async def tts_settings(svc:Auth):
+        return TTS(svc).settings()
+
+    @app.patch(prefix+"/media/tts-settings")
+    async def tts_save(body:TTSSettingsPatch,svc:Auth):
+        return TTS(svc).save(body)
+
+    @app.get(prefix+"/media/tts-voices")
+    async def tts_voices(request:Request,svc:Auth):
+        if request.app.state.tts_active:raise Problem("MEDIA_LIMIT","已有语音操作执行中",429)
+        request.app.state.tts_active=True
+        try:
+            return {"items":await voice_engine.voices()}
+        except Exception:
+            raise Problem("MEDIA_SYNTHESIS_ERROR","无法读取 Windows 已安装音色",502)
+        finally:
+            request.app.state.tts_active=False
+
+    @app.get(prefix+"/media/tts-requests")
+    async def tts_requests(svc:Auth):
+        return TTS(svc).recent()
+
+    async def read_png(request,x=None,y=None,size=None):
+        if getattr(request.app.state,"avatar_active",False):
+            raise Problem("MEDIA_LIMIT","已有图片处理任务",429)
+        request.app.state.avatar_active=True
+        try:
+            buf=bytearray()
+            try:
+                async with asyncio.timeout(15):
+                    async for part in request.stream():
+                        if len(buf)+len(part)>image_assets.MAX_UPLOAD:
+                            raise Problem("ASSET_TOO_LARGE","PNG 最大5MiB",413)
+                        buf.extend(part)
+            except TimeoutError:
+                raise Problem("MEDIA_LIMIT","图片上传超时",408)
+            try:
+                task=asyncio.create_task(asyncio.to_thread(image_assets.avatar_png,bytes(buf),x,y,size))
+                try:return await asyncio.shield(task)
+                except asyncio.CancelledError:
+                    try:await asyncio.shield(task)
+                    except Exception:pass
+                    raise
+            except AssetError:
+                raise Problem("ASSET_INVALID","仅支持最长边1024、8位 RGB/RGBA 非交错 PNG，有效方形裁剪；不支持动画或损坏图片",400)
+        finally:
+            request.app.state.avatar_active=False
+
+    @app.get(prefix+"/media/images")
+    async def image_library(svc:Auth,offset:int=Query(default=0,ge=0,le=1000000),library_only:bool=False):
+        return Images(svc).list(offset,library_only)
+
+    @app.post(prefix+"/media/images")
+    async def image_import(request:Request,svc:Auth):
+        Media(svc).check()
+        return Images(svc).import_image(await read_png(request))
+
+    @app.get(prefix+"/media/images/{aid}/{kind}")
+    async def image_resource(aid:UUID,kind:Literal["original","thumbnail"],svc:Auth):
+        return Response(Images(svc).resource(str(aid),kind),media_type="image/png")
+
+    @app.delete(prefix+"/media/images/{aid}")
+    async def image_remove(aid:UUID,body:TTSDelete,svc:Auth):
+        return Images(svc).delete(str(aid))
+
+    @app.post(prefix+"/characters/{rid}/avatar-select")
+    async def avatar_select(rid:UUID,body:AvatarSelect,svc:Auth):
+        return Images(svc).select(str(rid),body.expected_revision,str(body.asset_id))
+
+    @app.get(prefix+"/characters/{rid}/avatar")
+    async def avatar_info(rid:UUID,svc:Auth):
+        return Images(svc).info(str(rid))
+
+    @app.post(prefix+"/characters/{rid}/avatar")
+    async def avatar_save(rid:UUID,request:Request,svc:Auth,expected_revision:int=Query(ge=1),x:int|None=None,y:int|None=None,size:int|None=None):
+        images=Images(svc)
+        images.guard(str(rid),expected_revision)
+        if (x is None or y is None or size is None) and any(v is not None for v in (x,y,size)):
+            raise Problem("INVALID_ARGUMENT","裁剪参数必须完整",400)
+        asset=await read_png(request,x,y,size)
+        return images.save(str(rid),expected_revision,asset)
+
+    @app.get(prefix+"/characters/{rid}/avatar/{kind}")
+    async def avatar_content(rid:UUID,kind:Literal["original","thumbnail"],svc:Auth):
+        return Response(Images(svc).content(str(rid),kind),media_type="image/png")
+
+    @app.delete(prefix+"/characters/{rid}/avatar")
+    async def avatar_remove(rid:UUID,body:MediaArchive,svc:Auth):
+        return Images(svc).remove(str(rid),body.expected_revision)
+
+    @app.get(prefix+"/characters/{rid}/voice")
+    async def character_voice(rid:UUID,svc:Auth):
+        return TTS(svc).voice(str(rid))
+
+    @app.patch(prefix+"/characters/{rid}/voice")
+    async def character_voice_save(rid:UUID,body:VoicePatch,svc:Auth):
+        return TTS(svc).set_voice(str(rid),body)
+
+    # Both audition and committed-message generation have explicit, scoped IDs.
+    @app.get(prefix+"/characters/{rid}/speech")
+    async def tts_list(rid:UUID,svc:Auth,cid:UUID|None=None,mid:UUID|None=None):
+        return TTS(svc).list(str(cid) if cid else None,str(mid) if mid else None,str(rid))
+
+    @app.post(prefix+"/characters/{rid}/speech/preview")
+    async def tts_preview(rid:UUID,body:TTSPreview,svc:Auth,cid:UUID|None=None,mid:UUID|None=None):
+        return TTS(svc).preview(str(cid) if cid else None,str(mid) if mid else None,str(rid),str(body.client_key))
+
+    @app.post(prefix+"/characters/{rid}/speech")
+    async def tts_generate(rid:UUID,body:TTSGenerate,request:Request,svc:Auth,cid:UUID|None=None,mid:UUID|None=None):
+        if request.app.state.tts_active or request.app.state.stt_active:
+            raise Problem("MEDIA_LIMIT","已有语音操作执行中",429)
+        request.app.state.tts_active=True
+        try:
+            return await TTS(svc).generate(str(cid) if cid else None,str(mid) if mid else None,str(rid),body.approval_token)
+        finally:
+            request.app.state.tts_active=False
+
+    @app.get(prefix+"/characters/{rid}/speech/{jid}/audio")
+    async def tts_audio(rid:UUID,jid:UUID,svc:Auth,cid:UUID|None=None,mid:UUID|None=None):
+        data=TTS(svc).audio(str(jid),str(cid) if cid else None,str(mid) if mid else None,str(rid))
+        return Response(data,media_type="audio/wav",headers={"Content-Disposition":"inline; filename=speech.wav"})
+
+    @app.delete(prefix+"/characters/{rid}/speech/{jid}")
+    async def tts_delete(rid:UUID,jid:UUID,body:TTSDelete,svc:Auth,request:Request,cid:UUID|None=None,mid:UUID|None=None):
+        if request.app.state.tts_active or AudioResources(svc).active_grant():
+            raise Problem("MEDIA_LIMIT","请先停止朗读与合成",409)
+        return TTS(svc).delete(str(jid),str(cid) if cid else None,str(mid) if mid else None,str(rid))
+
+    @app.get(prefix+"/media/stt-settings")
+    async def stt_settings(svc:Auth):
+        return STT(svc).settings()
+
+    @app.patch(prefix+"/media/stt-settings")
+    async def stt_save(body:STTSettingsPatch,svc:Auth):
+        return STT(svc).save(body)
+
+    @app.get(prefix+"/media/stt-requests")
+    async def stt_requests(svc:Auth):
+        return STT(svc).recent()
+
+    @app.post(prefix+"/conversations/{cid}/stt-preview")
+    async def stt_preview(cid:UUID,body:STTPreview,svc:Auth):
+        return STT(svc).preview(str(cid),body)
+
+    @app.post(prefix+"/conversations/{cid}/stt-transcribe")
+    async def stt_transcribe(cid:UUID,request:Request,svc:Auth,x_media_approval:Annotated[str|None,Header()]=None):
+        stt=STT(svc)
+        approved=stt.decode(x_media_approval)
+        if approved.get("type") is not None or approved.get("cid")!=str(cid):
+            raise Problem("MEDIA_APPROVAL_REQUIRED","确认不属于当前会话",403)
+        if request.app.state.stt_active or request.app.state.tts_active:
+            raise Problem("MEDIA_LIMIT","已有录音识别执行中",429)
+        length=request.headers.get("content-length")
+        if length is not None and (len(length)>8 or not length.isdecimal() or int(length)!=approved["bytes"]):
+            raise Problem("ASSET_INVALID","录音长度与确认不一致",400)
+        request.app.state.stt_active=True
+        try:
+            data=bytearray()
+            try:
+                async with asyncio.timeout(10):
+                    async for chunk in request.stream():
+                        if len(data)+len(chunk)>min(MAX_BYTES,approved["bytes"]):
+                            raise Problem("ASSET_TOO_LARGE","录音大小超限",413)
+                        data.extend(chunk)
+            except TimeoutError:
+                raise Problem("ASSET_INVALID","录音上传超时",408)
+            return await stt.transcribe(str(cid),x_media_approval,bytes(data))
+        finally:
+            request.app.state.stt_active=False
+
+    @app.get(prefix+"/media/profiles")
+    async def media_profiles(svc:Auth):
+        return Media(svc).profiles()
+
+    @app.post(prefix+"/media/profiles",status_code=201)
+    async def media_create(body:MediaProfileCreate,svc:Auth):
+        return Media(svc).create(str(body.id),body.label,body.capability)
+
+    @app.patch(prefix+"/media/profiles/{pid}")
+    async def media_patch(pid:str,body:MediaProfilePatch,svc:Auth):
+        return Media(svc).update(pid,body.label,body.enabled,body.expected_revision)
+
+    @app.delete(prefix+"/media/profiles/{pid}")
+    async def media_archive(pid:str,body:MediaArchive,svc:Auth):
+        return Media(svc).archive(pid,body.expected_revision)
+
+    @app.get(prefix+"/media/settings")
+    async def media_settings(svc:Auth):
+        return Media(svc).settings()
+
+    @app.patch(prefix+"/media/settings")
+    async def media_settings_patch(body:MediaSettingsPatch,svc:Auth):
+        return Media(svc).save_settings(body.daily_stt_limit,body.daily_tts_limit,body.expected_revision)
+
+    @app.post(prefix+"/media/profiles/{pid}/test")
+    async def media_test(pid:str,body:MediaTest,svc:Auth):
+        return Media(svc).test(pid,body.expected_revision,body.settings_revision,str(body.client_key),body.confirm)
+
+    @app.get(prefix+"/media/jobs")
+    async def media_jobs(svc:Auth):
+        return Media(svc).recent()
+
+    @app.get(prefix+"/media/jobs/{jid}")
+    async def media_job(jid:UUID,svc:Auth):
+        return Media(svc).job(str(jid))
+
+    @app.get(prefix+"/info/status")
+    async def info_status(svc:Auth):
+        return info(svc).status()
+
+    @app.get(prefix+"/info/requests")
+    async def info_requests(svc:Auth):
+        return {"items":info(svc).recent_requests()}
+
+    @app.patch(prefix+"/info/config")
+    async def save_info_config(body:InfoConfigPatch,svc:Auth):
+        return info(svc).save_config(body.provider,body.daily_search_limit,body.daily_weather_limit,body.fetch_enabled,body.daily_native_limit,body.expected_revision)
 
     @app.get(prefix+"/info/settings")
     async def info_settings(svc:Auth):
@@ -623,6 +1048,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
         if body.service=="weather":
             await info(svc).weather(31.81,119.97,force=True)
         else:
+            info(svc).require_provider(body.expected_provider)
             await info(svc).search("Open-Meteo")
         return {"ok":True,"service":body.service,"elapsed_ms":round((monotonic()-start)*1000)}
 
@@ -634,8 +1060,14 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     async def weather(body:WeatherQuery,svc:Auth):
         return await info(svc).weather(body.latitude,body.longitude)
 
+    @app.post(prefix+"/info/fetch")
+    async def fetch_page(body:InfoFetch,svc:Auth):
+        info(svc).require_provider(body.expected_provider)
+        return await info(svc).fetch(body.url)
+
     @app.post(prefix+"/info/search")
     async def search(body:InfoQuery,svc:Auth):
+        info(svc).require_provider(body.expected_provider)
         return await info(svc).search(body.query.strip())
 
     @app.get(prefix+"/models")
@@ -653,6 +1085,14 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     @app.patch(prefix+"/lan-settings")
     async def set_lan_settings(body:LanDraft,svc:Auth):
         return svc.billing.save_lan(body.urls,body.expected_revision)
+
+    @app.get(prefix+"/models/{mid}/vision-capability")
+    async def vision_capability(mid:str,svc:Auth):
+        return Vision(svc).capability(str(mid))
+
+    @app.patch(prefix+"/models/{mid}/vision-capability")
+    async def vision_capability_save(mid:str,body:VisionCapabilityPatch,svc:Auth):
+        return Vision(svc).save(str(mid),body.enabled,body.expected_revision,body.model_revision,body.confirm)
 
     @app.get(prefix+"/models/{mid}/price")
     async def model_price(mid:UUID,svc:Auth):
@@ -854,11 +1294,15 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.post(prefix+"/conversations/{cid}/preview")
     async def preview_send(cid:UUID,body:MessageDraft,svc:Auth):
+        if body.attachment_ids:
+            if body.tool_mode!="off" or body.auto_context or body.context_approval or body.include_group_memory or body.group_approval or body.mention_ids or body.max_turns not in (None,1):
+                raise Problem("CAPABILITY_UNSUPPORTED","图片消息不支持工具、额外记忆或群聊",400)
+            return Vision(svc).preview(str(cid),str(body.client_message_id),body.content,[str(a) for a in body.attachment_ids])
         return svc.preview_send(str(cid),str(body.client_message_id),body.content,body.max_turns,str(body.mention_ids[0]) if body.mention_ids else None,body.include_group_memory)
 
     @app.post(prefix+"/conversations/{cid}/messages",status_code=202)
     async def send(cid:UUID,body:MessageDraft,svc:Auth):
-        return svc.submit(str(cid),str(body.client_message_id),body.content,body.approved_model_id,body.approved_model_revision,body.max_turns,str(body.mention_ids[0]) if body.mention_ids else None,body.group_approval,body.context_approval,body.include_group_memory,body.auto_context)
+        return svc.submit(str(cid),str(body.client_message_id),body.content,body.approved_model_id,body.approved_model_revision,body.max_turns,str(body.mention_ids[0]) if body.mention_ids else None,body.group_approval,body.context_approval,body.include_group_memory,body.auto_context,body.tool_mode,body.tool_confirm,body.tool_revision,[str(a) for a in body.attachment_ids],body.vision_approval)
 
     @app.get(prefix+"/runs/{rid}")
     async def snapshot(rid:UUID,svc:Auth):

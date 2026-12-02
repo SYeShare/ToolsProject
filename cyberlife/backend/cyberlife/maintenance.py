@@ -1,5 +1,6 @@
 """Offline maintenance; all user-facing operations acquire the service's instance lock."""
 import os
+import hashlib
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
@@ -7,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from .storage import Store, uid, now
 
-SCHEMA=15
+SCHEMA=25
 
 def sidecars(path):
     return any(Path(str(path)+suffix).exists() for suffix in ("-wal","-shm","-journal"))
@@ -21,6 +22,35 @@ def check(db):
         raise RuntimeError("Backup schema does not match this release")
     if db.execute("SELECT id FROM owners WHERE id='local'").fetchone() is None:
         raise RuntimeError("Not a CyberLife database")
+    from .voice_engine import validate_clip, MAX_TOTAL_BYTES
+    if db.execute("SELECT COALESCE(SUM(bytes),0) FROM tts_audio").fetchone()[0]>MAX_TOTAL_BYTES:
+        raise RuntimeError("Audio storage exceeds limit")
+    for data, size, ms, digest, state in db.execute("SELECT a.data,a.bytes,a.duration_ms,a.sha256,j.state FROM tts_audio a JOIN tts_requests j ON j.id=a.job_id"):
+        try:
+            meta=validate_clip(data)
+            if (meta["bytes"],meta["duration_ms"],meta["sha256"],state)!=(size,ms,digest,"completed"):
+                raise ValueError("Audio metadata mismatch")
+        except (ValueError,TypeError) as exc:
+            raise RuntimeError("Invalid saved audio") from exc
+
+    if db.execute("""SELECT 1 FROM message_assets x JOIN image_resources a ON a.id=x.asset_id JOIN messages m ON m.id=x.message_id JOIN conversations c ON c.id=m.conversation_id WHERE a.owner_id<>c.owner_id OR a.scope<>'library' OR m.sender_kind<>'user' OR c.kind<>'private' LIMIT 1""").fetchone():
+        raise RuntimeError("Invalid message attachment reference")
+    from .image_assets import decode_png, MAX_TOTAL
+    if db.execute("""SELECT 1 FROM role_avatars r JOIN image_resources a ON a.id=r.asset_id JOIN characters c ON c.id=r.character_id
+        WHERE c.owner_id<>a.owner_id OR (a.scope='role' AND a.scope_id<>r.character_id) LIMIT 1""").fetchone():
+        raise RuntimeError("Invalid role avatar reference")
+    if db.execute("""SELECT 1 FROM message_avatars r JOIN image_resources a ON a.id=r.asset_id JOIN messages m ON m.id=r.message_id
+        JOIN conversations c ON c.id=m.conversation_id WHERE c.owner_id<>a.owner_id OR m.sender_kind<>'character'
+        OR m.status<>'committed' OR (a.scope='role' AND a.scope_id<>m.character_id) LIMIT 1""").fetchone():
+        raise RuntimeError("Invalid message avatar reference")
+    if db.execute("SELECT COALESCE(SUM(bytes),0) FROM image_resources").fetchone()[0]>MAX_TOTAL:
+        raise RuntimeError("Image storage exceeds limit")
+    for data,thumb,w,h,side,digest,tdigest,size in db.execute("SELECT data,thumbnail,width,height,thumb_side,sha256,thumbnail_sha256,bytes FROM image_resources"):
+        try:
+            if len(data)+len(thumb)!=size or hashlib.sha256(data).hexdigest()!=digest or hashlib.sha256(thumb).hexdigest()!=tdigest or decode_png(data)[:2]!=(w,h) or decode_png(thumb)[:2]!=(side,side):
+                raise ValueError("Avatar metadata mismatch")
+        except (ValueError,TypeError) as exc:
+            raise RuntimeError("Invalid saved image") from exc
 
 def copy_db(source, target):
     # SQLite online backup, not a raw file copy; publish only after integrity checks.
@@ -81,7 +111,13 @@ def restore_database(root,source):
             # A restored database must not replay old external authorizations.
             with db.tx():
                 db.execute("UPDATE scheduler_state SET paused=1 WHERE id=1")
-                db.execute("UPDATE info_network SET mode='direct',proxy='',revision=revision+1 WHERE id=1")
+                db.execute("UPDATE media_profiles SET enabled=0,revision=revision+1 WHERE archived_at IS NULL")
+                db.execute("UPDATE media_settings SET revision=revision+1 WHERE id=1")
+                db.execute("UPDATE stt_settings SET enabled=0,revision=revision+1 WHERE id=1")
+                db.execute("UPDATE tts_settings SET enabled=0,revision=revision+1 WHERE id=1")
+                db.execute("UPDATE audio_policy SET auto_cleanup=0,revision=revision+1 WHERE id=1")
+                db.execute("UPDATE vision_capabilities SET enabled=0,revision=revision+1")
+                db.execute("UPDATE info_network SET mode='direct',proxy='',daily_native_limit=0,fetch_enabled=0,revision=revision+1 WHERE id=1")
                 db.execute("UPDATE info_policies SET mode='off',guard=NULL,expires_at=NULL,revision=revision+1")
                 db.execute("UPDATE model_profiles SET enabled=0,revision=revision+1 WHERE base_url LIKE 'http://%' OR base_url LIKE 'https://10.%' OR base_url LIKE 'https://172.%' OR base_url LIKE 'https://192.168.%'")
                 db.execute("UPDATE lan_settings SET urls_json='[]',revision=revision+1")

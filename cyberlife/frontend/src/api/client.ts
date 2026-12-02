@@ -31,6 +31,27 @@ export async function api<T>(path:string,opts:{method?:string;body?:unknown;sign
   }))
   return response.json() as Promise<T>
 }
+export async function apiBlob(path:string,signal?:AbortSignal):Promise<Blob>{
+  if(!token)throw new Error('请先连接本地服务')
+  const res=await checked(await fetch(BASE+path,{signal,cache:'no-store',headers:{'X-Session-Token':token}}))
+  if(res.headers.get('content-type')?.split(';')[0]!=='audio/wav')throw new Error('音频格式无效')
+  return res.blob()
+}
+export async function apiImage(path:string,signal?:AbortSignal):Promise<Blob>{
+  if(!token)throw new Error('请先连接本地服务')
+  const res=await checked(await fetch(BASE+path,{signal,cache:'no-store',headers:{'X-Session-Token':token}}))
+  if(res.headers.get('content-type')?.split(';')[0]!=='image/png')throw new Error('图片格式无效')
+  return res.blob()
+}
+export async function uploadAvatar<T>(path:string,body:Blob,signal?:AbortSignal):Promise<T>{
+  if(!token)throw new Error('请先连接本地服务')
+  return checked(await fetch(BASE+path,{method:'POST',body,signal,cache:'no-store',headers:{'X-Session-Token':token,'Content-Type':'image/png'}})).then(r=>r.json()) as Promise<T>
+}
+export async function apiWav<T>(path:string,body:Blob,approval:string,signal?:AbortSignal):Promise<T>{
+  if(!token)throw new Error('请先连接本地服务')
+  const response=await checked(await fetch(BASE+path,{method:'POST',body,signal,cache:'no-store',headers:{'Content-Type':'audio/wav','X-Session-Token':token,'X-Media-Approval':approval}}))
+  return response.json() as Promise<T>
+}
 export async function allPages<T>(path:string,signal?:AbortSignal){
   const result:T[]=[]
   let cursor:string|null=null

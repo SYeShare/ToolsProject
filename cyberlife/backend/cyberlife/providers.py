@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import AsyncIterator, Protocol
+from typing import AsyncIterator, Protocol, Callable
 import asyncio
 
 
@@ -11,6 +11,10 @@ class ModelRequest:
     model: dict | None = None
     memories: tuple[str,...] = ()
     extra_context: str = ""
+    tool_mode: str = "off"
+    attachments: tuple[dict,...] = ()
+    image_data: tuple[bytes,...] = ()
+    vision_preflight: Callable[[],None] | None = None
 
 
 @dataclass(frozen=True)
@@ -18,6 +22,7 @@ class ModelEvent:
     kind: str
     delta: str = ""
     usage: tuple[int, int] | tuple[int, int, int] | None = None
+    data: dict | None = None
 
 
 class Provider(Protocol):
@@ -29,6 +34,8 @@ class MockProvider:
     async def stream(self, request: ModelRequest):
         name = request.character["name"]
         text = f"【Mock / {name}】收到你的消息。这是本地模拟回复，未调用真实模型。"
+        if request.attachments:
+            text += f"（收到 {len(request.attachments)} 张图片附件，仅模拟接收，未识别图像内容）"
         if request.memories:
             text += f"（本地检索命中 {len(request.memories)} 条记忆）"
         text = text.encode("utf-8")[:request.max_output_tokens].decode("utf-8", errors="ignore")

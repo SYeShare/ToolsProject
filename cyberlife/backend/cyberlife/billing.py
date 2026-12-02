@@ -91,7 +91,8 @@ class Billing:
         model=snap["model"]
         if model["provider"]=="mock":
             return
-        rate=rate_for(self.db,model)
+        vision="vision_guard" in snap
+        rate=None if vision else rate_for(self.db,model)
         if rate is None and self.db.one("SELECT currency FROM money_budgets WHERE daily_nanos IS NOT NULL OR monthly_nanos IS NOT NULL LIMIT 1"):
             raise Problem("PRICE_REQUIRED","已启用金额预算，外部模型须配置有效价格",429)
         currency=rate["currency"] if rate else None
@@ -118,7 +119,7 @@ class Billing:
     def rows(self,period):
         stamp=now()
         prefix=stamp[:10] if period=="today" else stamp[:7] if period=="month" else ""
-        return self.db.all("SELECT u.id,u.created_at,u.status,u.input_tokens,u.output_tokens,t.character_id,json_extract(t.model_snapshot_json,'$.character.name') AS character_name,json_extract(t.model_snapshot_json,'$.model.id') AS model_id,json_extract(t.model_snapshot_json,'$.model.label') AS model_label,json_extract(t.model_snapshot_json,'$.model.model_name') AS model_name,json_extract(t.model_snapshot_json,'$.model.base_url') AS base_url,json_extract(t.model_snapshot_json,'$.model.provider') AS provider,b.currency,b.cost_nanos,b.reserved_nanos,b.cached_tokens,b.source FROM usage u JOIN turns t ON t.id=u.turn_id LEFT JOIN billing_entries b ON b.usage_id=u.id WHERE u.created_at LIKE ? ORDER BY u.created_at DESC,u.id",(prefix+"%",))
+        return self.db.all("SELECT u.id,u.created_at,u.status,u.input_tokens,u.output_tokens,t.character_id,json_extract(t.model_snapshot_json,'$.character.name') AS character_name,json_extract(t.model_snapshot_json,'$.model.id') AS model_id,json_extract(t.model_snapshot_json,'$.model.label') AS model_label,json_extract(t.model_snapshot_json,'$.model.model_name') AS model_name,json_extract(t.model_snapshot_json,'$.model.base_url') AS base_url,json_extract(t.model_snapshot_json,'$.model.provider') AS provider,b.currency,b.cost_nanos,b.reserved_nanos,b.cached_tokens,b.source,json_type(t.model_snapshot_json,'$.vision_guard') IS NOT NULL AS vision FROM usage u JOIN turns t ON t.id=u.turn_id LEFT JOIN billing_entries b ON b.usage_id=u.id WHERE u.created_at LIKE ? ORDER BY u.created_at DESC,u.id",(prefix+"%",))
 
     def summarize(self,rows,dimension=None):
         groups={}
@@ -162,7 +163,7 @@ class Billing:
         if rate["cache_mills"] is not None and rate["cache_mills"]!=rate["input_mills"]:
             raise Problem("INVALID_ARGUMENT","历史补算仅支持统一输入价格（历史缓存量可能缺失）")
         with self.db.tx():
-            rows=[r for r in self.rows("all") if r["model_id"]==mid and [r["base_url"],r["model_name"]]==identity(model) and r["status"]=="reported" and r["cost_nanos"] is None and (r["source"] is None or r["currency"] is None)]
+            rows=[r for r in self.rows("all") if r["model_id"]==mid and [r["base_url"],r["model_name"]]==identity(model) and r["status"]=="reported" and r["cost_nanos"] is None and not r["vision"] and (r["source"] is None or r["currency"] is None)]
             total=sum(cost(rate,r["input_tokens"],r["output_tokens"],None) for r in rows)
             token=hashlib.sha256(encode([mid,revision,model_revision,sorted(r["id"] for r in rows)]).encode()).hexdigest()
             if confirm:

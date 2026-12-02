@@ -72,7 +72,7 @@ class Store:
                           (MOCK,OWNER,"本地 Mock","mock","mock-v1",32768,0.7,2048,1,1))
                 c.execute("PRAGMA user_version=1")
             version = 1
-        elif version not in (1,2,3,4,5,6,7,8,9,10,11,12,13,14,15) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
+        elif version not in (1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
             raise RuntimeError("Unsupported or changed database schema; migration required")
         migration = """CREATE TABLE model_profiles_v2(id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES owners(id), label TEXT NOT NULL, provider TEXT NOT NULL CHECK(provider IN ('mock','openai_compatible')), model_name TEXT NOT NULL, context_tokens INTEGER NOT NULL, temperature REAL NOT NULL, max_output_tokens INTEGER NOT NULL, enabled INTEGER NOT NULL, revision INTEGER NOT NULL, base_url TEXT NOT NULL DEFAULT '', secret_ref TEXT NOT NULL DEFAULT '')"""
         checksum2 = hashlib.sha256(migration.encode()).hexdigest()
@@ -274,18 +274,211 @@ class Store:
             "CREATE INDEX info_audit_conv ON info_audit(conversation_id,created_at)"
         )
         checksum15=hashlib.sha256(";".join(migration15).encode()).hexdigest()
-        if version==15:
+        if version>=15:
             if self.one("SELECT checksum FROM schema_migrations WHERE version=15") != {"checksum":checksum15}:
                 raise RuntimeError("Unsupported schema v15 checksum")
+        else:
+            self.backup(14)
+            with self.tx():
+                for sql in migration15:
+                    c.execute(sql)
+                if c.execute("PRAGMA foreign_key_check").fetchone():
+                    raise RuntimeError("Migration foreign key check failed")
+                c.execute("INSERT INTO schema_migrations VALUES(15,?,?)",(now(),checksum15))
+                c.execute("PRAGMA user_version=15")
+        migration16=(
+            "ALTER TABLE scheduled_jobs ADD COLUMN include_memory INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE scheduled_jobs ADD COLUMN include_relation INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE scheduled_jobs ADD COLUMN cooldown_minutes INTEGER NOT NULL DEFAULT 0",
+            "UPDATE info_policies SET mode='confirm',guard=NULL,expires_at=NULL,revision=revision+1 WHERE mode='auto'"
+        )
+        checksum16=hashlib.sha256(";".join(migration16).encode()).hexdigest()
+        if version>=16:
+            if self.one("SELECT checksum FROM schema_migrations WHERE version=16") != {"checksum":checksum16}:
+                raise RuntimeError("Unsupported schema v16 checksum")
+        else:
+            self.backup(15)
+            with self.tx():
+                for sql in migration16:
+                    c.execute(sql)
+                if c.execute("PRAGMA foreign_key_check").fetchone():
+                    raise RuntimeError("Migration foreign key check failed")
+                c.execute("INSERT INTO schema_migrations VALUES(16,?,?)",(now(),checksum16))
+                c.execute("PRAGMA user_version=16")
+        migration17=(
+            "ALTER TABLE info_network ADD COLUMN search_provider TEXT CHECK(search_provider IN ('brave','tavily','deepseek','off'))",
+            "ALTER TABLE info_network ADD COLUMN daily_search_limit INTEGER CHECK(daily_search_limit BETWEEN 0 AND 1000)",
+            "ALTER TABLE info_network ADD COLUMN daily_weather_limit INTEGER CHECK(daily_weather_limit BETWEEN 0 AND 1000)",
+            "ALTER TABLE info_network ADD COLUMN fetch_enabled INTEGER CHECK(fetch_enabled IN (0,1))",
+            "ALTER TABLE info_network ADD COLUMN daily_native_limit INTEGER NOT NULL DEFAULT 0 CHECK(daily_native_limit BETWEEN 0 AND 100)",
+            "CREATE TABLE native_tool_runs(run_id TEXT PRIMARY KEY REFERENCES runs(id),created_at TEXT NOT NULL)",
+            "CREATE TABLE info_request_details(call_id TEXT PRIMARY KEY REFERENCES info_calls(id),provider TEXT NOT NULL,operation TEXT NOT NULL,status TEXT NOT NULL,elapsed_ms INTEGER,cost_mills INTEGER)",
+            "UPDATE info_policies SET mode='confirm',guard=NULL,expires_at=NULL,revision=revision+1 WHERE mode='auto'"
+        )
+        checksum17=hashlib.sha256(";".join(migration17).encode()).hexdigest()
+        if version>=17:
+            if self.one("SELECT checksum FROM schema_migrations WHERE version=17") != {"checksum":checksum17}:
+                raise RuntimeError("Unsupported schema v17 checksum")
+        else:
+            self.backup(16)
+            with self.tx():
+                for sql in migration17:c.execute(sql)
+                if c.execute("PRAGMA foreign_key_check").fetchone():
+                    raise RuntimeError("Migration foreign key check failed")
+                c.execute("INSERT INTO schema_migrations VALUES(17,?,?)",(now(),checksum17))
+                c.execute("PRAGMA user_version=17")
+        migration18=(
+            "CREATE TABLE media_settings(id INTEGER PRIMARY KEY CHECK(id=1),daily_stt_limit INTEGER NOT NULL CHECK(daily_stt_limit BETWEEN 0 AND 100),daily_tts_limit INTEGER NOT NULL CHECK(daily_tts_limit BETWEEN 0 AND 100),revision INTEGER NOT NULL)",
+            "INSERT INTO media_settings VALUES(1,10,20,1)",
+            "CREATE TABLE media_profiles(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL REFERENCES owners(id),label TEXT NOT NULL,capability TEXT NOT NULL CHECK(capability IN ('stt','tts')),adapter TEXT NOT NULL CHECK(adapter='mock'),enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),revision INTEGER NOT NULL,created_at TEXT NOT NULL,archived_at TEXT)",
+            "INSERT INTO media_profiles VALUES('mock-stt','local','本地模拟 STT','stt','mock',0,1,'1970-01-01T00:00:00+00:00',NULL)",
+            "INSERT INTO media_profiles VALUES('mock-tts','local','本地模拟 TTS','tts','mock',0,1,'1970-01-01T00:00:00+00:00',NULL)",
+            "CREATE TABLE media_jobs(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL REFERENCES owners(id),profile_id TEXT NOT NULL REFERENCES media_profiles(id),profile_label TEXT NOT NULL,profile_revision INTEGER NOT NULL,capability TEXT NOT NULL CHECK(capability IN ('stt','tts')),client_key TEXT NOT NULL,request_hash TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('running','completed','failed','unknown')),day_utc TEXT NOT NULL,created_at TEXT NOT NULL,ended_at TEXT,elapsed_ms INTEGER,error_code TEXT,result_json TEXT,UNIQUE(owner_id,client_key))",
+            "CREATE INDEX media_jobs_day ON media_jobs(owner_id,capability,day_utc)",
+            "CREATE TABLE media_usage(job_id TEXT PRIMARY KEY REFERENCES media_jobs(id),unit TEXT NOT NULL,quantity_actual INTEGER,status TEXT NOT NULL CHECK(status IN ('reserved','mock','mock_failed','unknown')))"
+        )
+        checksum18=hashlib.sha256(";".join(migration18).encode()).hexdigest()
+        if version>=18:
+            if self.one("SELECT checksum FROM schema_migrations WHERE version=18") != {"checksum":checksum18}:
+                raise RuntimeError("Unsupported schema v18 checksum")
+        else:
+            self.backup(17)
+            with self.tx():
+                for sql in migration18:c.execute(sql)
+                if c.execute("PRAGMA foreign_key_check").fetchone():
+                    raise RuntimeError("Migration foreign key check failed")
+                c.execute("INSERT INTO schema_migrations VALUES(18,?,?)",(now(),checksum18))
+                c.execute("PRAGMA user_version=18")
+        migration19=(
+            "CREATE TABLE stt_settings(id INTEGER PRIMARY KEY CHECK(id=1),enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),daily_calls INTEGER NOT NULL CHECK(daily_calls BETWEEN 0 AND 100),daily_seconds INTEGER NOT NULL CHECK(daily_seconds BETWEEN 0 AND 3600),daily_budget_micros INTEGER NOT NULL CHECK(daily_budget_micros BETWEEN 0 AND 1000000),revision INTEGER NOT NULL)",
+            "INSERT INTO stt_settings VALUES(1,0,0,0,0,1)",
+            "CREATE TABLE stt_requests(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL REFERENCES owners(id),conversation_id TEXT NOT NULL REFERENCES conversations(id),provider TEXT NOT NULL CHECK(provider IN ('mock','openai')),profile_id TEXT NOT NULL,client_key TEXT NOT NULL,request_hash TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('running','completed','failed','unknown')),day_utc TEXT NOT NULL,duration_ms INTEGER NOT NULL CHECK(duration_ms BETWEEN 1 AND 60000),estimated_micros INTEGER NOT NULL CHECK(estimated_micros>=0),created_at TEXT NOT NULL,ended_at TEXT,error_code TEXT,UNIQUE(owner_id,client_key))",
+            "CREATE INDEX stt_requests_day ON stt_requests(owner_id,provider,day_utc)"
+        )
+        checksum19=hashlib.sha256(";".join(migration19).encode()).hexdigest()
+        if version>=19:
+            if self.one("SELECT checksum FROM schema_migrations WHERE version=19") != {"checksum":checksum19}:
+                raise RuntimeError("Unsupported schema v19 checksum")
+        else:
+            self.backup(18)
+            with self.tx():
+                for sql in migration19:c.execute(sql)
+                if c.execute("PRAGMA foreign_key_check").fetchone():
+                    raise RuntimeError("Migration foreign key check failed")
+                c.execute("INSERT INTO schema_migrations VALUES(19,?,?)",(now(),checksum19))
+                c.execute("PRAGMA user_version=19")
+        migration20=(
+            "CREATE TABLE tts_settings(id INTEGER PRIMARY KEY CHECK(id=1),enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),daily_calls INTEGER NOT NULL CHECK(daily_calls BETWEEN 0 AND 100),daily_characters INTEGER NOT NULL CHECK(daily_characters BETWEEN 0 AND 50000),revision INTEGER NOT NULL)",
+            "INSERT INTO tts_settings VALUES(1,0,0,0,1)",
+            "CREATE TABLE character_voice(character_id TEXT PRIMARY KEY REFERENCES characters(id),provider TEXT NOT NULL CHECK(provider IN ('off','mock','windows')),profile_id TEXT REFERENCES media_profiles(id),voice_id TEXT NOT NULL,rate INTEGER NOT NULL CHECK(rate BETWEEN -5 AND 5),revision INTEGER NOT NULL)",
+            "CREATE TABLE tts_requests(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL REFERENCES owners(id),conversation_id TEXT REFERENCES conversations(id),message_id TEXT REFERENCES messages(id),character_id TEXT NOT NULL REFERENCES characters(id),provider TEXT NOT NULL CHECK(provider IN ('mock','windows')),voice_id TEXT NOT NULL,rate INTEGER NOT NULL,characters INTEGER NOT NULL CHECK(characters BETWEEN 1 AND 500),client_key TEXT NOT NULL,request_hash TEXT NOT NULL,guard_hash TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('running','completed','failed','unknown')),day_utc TEXT NOT NULL,created_at TEXT NOT NULL,ended_at TEXT,error_code TEXT,UNIQUE(owner_id,client_key),CHECK((conversation_id IS NULL)=(message_id IS NULL)))",
+            "CREATE INDEX tts_requests_day ON tts_requests(owner_id,provider,day_utc)",
+            "CREATE INDEX tts_requests_message ON tts_requests(conversation_id,message_id,character_id)",
+            "CREATE TABLE tts_audio(job_id TEXT PRIMARY KEY REFERENCES tts_requests(id),data BLOB NOT NULL,bytes INTEGER NOT NULL CHECK(bytes BETWEEN 46 AND 4194304 AND length(data)=bytes),duration_ms INTEGER NOT NULL CHECK(duration_ms BETWEEN 1 AND 60000),sha256 TEXT NOT NULL CHECK(length(sha256)=64))"
+        )
+        checksum20=hashlib.sha256(";".join(migration20).encode()).hexdigest()
+        if version>=20:
+            if self.one("SELECT checksum FROM schema_migrations WHERE version=20") != {"checksum":checksum20}:
+                raise RuntimeError("Unsupported schema v20 checksum")
+        else:
+            self.backup(19)
+            with self.tx():
+                for sql in migration20:c.execute(sql)
+                if c.execute("PRAGMA foreign_key_check").fetchone():
+                    raise RuntimeError("Migration foreign key check failed")
+                c.execute("INSERT INTO schema_migrations VALUES(20,?,?)",(now(),checksum20))
+                c.execute("PRAGMA user_version=20")
+        migration21=(
+            "ALTER TABLE tts_requests ADD COLUMN auto_mode INTEGER NOT NULL DEFAULT 0 CHECK(auto_mode IN (0,1))",
+            "CREATE UNIQUE INDEX tts_auto_message ON tts_requests(conversation_id,message_id) WHERE auto_mode=1",
+            "CREATE INDEX tts_auto_day ON tts_requests(owner_id,conversation_id,day_utc) WHERE auto_mode=1"
+        )
+        checksum21=hashlib.sha256(";".join(migration21).encode()).hexdigest()
+        if version>=21:
+            if self.one("SELECT checksum FROM schema_migrations WHERE version=21") != {"checksum":checksum21}:
+                raise RuntimeError("Unsupported schema v21 checksum")
+        else:
+            self.backup(20)
+            with self.tx():
+                for sql in migration21:c.execute(sql)
+                if c.execute("PRAGMA foreign_key_check").fetchone():
+                    raise RuntimeError("Migration foreign key check failed")
+                c.execute("INSERT INTO schema_migrations VALUES(21,?,?)",(now(),checksum21))
+                c.execute("PRAGMA user_version=21")
+        migration22=(
+            "CREATE TABLE audio_policy(id INTEGER PRIMARY KEY CHECK(id=1),capacity_mib INTEGER NOT NULL CHECK(capacity_mib BETWEEN 4 AND 64),retention_days INTEGER NOT NULL CHECK(retention_days BETWEEN 0 AND 365),auto_cleanup INTEGER NOT NULL CHECK(auto_cleanup IN (0,1)),revision INTEGER NOT NULL)",
+            "INSERT INTO audio_policy VALUES(1,64,30,0,1)",
+            "CREATE TABLE audio_cleanup_log(id TEXT PRIMARY KEY,mode TEXT NOT NULL CHECK(mode IN ('manual','single','auto')),count INTEGER NOT NULL CHECK(count>0),bytes INTEGER NOT NULL CHECK(bytes>0),created_at TEXT NOT NULL)",
+            "CREATE TABLE audio_cache_hits(owner_id TEXT NOT NULL REFERENCES owners(id),client_key TEXT NOT NULL,request_hash TEXT NOT NULL,job_id TEXT NOT NULL REFERENCES tts_requests(id),day_utc TEXT NOT NULL,created_at TEXT NOT NULL,PRIMARY KEY(owner_id,client_key))"
+        )
+        checksum22=hashlib.sha256(";".join(migration22).encode()).hexdigest()
+        if version>=22:
+            if self.one("SELECT checksum FROM schema_migrations WHERE version=22") != {"checksum":checksum22}:
+                raise RuntimeError("Unsupported schema v22 checksum")
+        else:
+            self.backup(21)
+            with self.tx():
+                for sql in migration22:c.execute(sql)
+                if c.execute("PRAGMA foreign_key_check").fetchone():
+                    raise RuntimeError("Migration foreign key check failed")
+                c.execute("INSERT INTO schema_migrations VALUES(22,?,?)",(now(),checksum22))
+                c.execute("PRAGMA user_version=22")
+        migration23=(
+            "CREATE TABLE avatar_assets(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL REFERENCES owners(id),character_id TEXT NOT NULL UNIQUE REFERENCES characters(id),width INTEGER NOT NULL CHECK(width BETWEEN 1 AND 1024),height INTEGER NOT NULL CHECK(height BETWEEN 1 AND 1024),thumb_side INTEGER NOT NULL CHECK(thumb_side BETWEEN 1 AND 256),data BLOB NOT NULL,thumbnail BLOB NOT NULL,bytes INTEGER NOT NULL CHECK(bytes=length(data)+length(thumbnail) AND bytes<=6291456),sha256 TEXT NOT NULL CHECK(length(sha256)=64),thumbnail_sha256 TEXT NOT NULL CHECK(length(thumbnail_sha256)=64),created_at TEXT NOT NULL)"
+        ,)
+        checksum23=hashlib.sha256(";".join(migration23).encode()).hexdigest()
+        if version>=23:
+            if self.one("SELECT checksum FROM schema_migrations WHERE version=23") != {"checksum":checksum23}:
+                raise RuntimeError("Unsupported schema v23 checksum")
+        else:
+            self.backup(22)
+            with self.tx():
+                for sql in migration23:c.execute(sql)
+                if c.execute("PRAGMA foreign_key_check").fetchone():
+                    raise RuntimeError("Migration foreign key check failed")
+                c.execute("INSERT INTO schema_migrations VALUES(23,?,?)",(now(),checksum23))
+                c.execute("PRAGMA user_version=23")
+        migration24=(
+            "CREATE TABLE image_resources(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL REFERENCES owners(id),scope TEXT NOT NULL CHECK(scope IN ('library','role')),scope_id TEXT REFERENCES characters(id),width INTEGER NOT NULL CHECK(width BETWEEN 1 AND 1024),height INTEGER NOT NULL CHECK(height BETWEEN 1 AND 1024),thumb_side INTEGER NOT NULL CHECK(thumb_side BETWEEN 1 AND 256),data BLOB NOT NULL,thumbnail BLOB NOT NULL,bytes INTEGER NOT NULL CHECK(bytes=length(data)+length(thumbnail) AND bytes<=6291456),sha256 TEXT NOT NULL CHECK(length(sha256)=64),thumbnail_sha256 TEXT NOT NULL CHECK(length(thumbnail_sha256)=64),created_at TEXT NOT NULL,CHECK((scope='library' AND scope_id IS NULL) OR (scope='role' AND scope_id IS NOT NULL)))",
+            "CREATE INDEX image_resources_owner ON image_resources(owner_id,created_at,id)",
+            "CREATE TABLE role_avatars(character_id TEXT PRIMARY KEY REFERENCES characters(id),asset_id TEXT NOT NULL REFERENCES image_resources(id))",
+            "CREATE INDEX role_avatars_asset ON role_avatars(asset_id)",
+            "CREATE TABLE message_avatars(message_id TEXT PRIMARY KEY REFERENCES messages(id),asset_id TEXT NOT NULL REFERENCES image_resources(id))",
+            "CREATE INDEX message_avatars_asset ON message_avatars(asset_id)",
+            "INSERT INTO image_resources SELECT id,owner_id,'role',character_id,width,height,thumb_side,data,thumbnail,bytes,sha256,thumbnail_sha256,created_at FROM avatar_assets",
+            "INSERT INTO role_avatars SELECT character_id,id FROM avatar_assets",
+            "DROP TABLE avatar_assets",
+            "CREATE TRIGGER snapshot_message_avatar AFTER INSERT ON messages WHEN NEW.sender_kind='character' AND NEW.status='committed' BEGIN INSERT INTO message_avatars(message_id,asset_id) SELECT NEW.id,asset_id FROM role_avatars WHERE character_id=NEW.character_id; END"
+        )
+        checksum24=hashlib.sha256(";".join(migration24).encode()).hexdigest()
+        if version>=24:
+            if self.one("SELECT checksum FROM schema_migrations WHERE version=24") != {"checksum":checksum24}:
+                raise RuntimeError("Unsupported schema v24 checksum")
+        else:
+            self.backup(23)
+            with self.tx():
+                for sql in migration24:c.execute(sql)
+                if c.execute("PRAGMA foreign_key_check").fetchone():
+                    raise RuntimeError("Migration foreign key check failed")
+                c.execute("INSERT INTO schema_migrations VALUES(24,?,?)",(now(),checksum24))
+                c.execute("PRAGMA user_version=24")
+        migration25=(
+            "CREATE TABLE vision_capabilities(model_id TEXT PRIMARY KEY REFERENCES model_profiles(id),enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),revision INTEGER NOT NULL,model_revision INTEGER NOT NULL)",
+            "CREATE TABLE message_assets(message_id TEXT NOT NULL REFERENCES messages(id),position INTEGER NOT NULL CHECK(position BETWEEN 0 AND 3),asset_id TEXT NOT NULL REFERENCES image_resources(id),PRIMARY KEY(message_id,position),UNIQUE(message_id,asset_id))",
+            "CREATE INDEX message_assets_asset ON message_assets(asset_id)"
+        )
+        checksum25=hashlib.sha256(";".join(migration25).encode()).hexdigest()
+        if version==25:
+            if self.one("SELECT checksum FROM schema_migrations WHERE version=25") != {"checksum":checksum25}:
+                raise RuntimeError("Unsupported schema v25 checksum")
             return
-        self.backup(14)
+        self.backup(24)
         with self.tx():
-            for sql in migration15:
-                c.execute(sql)
+            for sql in migration25:c.execute(sql)
             if c.execute("PRAGMA foreign_key_check").fetchone():
                 raise RuntimeError("Migration foreign key check failed")
-            c.execute("INSERT INTO schema_migrations VALUES(15,?,?)",(now(),checksum15))
-            c.execute("PRAGMA user_version=15")
+            c.execute("INSERT INTO schema_migrations VALUES(25,?,?)",(now(),checksum25))
+            c.execute("PRAGMA user_version=25")
 
     def migrate_v6(self,migration6,checksum6):
         c=self.conn
@@ -393,6 +586,11 @@ class Store:
         with self.tx():
             self.execute("UPDATE outbox SET status='unknown',error_code='INTERRUPTED',revision=revision+1,updated_at=? WHERE status='sending'",(now(),))
             self.execute("UPDATE info_audit SET status='failed',error_code='INTERRUPTED' WHERE status='started'")
+            self.execute("UPDATE info_request_details SET status='unknown' WHERE status='started'")
+            self.execute("UPDATE tts_requests SET state='unknown',error_code='INTERRUPTED',ended_at=? WHERE state='running'",(now(),))
+            self.execute("UPDATE stt_requests SET state='unknown',error_code='INTERRUPTED',ended_at=? WHERE state='running'",(now(),))
+            self.execute("UPDATE media_usage SET status='unknown' WHERE status='reserved'")
+            self.execute("UPDATE media_jobs SET state='unknown',error_code='INTERRUPTED',ended_at=? WHERE state='running'",(now(),))
             for row in self.all("SELECT id FROM runs WHERE status IN ('queued','running','cancel_requested')"):
                 rid = row["id"]
                 self.execute("UPDATE runs SET status='interrupted',error_code='INTERRUPTED',ended_at=? WHERE id=?", (now(),rid))

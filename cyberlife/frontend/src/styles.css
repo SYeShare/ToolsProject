@@ -262,3 +262,25 @@ nav {display:flex;flex-direction:column;gap:2px;overflow:auto;min-height:0;scrol
 .info-policy select{max-width:100%;padding:4px 6px;font-size:12px;background:#f1edff}
 .info-audit{max-height:260px;overflow:auto;overflow-wrap:anywhere}
 .info-audit p{margin:5px 0}
+
+/* CL-603A: media settings follow the existing responsive settings grid. */
+.settings-grid>.media-settings{grid-column:1/-1}
+.media-fields{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin:10px 0}
+.media-fields label{display:grid;gap:4px;min-width:0;flex:1 1 200px;font-size:13px}
+.media-fields input:not([type=checkbox]),.media-fields select{width:100%;box-sizing:border-box}
+.media-fields .media-toggle{display:flex;align-items:center;gap:6px;flex:0 1 auto;padding:8px 0}
+.media-settings details{margin:12px 0}.media-settings summary{cursor:pointer;font-size:13px}.media-job{border-top:1px solid var(--border);padding:8px 0;font-size:13px;overflow-wrap:anywhere}
+
+.settings-grid>.stt-settings{grid-column:1/-1}.voice-modal audio,.voice-modal textarea,.voice-modal select{width:100%;max-width:100%;box-sizing:border-box}.voice-modal textarea{min-height:100px}.voice-modal label{display:grid;gap:6px;margin:10px 0}.voice-modal{overflow:auto;max-height:85vh}.voice-button{flex-shrink:0}
+
+.settings-grid>.tts-settings{grid-column:1/-1}.speech-modal{max-height:85vh;overflow:auto}.speech-modal audio{width:100%;max-width:100%}.speech-clip{border-top:1px solid var(--border);padding:8px 0;overflow-wrap:anywhere}.speech-message-button{display:block;margin-top:8px;font-size:12px}.role-actions{flex-wrap:wrap}
+
+.auto-speech{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 12px;border-top:1px solid var(--border);font-size:12px;min-width:0}.auto-speech label{display:flex;align-items:center;gap:5px}.auto-speech audio{height:32px;width:240px;max-width:100%}.auto-speech audio[hidden]{display:none}.auto-speech span{overflow-wrap:anywhere}.auto-speech button{font-size:12px}
+
+.settings-grid>.audio-resources{grid-column:1/-1}.audio-resources audio{width:100%;max-width:100%}.audio-resources .speech-clip{overflow-wrap:anywhere}.audio-cleanup-preview{padding:10px;border:1px solid var(--border);border-radius:8px;margin:8px 0}.audio-cleanup-preview details{max-height:240px;overflow:auto}
+
+.role-avatar-image{width:100%;height:100%;border-radius:50%;object-fit:cover}.avatar-preview{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.avatar-preview img{max-width:220px;max-height:220px;object-fit:contain}.avatar-preview canvas{width:128px;height:128px;border-radius:50%;border:1px solid var(--border)}
+
+.settings-grid>.image-resources{grid-column:1/-1}.image-resources .avatar-preview img{max-width:min(100%,512px);max-height:420px}
+
+.attachment-picker{padding:5px 12px;border-top:1px solid var(--border)}.attachment-list{display:flex;gap:8px;flex-wrap:wrap;margin:5px 0}.attachment-thumb{display:inline-flex;flex-direction:column;gap:3px;max-width:120px;vertical-align:top}.attachment-thumb img{width:120px;height:90px;object-fit:contain;border-radius:6px}.attachment-menu{max-height:220px;overflow:auto;display:flex;gap:6px;flex-wrap:wrap;align-items:center}.vision-capability{font-size:12px}

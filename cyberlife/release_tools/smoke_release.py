@@ -51,14 +51,14 @@ def main(archive):
         print("PASS release detects tampered file",flush=True)
         opener=build_opener(ProxyHandler({}))
         token=None
-        def request(path,body=None):
+        def request(path,body=None,method=None):
             headers={}
             if token: headers["X-Session-Token"]=token
             data=None
             if body is not None:
                 headers["Content-Type"]="application/json"
                 data=json.dumps(body).encode("utf-8")
-            with opener.open(Request(f"http://127.0.0.1:{port}"+path,data,headers),timeout=3) as response:
+            with opener.open(Request(f"http://127.0.0.1:{port}"+path,data,headers,method=method),timeout=3) as response:
                 raw=response.read()
                 return json.loads(raw) if "application/json" in response.headers.get("Content-Type","") else raw
         process=None
@@ -72,7 +72,7 @@ def main(archive):
                     raise RuntimeError("Packaged server exited")
                 try:
                     health=request("/api/v1/health")
-                    if health["version"]=="0.6.0" and health["db_schema"]==15:
+                    if health["version"]=="0.7.1-alpha.4" and health["db_schema"]==25:
                         token=request("/api/v1/session")["token"]
                         return
                 except (OSError,ValueError,KeyError):
@@ -105,6 +105,30 @@ def main(archive):
             msgs=request("/api/v1/conversations/"+cid+"/messages")["items"]
             assert len(msgs)==2 and msgs[-1]["model_source"]["provider"]=="mock"
             print("PASS extracted release health, UI, Mock chat and metrics",flush=True)
+            media="/api/v1/media/"
+            profile=next(p for p in request(media+"profiles")["items"] if p["id"]=="mock-tts")
+            request(media+"profiles/mock-tts",{"expected_revision":profile["revision"],"label":profile["label"],"enabled":True},"PATCH")
+            rid=role["id"]
+            role_path="/api/v1/characters/"+rid
+            request(role_path+"/voice",{"provider":"mock","profile_id":"mock-tts","voice_id":"mock-soft","rate":0,"expected_revision":0},"PATCH")
+            speech=role_path+"/speech"
+            suffix="?cid="+cid+"&mid="+msgs[-1]["id"]
+            preview=request(speech+"/preview"+suffix,{"client_key":str(uuid4())})
+            clip=request(speech+suffix,{"approval_token":preview["approval_token"]})
+            assert clip["state"]=="completed"
+            clip_id=clip["id"]
+            audio_path=media+"audio/"+clip_id+"/wav"
+            wav=request(audio_path)
+            assert wav[:4]==b"RIFF" and len(wav)==clip["bytes"]
+            preview=request(speech+"/preview"+suffix,{"client_key":str(uuid4())})
+            assert preview["cached"]
+            assert request(speech+suffix,{"approval_token":preview["approval_token"]})["cached"]
+            assert request(media+"audio-usage")["cache_hits"]==1
+            policy=request(media+"audio")["settings"]
+            assert policy["count"]==1 and not policy["auto_cleanup"]
+            request(media+"audio-policy",{"capacity_mib":32,"retention_days":7,"auto_cleanup":True,"expected_revision":policy["revision"]},"PATCH")
+            assert request(media+"audio-cleanup/preview",{})["items"]==[]
+            print("PASS packaged Mock TTS, WAV, cache, resource policy and same-day protection",flush=True)
             cli("--backup-db",ok=False)
             stop()
             assert json.loads(cli("--desktop-state"))["state"]=="free"
@@ -112,6 +136,10 @@ def main(archive):
             backup,=list((home/"backups").glob("manual-*.sqlite3"))
             start()
             assert len(request("/api/v1/conversations/"+cid+"/messages")["items"])==2
+            assert request(audio_path)==wav
+            assert request(media+"audio")["settings"]["auto_cleanup"]
+            request(media+"audio/"+clip_id,{"confirm":True},"DELETE")
+            assert request(media+"audio")["settings"]["count"]==0
             request("/api/v1/characters",{"name":"After backup"})
             stop()
             cli("--restore-db",str(backup),ok=False)
@@ -122,6 +150,14 @@ def main(archive):
             assert request("/api/v1/runtime")["paused"]
             assert len(request("/api/v1/characters")["items"])==1
             assert len(request("/api/v1/conversations/"+cid+"/messages")["items"])==2
+            restored=request(media+"audio")["settings"]
+            assert restored["count"]==1 and restored["capacity_mib"]==32 and restored["retention_days"]==7 and not restored["auto_cleanup"]
+            assert request(audio_path)==wav
+            assert request(media+"audio-usage")["cache_hits"]==1
+            assert not request(media+"tts-settings")["enabled"]
+            assert not request(media+"stt-settings")["enabled"]
+            assert all(not p["enabled"] for p in request(media+"profiles")["items"])
+            print("PASS packaged audio backup/restore and disabled media permissions",flush=True)
             stop()
             print("PASS stopped backup, restart persistence, guarded restore, pre-restore and daily backup",flush=True)
             print("PASS portable release smoke",flush=True)

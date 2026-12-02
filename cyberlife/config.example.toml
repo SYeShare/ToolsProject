@@ -15,6 +15,15 @@ run_timeout_sec = 300
 daily_token_limit = 50000
 monthly_token_limit = 1000000
 
+[info]
+# Search provider: brave / tavily / deepseek / off. Restart to apply. Keys are environment variables.
+search_provider = "brave"
+# Manual public HTTPS page reading; shares search quota; DeepSeek only.
+deepseek_fetch_enabled = false
+# UTC day, actual attempted requests; 0 disables that kind.
+daily_search_limit = 5
+daily_weather_limit = 20
+
 [features]
 auto_memory = false
 proactive_messages = false

@@ -1,4 +1,5 @@
-import type {ReactNode} from 'react'
+import {useState,useEffect,type ReactNode} from 'react'
+import {apiImage} from '../api/client'
 import {Box,Database,Settings,MessageCircle,Users,Layers,ListTodo,Link2,ShieldCheck,Plus,ChevronDown,UserRound,PanelRight,Power} from 'lucide-react'
 import type {Character,Conversation,Usage} from '../types'
 declare const __CYBERLIFE_BUILD__:{version:string;stage:string;built_at:string;kind:string}
@@ -9,10 +10,18 @@ const dateTime=new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'2-digit',d
 export const number=(n:number)=>n.toLocaleString('zh-CN')
 export const percentage=(used:number,limit:number)=>limit>0?Math.max(0,Math.min(100,Math.round(used/limit*100))):0
 export const navItems=[{id:'roles',label:'角色库',Icon:Users},{id:'memory',label:'记忆',Icon:Layers},{id:'social',label:'关系与日记',Icon:MessageCircle},{id:'tasks',label:'任务',Icon:ListTodo},{id:'channels',label:'渠道',Icon:Link2},{id:'review',label:'审核中心',Icon:ShieldCheck},{id:'billing',label:'用量与费用',Icon:Database},{id:'settings',label:'系统设置',Icon:Settings}] as const
-export function Avatar({role,name,size='normal'}:{role?:Character;name?:string;size?:'small'|'normal'|'large'}){
+export function Avatar({role,name,size='normal',historical=false,snapshotId}:{role?:Character;name?:string;size?:'small'|'normal'|'large';historical?:boolean;snapshotId?:string|null}){
   const label=name??role?.name??'我'
   const color=role?.color??'#8a83df'
-  return <span className={'avatar avatar-'+size} style={{background:'linear-gradient(145deg,'+color+',#d8d3ff)'}} aria-label={label}><span>{Array.from(label).slice(-1).join('')}</span></span>
+  const [src,setSrc]=useState<{id:string;url:string}|null>(null)
+  const id=historical?snapshotId:role?.avatar_asset_id
+  useEffect(()=>{
+    if(!id)return
+    const c=new AbortController();let url=''
+    void apiImage('/media/images/'+id+'/thumbnail',c.signal).then(blob=>{if(c.signal.aborted)return;url=URL.createObjectURL(blob);setSrc({id,url})}).catch(()=>{})
+    return()=>{c.abort();if(url)URL.revokeObjectURL(url)}
+  },[id])
+  return <span className={'avatar avatar-'+size} style={{background:'linear-gradient(145deg,'+color+',#d8d3ff)'}} aria-label={label}>{id&&src?.id===id?<img className="role-avatar-image" src={src.url} alt="" onError={()=>setSrc(null)}/>:<span>{Array.from(label).slice(-1).join('')}</span>}</span>
 }
 function City(){
   return <svg className="city" viewBox="0 0 240 150" aria-hidden="true"><defs><linearGradient id="city" x2="0" y2="1"><stop stopColor="#c9c8ff" stopOpacity=".15"/><stop offset="1" stopColor="#a59cfa" stopOpacity=".6"/></linearGradient></defs><g fill="url(#city)" stroke="#e3dfff"><path d="M0 150V85h20v-34h18v99M41 150V31l15-12 17 11v120M77 150V67h27v83M112 150V44h22v106M140 150V72h27v78M179 150V22l18-10 12 10v128M215 150V50h25v100"/><path d="M0 137Q120 80 240 81V93Q120 99 0 147Z" fill="#d9d6ff" stroke="#f6f3ff" strokeWidth="3"/></g><g stroke="#fff" opacity=".7"><path d="M48 38v74m8-70v75m8-70v70M184 29v60m7-65v64m9-60v63M27 62v45"/></g></svg>

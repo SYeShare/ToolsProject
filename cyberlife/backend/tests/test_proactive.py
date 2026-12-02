@@ -83,3 +83,70 @@ def test_random_window_and_budget(tmp_path):
         rid=data(c)["history"][0]["run_id"]
         assert end(c,rid)["error_code"]=="BUDGET_EXCEEDED"
         assert len(history(c,cid))==1
+
+def test_reviewed_proactive_context_and_revocation(tmp_path):
+    from test_social import relation
+    clock=Clock();provider=RecordingMock()
+    with client(tmp_path,clock,provider) as c:
+        a,b=roles(c,2);cid=create(c,[a],"private")["id"];other=create(c,[a],"private")["id"]
+        root="/api/v1/conversations/"+cid
+        m=c.post(root+"/memories",json={"content":"电影 公开兴趣"}).json()
+        c.post("/api/v1/conversations/"+other+"/memories",json={"content":"电影 PRIVATE_SENTINEL"})
+        c.post(root+"/social/"+a+"/relations/user",json=relation(note="虚构关系设定"))
+        cfg=config(cid,include_memory=True,include_relation=True)
+        cfg["content"]="聊聊电影"
+        j,p=enable(c,cfg)
+        assert "公开兴趣" in p["roles"][0]["context_text"] and "虚构关系设定" in p["roles"][0]["context_text"]
+        assert "PRIVATE_SENTINEL" not in str(p)
+        clock.move(1);tick(c)
+        rid=data(c)["history"][0]["run_id"]
+        result=end(c,rid)
+        assert result["status"]=="completed",result
+        assert "公开兴趣" in provider.requests[0].extra_context and "虚构关系设定" in provider.requests[0].extra_context
+        assert "PRIVATE_SENTINEL" not in provider.requests[0].extra_context
+        assert result["used_contexts"][0]["text"]==p["roles"][0]["context_text"]
+        c.patch(root+"/memories/"+m["id"],json={"expected_revision":m["revision"],"content":"电影 更新兴趣","status":"approved"})
+        clock.move(1440);tick(c)
+        assert data(c)["history"][0]["reason"]=="approval_expired"
+        assert not data(c)["items"][0]["enabled"] and len(provider.requests)==1
+
+def test_proactive_cooldown_across_tasks(tmp_path):
+    clock=Clock();provider=RecordingMock()
+    with client(tmp_path,clock,provider) as c:
+        a=roles(c,1)[0];cid=create(c,[a],"private")["id"]
+        enable(c,config(cid,cooldown_minutes=30))
+        second=config(cid,cooldown_minutes=30);second["clock"]="08:02"
+        enable(c,second)
+        clock.move(1);tick(c)
+        rid=data(c)["history"][0]["run_id"]
+        assert end(c,rid)["status"]=="completed"
+        clock.move(1);tick(c)
+        assert data(c)["history"][0]["reason"]=="cooldown"
+        assert len(provider.requests)==1
+
+def test_proactive_group_context_member_scope(tmp_path):
+    clock=Clock();provider=RecordingMock()
+    with client(tmp_path,clock,provider) as c:
+        a,b,d=roles(c,3)
+        cid=create(c,[a,b])["id"]
+        private=create(c,[a],"private")["id"]
+        root="/api/v1/conversations/"+cid
+        assert c.post(root+"/memories",json={"content":"电影 GROUP_PUBLIC"}).status_code==201
+        assert c.post("/api/v1/conversations/"+private+"/memories",json={"content":"电影 PRIVATE_SENTINEL"}).status_code==201
+        assert c.patch(root+"/members",json={"expected_revision":1,"member_ids":[a,b,d]}).status_code==200
+        cfg=config(cid,turns=3,include_memory=True)
+        cfg["content"]="聊聊电影"
+        assert c.post("/api/v1/scheduled-jobs/preview",json={**cfg,"include_relation":True}).status_code==400
+        j,p=enable(c,cfg)
+        assert "GROUP_PUBLIC" in p["roles"][0]["context_text"]
+        assert "GROUP_PUBLIC" in p["roles"][1]["context_text"]
+        assert "GROUP_PUBLIC" not in p["roles"][2]["context_text"]
+        assert "PRIVATE_SENTINEL" not in str(p)
+        clock.move(1);tick(c)
+        rid=data(c)["history"][0]["run_id"]
+        result=end(c,rid)
+        assert result["status"]=="completed",result
+        assert len(provider.requests)==3
+        assert "GROUP_PUBLIC" in provider.requests[0].extra_context
+        assert "GROUP_PUBLIC" not in provider.requests[2].extra_context
+        assert all("PRIVATE_SENTINEL" not in r.extra_context for r in provider.requests)

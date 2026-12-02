@@ -18,6 +18,10 @@ class Settings:
     queue_timeout_sec: int = 60
     run_timeout_sec: int = 300
     trusted_lan_base_urls: tuple[str,...] = ()
+    search_provider: str = "brave"
+    deepseek_fetch_enabled: bool = False
+    daily_search_limit: int = 5
+    daily_weather_limit: int = 20
 
     @classmethod
     def load(cls):
@@ -31,6 +35,9 @@ class Settings:
         if any(raw.get("features", {}).values()):
             raise ValueError("External and proactive features are not implemented")
         runtime, budget = raw.get("runtime", {}), raw.get("budget", {})
+        info = raw.get("info", {})
+        if not isinstance(info,dict):
+            raise ValueError("Invalid info settings")
         values = {}
         for source, key, default, low, high in [
             (server, "port", 8765, 1024, 65535),
@@ -41,6 +48,8 @@ class Settings:
             (runtime, "turn_timeout_sec", 120, 1, 600),
             (runtime, "queue_timeout_sec", 60, 1, 600),
             (runtime, "run_timeout_sec", 300, 1, 1800),
+            (info, "daily_search_limit", 5, 0, 1000),
+            (info, "daily_weather_limit", 20, 0, 1000),
             (budget, "daily_token_limit", 50000, 1, 1000000000),
             (budget, "monthly_token_limit", 1000000, 1, 1000000000),
         ]:
@@ -48,6 +57,14 @@ class Settings:
             if type(v) is not int or not low <= v <= high:
                 raise ValueError(f"Invalid setting: {key}")
             values[key] = v
+        provider = info.get("search_provider", "brave")
+        if provider not in ("brave", "tavily", "deepseek", "off"):
+            raise ValueError("Invalid search_provider")
+        values["search_provider"] = provider
+        fetch = info.get("deepseek_fetch_enabled", False)
+        if type(fetch) is not bool:
+            raise ValueError("Invalid deepseek_fetch_enabled")
+        values["deepseek_fetch_enabled"] = fetch
         from .gateway import normalize_lan_url
         urls=raw.get("gateway",{}).get("trusted_lan_base_urls",[])
         if not isinstance(urls,list) or len(urls)>16 or any(not isinstance(x,str) for x in urls):

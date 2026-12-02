@@ -298,3 +298,91 @@
 - pytest 121 passed, 1既有Starlette/AnyIO弃用警告，49.08s；新增2项，覆盖主动通知计数/鉴权/无正文，未知服务拒绝、版本校验、固定环回Edge应用参数，未启动实际桌面窗口。TypeScript/Vite构建成功，dist-v15-desktop，v0.6.0/P6-CL601-desktop/2026-11-28T15:35:26.215Z；Edge 146 PASS（141+5：多模型设置布局及联网策略撤销），无未捕获异常。
 - .NET Framework现有x64 csc编译原生控制器及--self-test通过；免安装包 releases/CyberLife-v0.6.0-win64-20261128-153551-317bd9.zip，16,110,415 bytes，SHA256 83c0692f8fb180af2b4f3115f1f5125f9eeed57270039643fc739cfb8380dc72，1256文件校验。解压隔离数据根，自带运行时，原生控制器自检、空闲/已验证服务状态、通知基线、Mock聊天、篡改拒绝、备份恢复及重启均通过。最终任务11ddae03-2a60-46de-96a3-a76a650dfb00 exit 0。
 - 未运行真实天气、搜索、模型或实际桌面窗口，未访问正式数据库/密钥、未改真实注册表、未安装依赖、未重启正式服务。采用Edge应用模式而非嵌入式WebView2，实际托盘、开机登录、通知和新电脑需用户验收；旧版未验事项仍保留。25项统一人工用例见 manual_acceptance_v060.md。schema v15与v0.5.4一致，旧v14自动迁移备份。
+
+
+## CL-602E1 本地验证（2026-11-29）
+
+新增 backend/tests/test_search_providers.py 三项模拟用例：Tavily 请求格式与凭据隔离、供应商不匹配拒绝、次数耗尽；停用及缺 Key；配置边界和类型。首轮专项测试 12 通过/1 失败，旧网络测试夹具缺少 Settings，补齐后全量 backend/tests：128 passed, 1 warning in 52.60s（Starlette/AnyIO 现有弃用警告）。前端执行 node node_modules/typescript/bin/tsc --noEmit，退出成功。本地文档 README 与 doc/README 链接存在性检查通过。未执行完整前端构建、浏览器交互、正式服务重启、真实接口、发布包或正式数据库验证；本批不是 v0.6.2 完整发布。人工验收见 manual_acceptance_v062.md。
+
+
+## CL-602E2 DeepSeek 本地验证（2026-11-29）
+
+新增三项 Mock 测试，覆盖 Search/Fetch 请求协议与凭据隔离、128字符边界、供应商绑定、URL 拒绝、共同额度、截断、默认关闭及缺密钥、无效响应不重试。联网专项（test_search_providers.py/test_info_network.py/test_auto_info.py）16 passed, 1 warning in 3.96s；全量 backend/tests 131 passed, 1 warning in 53.42s；前端 node node_modules/typescript/bin/tsc --noEmit 退出0。警告为现有 Starlette/AnyIO 弃用提示。未执行真实供应商调用、正式服务重启、完整前端构建或发布包验证，未变更版本与 schema。
+
+
+## v0.6.2 E3–E6 隔离自动化验证（2026-11-29）
+
+联网/网关兼容专项：29 passed；新增模型工具测试4项：4 passed（通用两次请求及 Token 合计、越权拒绝/幂等、原生计数及次数上限、原生阅读与配置持久化）。全量 backend/tests：135 passed, 1 warning in 56.91s（已有 Starlette/AnyIO 弃用警告）。前端 npm run build：tsc + Vite 成功，资源 dist-v17-tools。隔离 Edge --local 冒烟首次新增取消授权检查因点击时发送按钮尚未就绪失败；等待实际确认并检查按钮就绪后复测154项 PASS，0 未捕获浏览器异常。未访问真实 API 或正式数据，未重启正式服务。候选包验证及真实人工结果另记。
+
+
+### v0.6.2 独立包验收结果（2026-11-29）
+
+- 候选包：`releases/CyberLife-v0.6.2-win64-20261129-080651-f6d194.zip`，16,124,579 字节，SHA256 `5bd0d2a8b47771d8e468515ac4489c396171c272b2fcab10ee6b4e6a0f98be12`。
+- 后端 135 项通过，前端构建通过，隔离浏览器 154 项检查通过；独立包校验 1257 个文件。
+- 解压冒烟通过：原生控制器自检、篡改检测、桌面状态、健康检查/UI/Mock 对话/指标、停止备份、重启持久化、安全恢复及每日备份。
+- git diff --check 通过（仅 LF/CRLF 提示）。真实 API、正式服务及正式数据库未操作；36 项人工验收见 [manual_acceptance_v062.md](manual_acceptance_v062.md)。候选包待用户确认，未暂存或提交。
+
+
+## 2026-11-30 人工验收增量补录
+
+用户当前 v0.6.2 勾选 A01/A02/A03/A04/B01（5/36），其余未确认，未收到最终提交。按版本归档历史结果；新增当前 R01–R36 复验映射，独立统计；v0.4.2 原步骤缺失的8个编号保留且不能自动结案。仅文档更新，无新自动化/真实接口/正式服务操作。见 [验收总索引](acceptance_index.md) 和 [当前版本](manual_acceptance_v062.md)。
+
+## 2026-12-01 后续详细设计文档
+
+完成 v0.7.0–v1.0.0 设计及计划用例；见 [开发总路线](../development/roadmap_v070_v100.md)。本轮只进行 Markdown 静态检查，不执行功能测试、真实接口、服务或发布；现行 v0.6.2 人工状态不改变。
+
+## 2026-12-01 v0.7.0-alpha.1 / CL-603A 本地媒体基础
+
+新增独立 Mock STT/TTS 配置、停用/归档、版本守卫、确认与幂等、UTC 日次数与用量记录、100ms 固定 PCM WAV 样本校验；schema18 迁移前备份 v17，恢复停用媒体配置且中断任务为 unknown。媒体不触发聊天/联网、不产生外部费用；不保存音频文件，无真实语音或外发接口。
+
+- 专项：backend/tests/test_media.py 5 passed（认证、严格输入、配置、独立账本、额度、重启、失败/未知、迁移和恢复；1条既有 AnyIO 弃用警告）。
+- 全量：140 passed, 1 warning, 59.87s；job 79ae3c35-623f-49d2-aeb1-6210d82c7178。
+- TypeScript/Vite 构建通过（1601 modules，dist-v18-media，build-info 2026-12-01T01:07:58.869Z）。
+- Edge 隔离浏览器：161 PASS，含新增7项媒体设置/默认停用/保存/取消确认/样本/零额度验证；无未捕获浏览器异常；job adffa0bd-08e7-4b9f-8a7c-1722165b57ec；截图 frontend/logs/ui-smoke/media-foundation-1280x800.png。
+- 人工增量：[manual_acceptance_v070_alpha1.md](manual_acceptance_v070_alpha1.md)，8项均未人工确认，v062原72项保留；v070完整验收仍待后续实现。未访问真实供应商、安装依赖、操作正式数据/服务、打包或发布。
+
+## 2026-12-01 v0.7.0-alpha.2 / CL-603A STT 基础及 CL-603B
+
+- schema19 增加独立 STT 设置和请求记录；v18 迁移前备份、恢复真实 STT 停用。原始录音及未发送转写仅内存处理。Mock 录音和 STT 诊断共享日次数，真实 STT 独立次数/时长/本地预算；固定官方接口和独立环境 Key。
+- 新增6项 STT 后端测试，使用固定 WAV 样本、MockTransport，覆盖权限/范围、确认摘要、篡改/过期、配置撤销/幂等、预算、真实协议、未知及恢复。全量146 passed、1条既有 AnyIO 警告，64.57s；job 97ffc9fc-082c-4700-8e7f-618f93f1ebb3。
+- TypeScript/Vite 构建1603模块通过，dist-v19-voice；最终 Edge 隔离173 PASS（新增12项），job eeae5ae9-8153-4d1b-bc35-6aa167ec9d8c。Chromium fake media device，验证取消、试听、转写取消/确认、插入草稿但不发送、审计；无未捕获浏览器异常。实际声卡、真实供应商识别准确度/账单未验证。
+- 人工验收：[manual_acceptance_v070_alpha2.md](manual_acceptance_v070_alpha2.md)，12新增+8继承 alpha.1+67 v062 未确认，共87项；其中历史独立包/平台等仍有阻塞。alpha.1 M02 会话界面曾勾选，未提交最终验收，原 MD 未改，保留为待确认。未运行生产或实际付费接口，未打包。
+
+## 2026-12-02 v0.7.0-alpha.3 / CL-603C/D
+- 角色声音（off/mock/windows）、独立语速、试听、已提交角色消息手动合成、授权加载播放与删除。Windows System.Speech 使用固定脚本和 stdin 数据，不调用云端接口；Mock 两种提示音。默认关闭，真实本地次数/字符数独立，Mock TTS 与诊断共享次数。
+- schema20：音频 BLOB 与任务事务一致，单条1–500字符、WAV 最长60s/4MiB、总逻辑容量64MiB；删除不删除消息/任务记录；备份检验 WAV/长度/hash/时长与状态。v19 备份、恢复禁用真实STT/本地TTS和Mock配置，已有音频可手动读取；未知任务不重发。
+- 后端新增6项，全量152 passed、1条既有 AnyIO 警告，72.18s（job 288c2e3c-54fa-4c6b-99bb-904deab43d5d）。角色/消息范围、配置版本、幂等、额度、音色历史、无效音频、恢复及损坏备份检查通过。
+- 实际 Windows 原生适配烟测：Huihui 中文3514ms/154988B、Zira 英文2885ms/127238B，均为有效 WAV，SHA-256 校验通过；首次重载错误已修复。不代表真实扬声器听感确认。
+- TypeScript/Vite 构建1606模块通过，dist-v20-speech。隔离 Edge 190 PASS（新增17项，job 7cc7349c-9931-4550-a425-f2f4c5fb1f6a），Mock 试听和消息音频实际解码，取消不生成，停止、重新打开历史、删除及审计；无未捕获异常。截图 frontend/logs/ui-smoke/speech-player-alpha3-1280x800.png。
+- [alpha.3 人工清单](manual_acceptance_v070_alpha3.md) 100项（13新增、87继承）待确认，旧版记录保留；实际音质、真实 STT、正式部署待验。未收费/安装依赖/正式服务重启/打包/提交。
+
+## 2026-12-02 v0.7.0-alpha.4 / CL-603E
+2026-12-02：新增5项后端自动朗读测试，全量157 passed，1条既有 AnyIO 弃用警告（75.43s，job 7058ce04-7feb-4e5d-bb95-22ca641aeb4f）。后端覆盖授权作用域/去重/重启、角色和配置撤权、群聊顺序及限额、心跳过期/在途撤权、失败运行排除及TTS共享额度。TypeScript/Vite 1607模块构建通过。最终隔离 Edge 全量204 PASS（比alpha.3新增14项，job 4add9e15-dc15-483f-aa53-26ec1e9a4002），无未捕获浏览器异常；覆盖默认关闭、取消确认、启用后新回复、实际Mock提示音播放/浏览器手动继续、连续入口、停止、重新授权及切换撤权。首次私聊测试漏点创建已纠正，播放受阻恢复改为直接响应用户点击及并行授权复核，最终通过。截图 frontend/logs/ui-smoke/auto-speech-alpha4-1280x800.png。实际 Windows 音色自动朗读听感、真实STT及麦克风未验；群聊顺序为后端专项验证，现场群聊听感仍人工确认。未安装依赖、未收费或操作正式服务、未打包、未提交。
+[alpha.4 人工验收](manual_acceptance_v070_alpha4.md)：110项（10新增、100继承），均未人工确认。
+
+## 2026-12-02 v0.7.0-alpha.5 / CL-603F
+2026-12-02：新增5项资源与缓存后端测试，专项16 passed（job ea242d74-bd35-4600-aa56-0407844be876），全量162 passed、1条既有 AnyIO 弃用警告（82.35s，job efc5f436-7ab3-4913-b8b6-696d8f2992c0）。覆盖缓存幂等/失效、清理计划及当天保护、归档资源、失败不提前删除、策略撤权、v21迁移/恢复。TypeScript/Vite 1608模块构建通过。最终隔离 Edge 216 PASS（比alpha.4新增12项，job 27a8ec6c-b7bd-4243-9f21-48eaedc107d6），无未捕获浏览器异常；资源界面、缓存复用、容量策略、清理预览及取消、播放、删除及审计保留通过。首次专项测试的线程错误已修正测试夹具，浏览器首次会话切换后未等待历史加载已补就绪检查，最终均通过。截图 frontend/logs/ui-smoke/audio-resources-alpha5-1280x800.png。自动清理事务已专项模拟测试，长时间运行与真实硬件/真实STT及干净机尚待人工验证。未收费、未安装新依赖、未操作正式数据/服务、未打包、未提交。
+[alpha.5 人工验收](manual_acceptance_v070_alpha5.md)：120项（10新增、110继承），未收到人工确认。
+
+## 2026-12-02 v0.7.0-rc.1 / CL-603G
+2026-12-02：RC1 源码冻结，本轮不新增数据库迁移（schema22）。17项语音专项通过（job 213ea241-ff7f-4cf8-aa55-6c9138e2cf39，8.34s），新增活动朗读期间两入口删除保护、统一删除审计及20轮 Mock 合成/读取/清理/重启复验；逻辑音频容量每轮归零，原消息和用量保留。全量163 passed、1条既有 AnyIO 弃用警告（79.11s，job 7a027738-b6f1-4f11-8456-5b7e30ed7736）。TypeScript/Vite 1608模块通过，最终隔离 Edge 216 PASS、无未捕获异常（job ea70ec12-6df8-4c89-a911-004692af8e62）。构建 Windows x64 独立ZIP（job 06d8ef6d-9383-4758-90ec-459d60f3d46d），1266文件 manifest 校验通过。解压至新临时目录、私有数据根及独立端口的包烟测全部通过（job 1565a6ac-50e8-41da-a4fe-bdc711a5612b）：原生控制器自检、空闲检测、篡改拒绝、健康/UI/Mock聊天、Mock TTS/WAV/缓存、资源策略/当天保护、音频备份恢复及权限停用、停止与重启持久化、恢复前备份。非真实干净机、未进行2h/24h耐久、未调用收费API或真实麦克风、未操作正式数据或服务。人工128项仍待验；未签名、未提交/推送、不标正式发布。
+
+候选ZIP：releases/CyberLife-v0.7.0-rc.1-win64-20261202-034732-4c48be.zip
+大小：16180754 B（约15.43 MiB）
+SHA256：5a7c7736976b01f848581357ad5a423df65d2af33d0d5ca2051ab4b89127ed7b
+[RC1 集中人工验收](manual_acceptance_v070.md)：128项（8新增、120继承），未收到人工确认。
+
+## 2026-12-02 CL-604A 本地头像子批次
+2026-12-02：v0.7.1-alpha.1，schema23，dist-v23-avatar。3项头像专项 passed；全量166 passed、1条既有 AnyIO 弃用警告（81.24s，job d19d40cb-d440-4558-b16e-bb17d0bcbf19）；TypeScript/Vite 1609模块构建通过；隔离Edge 222 PASS（较RC1新增6项，job 18349c95-9cba-47c8-bbb4-4cc5e91b3b65），头像面板、选图裁剪、取消、保存、缩略图解码、重新打开及删除通过，无未捕获异常。截图 frontend/logs/ui-smoke/avatar-alpha1-1280x800.png。验证PNG格式/CRC/解压长度、元数据去除、角色范围、版本冲突、容量、归档、迁移与恢复。未安装新依赖、未收费、未重启正式服务、未打包、未提交。
+[134项增量验收](manual_acceptance_v071_alpha1.md)，6新增/128继承，均待集中人工确认。
+
+## 2026-12-02 CL-604A 图片资源库及历史快照
+2026-12-02：v0.7.1-alpha.2 / P71-image-library，schema24，dist-v24-images。图片专项6 passed（2.68s），覆盖有界PNG/裁剪/元数据、范围及revision、库图引用及防误删、历史快照、带头像数据的v23→v24迁移、损坏图片拒绝备份。全量169 passed、1条既有 AnyIO 弃用警告（85.29s，job aeaf61fd-3469-477c-b1f0-1189cd2a602e）；TypeScript/Vite 1610模块构建通过；隔离Edge 232 PASS（较alpha.1新增10项，job 7c07bcb3-ec2f-4e6b-b58e-89ed013f3130），无未捕获异常，库图导入、原图解码、绑定/解除及引用保护、删除均通过。截图 frontend/logs/ui-smoke/image-library-alpha2-1280x800.png。仅本地PNG与短图BLOB；其他格式/通用大文件、视觉附件/图片生成、0.8/0.9/1.0尚未开发。未安装依赖、未收费、未触及正式数据/服务、未打包/提交。
+[alpha.2 138项](manual_acceptance_v071_alpha2.md)，4新增/134继承，均待最终集中人工确认。
+
+## 2026-12-02 CL-604B alpha.3 自动化验证
+2026-12-02 v0.7.1-alpha.3：后端图片专项8/8，全量171/171通过（8a18fe73-029a-4d08-bf27-1d19dce52d03，91.56秒，既有AnyIO弃用警告1条）；TypeScript/Vite 1611模块构建通过。首次浏览器回归发现聊天区AutoSpeech与AttachmentPicker同key导致重复控件，修复为独立key；补充导航后按钮就绪条件。最终隔离Edge全量242项检查通过（ad06374d-282f-4547-aa5a-ccd06dbfbc1c，exit 0，无未捕获异常），包含新增10项图片交互检查：Mock视觉默认关闭、启用、附件入口/导入、预览、取消、发送、草稿清除、历史防误删与重开。仅Mock模拟接收，不是真实识图；JPEG/WebP、拖拽粘贴、大文件及真实视觉协议仍待。未安装依赖、未调用收费API、未触及正式服务、未打包、未提交。
+
+## 2026-12-02 CL-604B alpha.4 视觉协议及图片输入
+2026-12-02 v0.7.1-alpha.4 / P71-live-vision，schema25沿用，dist-v25-live-vision。图片专项10/10，真实协议使用HTTP MockTransport，覆盖有序Base64 PNG、精确确认及密钥变更/关闭能力撤销、金额预算拒绝、报告用量/未知金额、普通文字不重传图片。后端173/173通过（56853026-0632-4918-9bb2-269bc4f2c5a8，96.26秒，既有AnyIO弃用警告1条）；TypeScript/Vite 1612模块构建通过；隔离Edge 248项检查通过（9d0ba151-14c9-4dbc-9c7a-446f8391ae1d，exit0，无未捕获异常），新增6项含公网HTTPS真实视觉默认关闭/取消/启用/关闭、JPEG拖入及WebP粘贴；既有头像测试改用JPEG，资源库导入测试改用静态WebP，普通PNG聊天及三图发送仍通过。初轮测试失败：预算初始列表为空导致测试假设错误、TS文件参数缩窄错误、旧UI测试按模型卡首个按钮定位导致新增开关后选错；已修正并全量复验。截图 frontend/logs/ui-smoke/vision-alpha4-1280x800.png。未调用真实供应商、未安装依赖、未触及正式服务/数据、未打包、未提交。
+[148项实际验收](manual_acceptance_v071_alpha4.md)，新增5项，继承143项，人工均待最终集中确认。

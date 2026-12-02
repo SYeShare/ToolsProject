@@ -2,7 +2,7 @@
 
 状态：草案 v0.1 | CL-001 | 2026-11-26。字段为拟定稳定英文 key。业务时间 UTC ISO8601，显示按用户时区。ID 使用 UUID 字符串。所有表默认单本地 owner，仍保留 owner_id 作为授权边界。
 
-## 1. SQLite schema（设计草案，当前实现 v15）
+## 1. SQLite schema（设计草案，当前实现 v16）
 
 v0.5.2 增加 model_profiles.archived_at、diagnostic_runs(run_id,conversation_id,character_id,detail)、info_calls(id,kind,created_at)。DELETE /models/{mid} {expected_revision} 归档并清除当前凭据，禁止活动/角色引用；POST /models/{mid}/chat-test {approved_revision} 返回 accepted run，GET /runs/{rid} diagnostic{detail,reply}，沿用取消/用量，诊断不进入普通会话/角色列表。POST /info/geocode {query,confirm:true} 返回候选；POST /info/weather {latitude,longitude,confirm:true} 返回 text/source/retrieved_at；POST /info/search {query,confirm:true} 返回 items/source/retrieved_at。查询计数不存关键词。v12→v13 备份迁移。
 
@@ -149,3 +149,53 @@ v0.5.3: info_network(id=1,mode,proxy,revision)，GET/PATCH /info/settings（mode
 v0.5.4: info_policies(conversation_id,mode,revision,guard,expires_at)、info_audit(id,conversation_id,kind,query,status,source,elapsed_ms,error_code,created_at)，GET/PATCH /conversations/{cid}/info-policy (mode,expected_revision,confirm:true)，POST /info-preview {text} -> plan/policy/approval_token，POST /info-execute {text,approval_token,confirm} -> text/id/source，GET /info-audit -> items。单次计划不持久化，恢复撤销自动授权；迁移前v14备份。
 
 v0.6.0 不新增schema，GET /desktop/notifications（同源会话鉴权）返回 {count}：仅未归档会话已提交的定时/主动角色消息总数，不返回正文、角色或密钥。CLI --desktop-state 只输出 state/free|blocked|version_mismatch|ready、port、ready时notification_count；--desktop-open仅验证后打开固定环回URL。
+
+v0.6.1: scheduled_jobs 增加 include_memory/include_relation 默认0、cooldown_minutes 默认0；JobConfig 对应布尔与0~10080分钟，固定文本禁止额外上下文；群聊禁止关系资料。AI preview.roles[].context_text 包含精确材料，approval_json.guard 在开启资料时包含成员guard及各轮资料版本/摘要；原无资料guard兼容。run.used_contexts沿用原结构。info-preview.plan 增加可选 natural=true，info-execute对此需要confirm:true。迁移撤销旧auto联网授权（降为confirm），保留其他配置和历史。
+
+
+## CL-602E1 搜索配置与状态
+
+新增用户 config.toml [info]：search_provider 为 brave/tavily/off；daily_search_limit 与 daily_weather_limit 为 0～1000 严格整数，默认分别 5、20。启动读取，既有配置缺省兼容；0 禁止查询类型（天气零额度也禁止缓存返回），不增加数据库表或迁移。
+
+GET /api/v1/info/status（需 session token）返回 provider、provider_name、providers[{id,name,key_env}]、limits{search,weather}、used{search,weather}、day_utc，不返回密钥或实际账单。POST /info/search、/info/test（search）、/conversations/{cid}/info-execute（search）接受 expected_provider，默认 brave 仅兼容旧客户端；不匹配 403，off 403，额度不足 429。搜索预览增加 provider/provider_name；既有 guard 失效，自动授权需重新确认。结果结构保持 items/title/url/description/source/retrieved_at。
+
+
+## CL-602E2 DeepSeek 接口补充
+
+search_provider 枚举新增 deepseek；[info].deepseek_fetch_enabled 为严格布尔（默认 false）。GET /info/status 增加 fetch_enabled 与 search_max_chars（DeepSeek=128，其余=200）。expected_provider 支持 deepseek；POST /info/fetch {url,expected_provider:"deepseek",confirm:true} 返回 {title,text,url,source,retrieved_at,truncated}；无效 URL 400，未授权/关闭 403，超额度 429，返回无正文 502。Fetch 共用 info_calls.kind=search，不新增 schema。search 响应保持兼容。原生 server_tool_calls/annotations 尚无持久化契约。
+
+
+## CL-602E3–E6 v17 接口与迁移
+
+v17 迁移备份 v16；info_network 新增 search_provider、daily_search_limit、daily_weather_limit、fetch_enabled（NULL 表示沿用 TOML）以及 daily_native_limit（0 默认关闭，0～100）。配置使用同一 revision；PATCH /api/v1/info/config {provider,daily_search_limit,daily_weather_limit,fetch_enabled,daily_native_limit,expected_revision,confirm:true} 即时生效，返回 /info/status。GET /info/status 增加 revision/native_limit/native_used/fetch_preference/request_stats。GET /info/requests 返回最近100条请求元数据（不含正文/密钥）。native_tool_runs 按 run_id 记录受理的原生请求，info_request_details 记录独立请求 provider/operation/status/elapsed_ms/cost_mills（人民币千分之一元，NULL 未知）。旧 info_calls 保留，无历史费用补算。恢复关闭原生及阅读并撤销授权；中断中的请求标记 unknown。
+
+POST /conversations/{cid}/messages 增加 tool_mode=off/native/native_read/universal/auto、tool_confirm、tool_revision；非 off 仅单轮外部模型私聊，必须提供已确认模型 id/revision，不允许自动上下文、额外记忆或群聊授权；幂等键绑定原模式。工具模式计划保存在 turn.model_snapshot_json，配置/成员/角色/模型版本变更后不继续。tool.progress 事件 phase=searching/completed；完成的 turn_metrics/tool_summary 包含 mode/counts/sources（未知 counts=null），不持久化原始服务端签名或思考。工具失败/取消无自动重试，缺最终用量为 unknown。普通消息默认 off 保持兼容。通用一次 web_search，最多2个模型请求，合并两次已报告 Token；任一缺用量时整体未知。
+
+## 后续契约草案（v0.7.0–v1.0.0）
+
+实际基线仍为 v17。计划媒体资源、任务及权限契约见 [media_gateway_design.md](media_gateway_design.md)，语音角色/策略见 [voice_design.md](voice_design.md)，图像附件/视觉见 [vision_image_design.md](vision_image_design.md)，渠道账号、事件、草稿及状态见 [channel_integration_v080.md](channel_integration_v080.md)，人格/事件/关系/策略见 [personalization_v090.md](personalization_v090.md)。v1.0 兼容契约见 [stable_release_v100.md](stable_release_v100.md)。拟 schema18–21，最终按实际迁移链分配；本次不调整现行 API、数据库或版本。
+
+## alpha.2 schema19 实际契约
+
+v0.7.0-alpha.2 已使用 schema19（新增 stt_settings/stt_requests；旧 v18 迁移校验保留）。实际字段、STT 专用 raw WAV API 与授权、配额、恢复及内存资产边界见 [media_gateway_design.md](media_gateway_design.md) 第8节。未来版本不复用 schema19 号，按实际迁移链递增。
+
+## alpha.3 schema20 实际契约
+新增 tts_settings/character_voice/tts_requests/tts_audio，短音频 BLOB 和任务原子提交，历史音色快照、语音范围校验及备份检查；详见 [媒体架构](media_gateway_design.md) 第9节。schema20 为实际基线，未来迁移顺延。
+
+## alpha.4 schema21 实际契约
+tts_requests.auto_mode 默认0、自动=1，自动消息部分唯一索引、自动日额度索引；授权仅运行期内存。语音资源及历史契约不变，实际API详见 [媒体架构](media_gateway_design.md) 第10节。
+
+## alpha.5 schema22 实际契约
+新增 audio_policy、audio_cleanup_log、audio_cache_hits，继续使用 tts_audio BLOB；新增统一音频管理API与缓存复用确认，备份恢复关闭自动清理。详见 [媒体架构](media_gateway_design.md) 第11节。未来迁移顺延。
+
+## v0.7.1-alpha.1 schema23
+avatar_assets(id,owner_id,character_id UNIQUE,width,height,thumb_side,data,thumbnail,bytes,sha256,thumbnail_sha256,created_at)。短图有界 BLOB，事务替换/删除并递增角色revision；角色列表附 avatar_asset_id；图片不进入模型请求。v22备份及v23恢复校验见 [图片设计](vision_image_design.md) 第6节。
+
+## v0.7.1-alpha.2 schema24
+image_resources(id,owner_id,scope=library|role,scope_id,width,height,thumb_side,data,thumbnail,bytes,sha256,thumbnail_sha256,created_at)，role_avatars(character_id,asset_id)，message_avatars(message_id,asset_id)。迁移v23头像保持ID；提交消息触发器保存历史引用，引用保护及有界备份见 [图片设计](vision_image_design.md) 第7节。
+
+## v0.7.1-alpha.3 schema25
+vision_capabilities(model_id PRIMARY KEY,enabled,revision,model_revision)；message_assets(message_id,position,asset_id)，按消息有序且同图不重复；图资源删除同时保护头像、消息头像、消息附件引用。普通私聊本地Mock附件，保存签名摘要及运行快照，恢复停用视觉能力。详见 [图片设计](vision_image_design.md) 第8节。
+
+## v0.7.1-alpha.4（沿用schema25）
+vision_capabilities 使用既有模型绑定revision；公网HTTPS模型可显式开启Chat Completions图片协议。运行快照vision_guard增加端点、模型名、配置上下文预留、输出限制、价格快照及HMAC凭据指纹；只保存图片资源ID/hash等元数据，实际PNG字节从授权资源取出，仅内存组装请求。billing_entries仍用既有live类型，视觉price_json=null、金额未知；文本历史补算通过vision_guard标识排除视觉记录。备份恢复关闭所有视觉能力。JPEG/WebP仅客户端转换，image_resources仍为PNG。

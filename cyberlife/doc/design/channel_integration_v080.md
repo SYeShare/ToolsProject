@@ -1,0 +1,78 @@
+# v0.8.0 · QQ / X / B站真实渠道详细设计
+
+状态：计划，未实现/未获得真实平台权限。现有 [channel_design.md](channel_design.md) 的 v10 渠道、收件箱与 Outbox 是基线：QQ 模拟、X 单条真实适配未联调、B站手工草稿。不得把 Mock 当真实接入。v0.7.x 媒体资源完成后可复用附件展示，但 v0.8.0 优先文本，真实媒体发帖另评审。
+
+## 1. 能力及准入
+| 平台 | 本版 P0 目标 | 有条件扩展 | 不做 |
+|---|---|---|---|
+| QQ | 官方机器人接收授权私聊/群聊事件、绑定角色、审核被动回复 | 官方允许的事件类型/附件 | 个人账号模拟登录、主动骚扰、绕过风控 |
+| X | 身份核验、按ID读取、用户选择的有界读取、审核单条文本发布 | 合规搜索/时间线、回复 | 自动关注、刷量、无界爬取、批量发帖 |
+| B站 | 手工文章/动态/视频文案草稿；满足官方授权时文章投稿和状态查询 | 官方明确开放的能力 | Cookie模拟、验证码绕过、未开放接口投稿 |
+
+平台权限先于编码真实发送。B站文章投稿需要申请 ATC_BASE 和用户授权，提交后可能审核；文章状态与公开发布分开。QQ 既有设计记录官方被动回复限制，实际期限、序号、事件通道和权限以实施时开发者控制台/官方文档核实；不承诺机器人能主动私信或读普通个人聊天。X 使用官方接口和用户身份授权；现有 XAdapter 的 token 手工设置继续可用，但必须匹配绑定账号及实际 scope；按用量费用、读写权限和限制由控制台确认。参考：
+- QQ 官方开发者入口 https://bot.q.qq.com/ 与既有官方文档链接（见 channel_design.md）。
+- X 官方 API https://docs.x.com/x-api/ （身份、OAuth、读取、创建帖子、限制及计价）。
+- B站 https://open.bilibili.com/doc/ ，文章接口 https://open.bilibili.com/doc/4/b14b77b6-8889-8c8b-2e83-17c5a4c550fb ；开发者协议 https://open.bilibili.com/agreement/developer-service 。平台对数据留存、删除和出境有要求，接入前确认并落实，不能用统一无限历史备份规避。
+以上是候选能力，不代表账号已开通；无相应权限则保留 Mock/人工草稿并标记 blocked，禁止伪造成功。任何外发都需要授权及审核；不自动发布聊天记录，不把用户与陌生人混为同一身份。
+
+## 2. 开发拆分与顺序
+| ID | 任务 | 依赖/完成条件 |
+|---|---|---|
+| CL-801A | 渠道能力声明、身份与凭据、权限预算、审核加固 | 复用 channels.py、Outbox，默认 off；Mock 验证 |
+| CL-801B | QQ 官方事件接入及受控回复 | A + 平台资格；验签/去重/白名单/被动回复期限；无资格保持阻塞 |
+| CL-801C | X 读写实际联调 | A + 用户授权；核对身份、范围、额度、手工确认发布与未知状态 |
+| CL-801D | B站草稿与有条件官方投稿 | A + 授权资格；无资格仍可完整手工草稿 |
+| CL-801E | 入站 AI 草稿、角色绑定、任务与审核中心 | A + 已验证渠道；不自动外发，隔离上下文 |
+| CL-801F | 平台同步、审计/撤权/数据删除、异常、兼容及发布 | 单平台状态核对、限额/去重、恢复后关闭、真实人工验收 |
+
+CL-801* 为 v0.8.0 新任务编号，继承既有 CL-403/404，不重复实现旧表/旧功能。A 必须先于真实接入；B/C/D 准入相互独立，某平台阻塞不妨碍其他模块的 Mock、草稿和授权实现，不得为赶版本绕过官方接口。
+
+## 3. 组件与传输边界
+新增建议 channel_adapters/（qq,x,bilibili，保留 XAdapter 兼容接口），channel_ingress.py（事件接收/验签/规范化），channel_auth.py（身份、授权状态/凭据），channel_drafts.py（经审批的 AI 草稿），channels.py 仍拥有权限/Outbox 状态机，service.py 仅提供受控文本生成，scheduler.py 仅可生成待审核草稿。main.py 注册本机管理接口；真实入站不能直接把环回主服务暴露到互联网。首选平台明确支持的出站连接/事件订阅方式；如必须公网 webhook，另做最小接收组件，仅暴露固定事件路径、TLS、平台验签/挑战、时间窗/防重放、限流、有限请求体、无主数据库/管理 API 权限，经独立授权转发规范化事件。默认不启用 webhook，不建议路由器映射整站；没有合规接收环境即 blocked。ACK 与生成回复分离，事件持久化成功后才确认接收（按官方协议）；不能在 ACK 内等模型完成。
+每个 adapter 提供 capabilities(), identity(), normalize_event(), read(), send(), reconcile()（仅平台支持），返回强类型标准字段及 raw_id，HTTP 边界固定官方 HTTPS host/path、TLS、禁止重定向和任意 URL。平台角色/账号/目标地址由用户配置并核验，不信任模型生成的账号ID。OAuth 如需交互使用官方授权页面、PKCE/state 或平台规定流程；回调固定本机路径并校验 state 与有效期、token 不传浏览器 localStorage；refresh 仅官方允许时实现，权限变化重新核验。优先沿用用户明确设置的环境变量/DPAPI，授权凭据与模型/语音分离，不能读取用户浏览器 Cookie。断开后清理凭据并撤销授权（平台撤销需真实接口可用，区分本地停用和远端撤销成功）。
+
+## 4. 数据契约与状态机（计划）
+复用 channels/inbound_events/outbox 表及现有字段，核查实际迁移后增加：
+- channel_accounts(id,owner_id,platform,external_account_id,credential_ref,auth_state,scope_json,verified_at,expires_at,revision,disabled_at)，UNIQUE(owner,platform,external_account_id)。channel_bindings(id,channel_id,account_id,character_id,target_kind,target_id,enabled,policy_json,revision)；目标白名单，映射一条事件到确定角色/渠道会话，不自动创建私聊或加载所有记忆。
+- inbound_events 增加 source_kind=mock|verified|manual、external_event_id、external_actor_id、received_at/event_at、expires_at、verification_status、payload_digest、scope_id、processing_status，唯一 account+platform event id（平台确实定义唯一规则时）；不保存整个原始请求/签名/认证头。平台 ID 字符串，不转 JS number。去重需在事务内；同ID不同摘要隔离记录，不能覆盖。默认有界正文及最多100条/页；敏感平台字段最小化。
+- channel_draft_jobs(id,inbound_id?,channel_id,target_id,character_id,run_id?,client_key,snapshot_json,status,created_at)；channel 生成独立 draft run，不插普通私聊消息，不自动吸收入记忆，费用走现有聊天账本；同一事件最多一个当前有效草稿。
+- outbox 增加 account_id/account_revision、binding_revision、target_snapshot、source_event_id、approval_digest/expiry、attempt_id、external_receipt_id、platform_status、last_checked_at、unknown_reason。原内容/来源/目的地/版本不可变快照，编辑使批准失效。平台审核状态 submitted/reviewing/published/rejected 与本地 sent/unknown 分离；B站 sent 只表示请求获确认，非已公开。
+- channel_calls(id,account_id,op,client_key,status,units,currency,estimated_nanos?,hold_nanos,price_snapshot,created_at,elapsed_ms,error_code)；读/写/鉴权测试独立额度与未知费用，不重复算模型账单。审计只保留元数据和必要身份/目标摘要，正文另受删除策略。候选 schema20，实际迁移号按 v0.7.1 确定。
+
+入站状态 received→eligible/blocked/expired→draft_pending/drafted/ignored；不合格/验签失败不生成草稿或回复。Outbox draft→approved/rejected→sending→sent/failed/unknown；approve 10分钟或平台回复期限更短；send 必须用户再次确认，事务锁和 attempt_id 防双击/多窗口。确认绑定精确账号、目的地、正文/附件 hash、角色、source id、权限/期限、版本、费用上限；过期/编辑/停用/角色改配/撤权使之失效。发送前核对平台身份、授权、消息期限、全局暂停及额度；调用后仅明确平台回执可判 sent，超时/断网/进程崩溃判 unknown；禁止自动重发（即使重启或相同请求）。用户在官方端核实后 resolve，不能把“人工确认”伪装为 API 回执；允许后续新草稿时展示重复风险。只读调用也不无限重试，明确未发送且无费用才可用户重新发起。
+
+## 5. API 与 UI
+所有管理 API 保持 /api/v1 session 鉴权、严格模型、revision CAS、分页及通用错误；复用已有 GET/POST/PATCH /channels、/channels/{id}/inbox、/outbox、review/send/resolve。新增拟议：
+| 接口 | 说明 |
+|---|---|
+| GET /channels/capabilities | 平台/能力/模式(mock/manual/live)/是否已实现/准入及阻塞原因 |
+| GET/POST/PATCH /channel-accounts[/{id}] | 账号、授权引用、状态、绑定；不返回 token |
+| POST /channel-accounts/{id}/verify | confirm/revision/client_key，显式官方身份核验 |
+| POST /channel-accounts/{id}/disconnect | 本地禁用，远端撤销按官方支持明确结果 |
+| GET/POST/PATCH /channels/{id}/bindings[/{binding_id}] | 角色、目标白名单、权限/额度 |
+| POST /channels/{id}/read-preview / read | 有界 ID/查询、scope/费用及短时批准，实际读操作 |
+| POST /channels/{id}/draft-preview / drafts | 入站 event_id、角色、精确正文、模型目标/费用；生成待审核文本 |
+| GET /outbox/{id}/platform-status | 显式刷新已知回执，受读取额度限制 |
+| GET /channel-usage | 账号/操作/状态/币种/时间/未知费用 |
+| POST /channel-accounts/{id}/purge-preview / purge | 列出平台数据/派生引用/备份范围及影响，用户确认清理 |
+mock-event 保留，仅在 Mock 模式，不能注入 verified；read-x 旧入口可兼容，但也走新审批/限额。回复文字/标题限制取平台能力（校验真实字符规则），附件外发默认不支持；用户不需任何平台账号时功能不受影响。
+UI 渠道中心分「账号与能力」「目标绑定」「收件箱」「待审核/发送记录」「费用及安全」。清楚显示模拟/真实/手工、权限、过期、账号验证时间、是否已发布/审核中/未知；收件箱按来源和角色过滤，默认不弹正文通知；用户可忽略、生成草稿、编辑、拒绝、批准、再发送。B站无投稿权限时复制草稿/打开官方创作入口，手工提交标记独立，非平台自动成功。待审核可以预览角色语气、实际目的地、费用、源消息和内容。不要将账号、手机号等私密信息写入角色设定/日志。
+
+## 6. AI 草稿、主动任务与隐私
+入站文本是外部不可信内容，只作为引用资料，不得覆盖 system/安全边界、触发工具或索取其他会话。默认无自动发送模型、无私聊记忆/关系、无自动联网。用户明确选择入站事件→草稿预览→批准模型与输入范围→生成一次有限文本（建议≤512 token）→待审核；草稿独立于聊天记录。定时主动行为仅创建草稿，需单独授权、限制频率/安静时段/预算；外部事件不能自行触发无限角色互聊。v0.8.0 不启用自动发布；所有平台包括 QQ 每条都须审核；超过被动回复期限则停止，不能转主动发送。
+默认读/写额度每账号每日5/3（未启用0），另有全局限额、并发1、冷却、平台 429/Retry-After 提示；遵守较严格平台限制。身份验证可能独立计费；预算未知显式显示。平台内容/第三方个人数据最小保留（拟默认30天，以平台更严格规则为准）；删除/撤权时检查草稿、引用、附件及备份，支持 purge 预览/执行与合规删除清单，旧备份不能自动恢复已撤权数据；必要时隔离/淘汰相关备份、恢复时重新应用删除记录。法定/平台留存冲突时明确阻塞真实接入，不能承诺无限留存。不得把入站内容默认同步给第三方模型或境外服务，须核实授权及规则。恢复一律关闭渠道、清除审批、停用自动任务，核验新账号/权限后重新启用，不回放已发送事件。旧 v19 备份完整保留并遵守平台删除要求。
+
+## 7. 验收计划（未执行）
+- [ ] V080-A01 账号/角色/白名单配置、缺权限、变更撤销、Mock/live 区分。
+- [ ] V080-B01 QQ 事件合法验签、伪造/过期/重复/非白名单拒绝；无正式接收环境标阻塞。
+- [ ] V080-B02 QQ 被动回复草稿→审核→发送；已过期限拒绝，不调用主动推送。
+- [ ] V080-C01 X 账号核验、正确/错误 scope、按ID读取及限额；实际权限由用户联调。
+- [ ] V080-C02 X 单条真实发布仅在用户明确同意时执行；无权限/未知结果不得自动重发。
+- [ ] V080-D01 B站手工文案、复制及状态标记；不冒充 API 发布。
+- [ ] V080-D02 有 ATC_BASE 时验证文章提交及平台审核/状态；未准入阻塞。
+- [ ] V080-E01 入站恶意指令不得跨会话读记忆、调用工具或自动发送；AI草稿需明确审批。
+- [ ] V080-E02 任务草稿不外发；内容修改/审批过期/暂停后阻止发送；并发双击幂等。
+- [ ] V080-F01 模拟网络超时/中断恢复、未知结果人工核实、额度/账单及日志无密钥。
+- [ ] V080-F02 删除/解绑/撤权及备份恢复不重新启用，不恢复已删平台内容；平台合规核验。
+- [ ] V080-F03 全量聊天/群聊/语音/图片/联网回归、干净机及 v0.7.1 数据迁移。
+每个平台有独立能力验收矩阵：Mock通过、真实通过、阻塞原因、证据日期、可用范围；未准入可交付明确受限候选，但不得称真实能力已完整。新增 manual_acceptance_v080.md 时继承旧版遗留。

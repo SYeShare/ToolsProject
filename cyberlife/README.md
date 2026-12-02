@@ -1,6 +1,6 @@
 # CyberLife（赛博生活）
 
-状态：v0.6.0 桌面候选 | 2026-11-28 | CL-601A/B/C
+状态：v0.6.1 开发候选 | 2026-11-29 | 通用搜索与主动陪伴增强
 
 ## 1. 背景与依据
 
@@ -14,38 +14,39 @@
 - 后续：长期记忆、角色主动消息与日程、可授权渠道、内容草稿与审核、可选图片/语音。
 - 非目标：真实社交账号替代或伪装、绕过平台限制、无审核对外发帖、无限自动对话、生产视觉工程集成。严禁访问主工程、PLC、工控机、内部服务或凭据。
 
-项目物理位置为 D:\Code\ToolsProject\cyberlife，现随独立工具仓库管理，后续仍可独立建库，不与 VisionFlowMaster 链接或共享运行数据。首批前后端及兼容模型网关已建立，具体环境和验证结果见 validation.md；DeepSeek 普通聊天已由用户人工确认返回内容；本轮自动化不调用真实供应商。
+项目物理位置为 D:\Code\ToolsProject\cyberlife，现随独立工具仓库管理，后续仍可独立建库，不与 VisionFlowMaster 链接或共享运行数据。首批前后端及兼容模型网关已建立，具体环境和验证结果见 doc/testing/validation.md；DeepSeek 普通聊天已由用户人工确认返回内容；本轮自动化不调用真实供应商。
 
 ## 3. 文档入口
 
 | 文件 | 用途 |
 |---|---|
-| [详细设计.md](详细设计.md) | 功能、系统架构、模块、状态机、运行策略 |
-| [data_contract.md](data_contract.md) | 数据库、接口、事件、配置约束 |
-| [ui_design.md](ui_design.md) | 页面、交互、错误和权限状态 |
-| [frontend_design.md](frontend_design.md) | 方案 B：浅紫三栏 UI、组件文件职责、接口字段映射 |
-| [model_gateway_design.md](model_gateway_design.md) | CL-104B 模型网关、授权、迁移及预算设计 |
-| [group_chat_design.md](group_chat_design.md) | CL-201 群聊调度、成员、迁移及验收 |
-| [runtime_design.md](runtime_design.md) | CL-202A 并发、暂停、超时及启动退出管理 |
-| [group_gateway_design.md](group_gateway_design.md) | CL-202B 多模型群聊、发言计划及授权 |
-| [memory_design.md](memory_design.md) | CL-301 本地长期记忆、检索与隐私边界 |
-| [social_design.md](social_design.md) | CL-302 角色关系、日记、构建版本标识 |
-| [provider_compatibility.md](provider_compatibility.md) | 供应商兼容候选及验证计划 |
-| [provider_gateway_design.md](provider_gateway_design.md) | CL-303A 供应商预设、局域网白名单、DPAPI 密钥与协议兼容 |
-| [context_design.md](context_design.md) | CL-304A 私聊记忆、关系外发授权及预算 |
-| [draft_generation_design.md](draft_generation_design.md) | CL-304B1 受控 AI 记忆和日记草稿 |
-| [scheduler_design.md](scheduler_design.md) | CL-401A 本地持久化定时任务 |
-| [channel_design.md](channel_design.md) | CL-402～404 渠道、审核、平台限制 |
-| [deployment.md](deployment.md) | Windows开发与发布、数据保护、渠道准入 |
-| [task.md](task.md) | 分阶段任务及依赖 |
-| [validation.md](validation.md) | 验收用例与验证记录 |
-| [decision_log.md](decision_log.md) | 设计取舍与待确认项 |
+| [详细设计.md](doc/design/详细设计.md) | 功能、系统架构、模块、状态机、运行策略 |
+| [data_contract.md](doc/design/data_contract.md) | 数据库、接口、事件、配置约束 |
+| [ui_design.md](doc/design/ui_design.md) | 页面、交互、错误和权限状态 |
+| [frontend_design.md](doc/design/frontend_design.md) | 方案 B：浅紫三栏 UI、组件文件职责、接口字段映射 |
+| [model_gateway_design.md](doc/design/model_gateway_design.md) | CL-104B 模型网关、授权、迁移及预算设计 |
+| [group_chat_design.md](doc/design/group_chat_design.md) | CL-201 群聊调度、成员、迁移及验收 |
+| [runtime_design.md](doc/design/runtime_design.md) | CL-202A 并发、暂停、超时及启动退出管理 |
+| [group_gateway_design.md](doc/design/group_gateway_design.md) | CL-202B 多模型群聊、发言计划及授权 |
+| [memory_design.md](doc/design/memory_design.md) | CL-301 本地长期记忆、检索与隐私边界 |
+| [social_design.md](doc/design/social_design.md) | CL-302 角色关系、日记、构建版本标识 |
+| [provider_compatibility.md](doc/development/provider_compatibility.md) | 供应商兼容候选及验证计划 |
+| [provider_gateway_design.md](doc/design/provider_gateway_design.md) | CL-303A 供应商预设、局域网白名单、DPAPI 密钥与协议兼容 |
+| [context_design.md](doc/design/context_design.md) | CL-304A 私聊记忆、关系外发授权及预算 |
+| [draft_generation_design.md](doc/design/draft_generation_design.md) | CL-304B1 受控 AI 记忆和日记草稿 |
+| [scheduler_design.md](doc/design/scheduler_design.md) | CL-401A 本地持久化定时任务 |
+| [channel_design.md](doc/design/channel_design.md) | CL-402～404 渠道、审核、平台限制 |
+| [deployment.md](doc/deployment/deployment.md) | Windows开发与发布、数据保护、渠道准入 |
+| [task.md](doc/development/task.md) | 分阶段任务及依赖 |
+| [validation.md](doc/testing/validation.md) | 验收用例与验证记录 |
+| [decision_log.md](doc/development/decision_log.md) | 设计取舍与待确认项 |
+| [完整文档索引](doc/README.md) | 分类浏览全部文档 |
 | [AGENTS.md](AGENTS.md) | 后续 AI 编码约束 |
 | [Git 本地管理规范](../GIT_WORKFLOW.md) | 每批功能验证、审查、独立本地提交及回退 |
 
 ## 4. 建议实施顺序
 
-先做 Mock 模型可验证的本地聊天闭环，再接入真实模型，之后完成群聊和记忆；外部社交平台与主动行为最后接入。阶段门槛见 task.md。外部调用默认关闭。兼容模型网关、多模型群聊及授权已实现并通过本地模拟接口验证；真实供应商联调、金额上限及完整异常矩阵仍待完成。
+先做 Mock 模型可验证的本地聊天闭环，再接入真实模型，之后完成群聊和记忆；外部社交平台与主动行为最后接入。阶段门槛见 doc/development/task.md。外部调用默认关闭。兼容模型网关、多模型群聊及授权已实现并通过本地模拟接口验证；真实供应商联调、金额上限及完整异常矩阵仍待完成。
 
 ## 5. Windows 一键启动与开发入口
 
@@ -80,7 +81,7 @@ npm.cmd --prefix frontend ci
 npm.cmd --prefix frontend run dev
 ```
 
-打开 http://127.0.0.1:5173 ，默认显示独立群聊演示。演示无需后端、不会写数据库，预算为样例；切换顶部“演示模式”按钮进入本地私聊后，才连接已启动的 Mock 后端。前端开发代理使用默认后端端口 8765。已生成 package-lock.json，日常重建依赖使用 npm ci；前端构建及演示浏览器验证通过，详情见 validation.md。
+打开 http://127.0.0.1:5173 ，默认显示独立群聊演示。演示无需后端、不会写数据库，预算为样例；切换顶部“演示模式”按钮进入本地私聊后，才连接已启动的 Mock 后端。前端开发代理使用默认后端端口 8765。已生成 package-lock.json，日常重建依赖使用 npm ci；前端构建及演示浏览器验证通过，详情见 doc/testing/validation.md。
 
 ## 7. CL-104B 模型配置
 
@@ -101,7 +102,7 @@ try { & .\Start-CyberLife.bat } finally { Remove-Item Env:CYBERLIFE_API_KEY_DEFA
 
 ## 8. CL-201 本地群聊
 
-在本地模式（顶部“本地私聊”为当前模式名称），先在角色库创建至少两个启用的角色，可使用 Mock 或已启用的兼容模型。点击新建会话，选择群聊，勾选2～10个角色，可上下移动调整发言顺序并填写名称。聊天顶部设置1～10条回复（默认3）；@可指定首位发言者。一次发送产生一个有限 run，所有已完成的 AI 回复存入实际群聊数据库。运行中可以停止；已完成回复保留。管理成员需停止运行，新加入或重新加入角色仅读取加入后消息。失败重试只补最近失败运行未完成轮次，不重复写用户消息。CL-202B 已支持外部模型参与群聊；发送与重试时先取得本次计划，涉及外部请求时必须确认角色、供应商地址、轮次、历史范围及输出上限。不同供应商可能接收彼此的回复，输入量和金额未知，预算不足可能提前停止。修改成员、角色、模型或历史后旧授权失效；运行中配置变化停止后续轮次，已开始的请求不能撤回。纯 Mock 计划无需外发确认。Mock 回复为固定测试文本，不代表模型真实思考。详细设计见 group_chat_design.md。
+在本地模式（顶部“本地私聊”为当前模式名称），先在角色库创建至少两个启用的角色，可使用 Mock 或已启用的兼容模型。点击新建会话，选择群聊，勾选2～10个角色，可上下移动调整发言顺序并填写名称。聊天顶部设置1～10条回复（默认3）；@可指定首位发言者。一次发送产生一个有限 run，所有已完成的 AI 回复存入实际群聊数据库。运行中可以停止；已完成回复保留。管理成员需停止运行，新加入或重新加入角色仅读取加入后消息。失败重试只补最近失败运行未完成轮次，不重复写用户消息。CL-202B 已支持外部模型参与群聊；发送与重试时先取得本次计划，涉及外部请求时必须确认角色、供应商地址、轮次、历史范围及输出上限。不同供应商可能接收彼此的回复，输入量和金额未知，预算不足可能提前停止。修改成员、角色、模型或历史后旧授权失效；运行中配置变化停止后续轮次，已开始的请求不能撤回。纯 Mock 计划无需外发确认。Mock 回复为固定测试文本，不代表模型真实思考。详细设计见 doc/design/group_chat_design.md。
 
 ## 9. CL-202B 多模型群聊使用步骤
 
@@ -109,11 +110,11 @@ try { & .\Start-CyberLife.bat } finally { Remove-Item Env:CYBERLIFE_API_KEY_DEFA
 
 ## 10. CL-301 长期记忆
 
-本地模式左侧“记忆”进入管理页，选择私聊或群聊，手动新增记忆或点击“从聊天提炼”。本地规则扫描最近50条用户消息，候选经批准才参与关键词检索。每会话最多500条，单条最多1000字符，每轮最多检索3条、合计2048 UTF-8字节。私聊按角色和会话隔离，群聊新成员按来源消息序号或手工记忆创建时间隔离。全 Mock 会话才自动使用长期记忆，外部及混合模型暂不注入。Mock 显示命中数量，不代表真实模型理解；删除不擦除聊天原文、历史回复或旧备份。供应商兼容留待独立阶段，见 provider_compatibility.md。
+本地模式左侧“记忆”进入管理页，选择私聊或群聊，手动新增记忆或点击“从聊天提炼”。本地规则扫描最近50条用户消息，候选经批准才参与关键词检索。每会话最多500条，单条最多1000字符，每轮最多检索3条、合计2048 UTF-8字节。私聊按角色和会话隔离，群聊新成员按来源消息序号或手工记忆创建时间隔离。全 Mock 会话才自动使用长期记忆，外部及混合模型暂不注入。Mock 显示命中数量，不代表真实模型理解；删除不擦除聊天原文、历史回复或旧备份。供应商兼容留待独立阶段，见 doc/development/provider_compatibility.md。
 
 ## 11. CL-302 角色关系与日记
 
-本地模式左侧点击“关系与日记”，选择会话、角色及关系对象（用户或同群其他角色）。可手工设置关系名称、亲密度0–100、备注和启用状态，关系方向独立，支持删除；不自动增减亲密度，不影响对话授权或模型提示。日记可手动创建或从当前角色最近一条已提交回复摘录待审核草稿，支持编辑、批准、拒绝和删除，不调用 AI、不自动转为记忆、不外发。离群后旧作用域隐藏，重新加入使用新作用域；旧记录留在数据库，当前页不提供历史作用域管理。详见 social_design.md。
+本地模式左侧点击“关系与日记”，选择会话、角色及关系对象（用户或同群其他角色）。可手工设置关系名称、亲密度0–100、备注和启用状态，关系方向独立，支持删除；不自动增减亲密度，不影响对话授权或模型提示。日记可手动创建或从当前角色最近一条已提交回复摘录待审核草稿，支持编辑、批准、拒绝和删除，不调用 AI、不自动转为记忆、不外发。离群后旧作用域隐藏，重新加入使用新作用域；旧记录留在数据库，当前页不提供历史作用域管理。详见 doc/design/social_design.md。
 
 左下角显示 CyberLife 版本、构建日期时间（浏览器当地时区）和阶段。构建读取 version.json 并产生 dist-v5-social/build-info.json，内含 UTC 时间；重启不改变构建时间。开发预览标记开发启动时间。更新版本时同步后端 __version__、pyproject.toml 与前端 package/lock 版本；不手填界面时间。软件版本 0.3.0 为开发版，正式发布标签尚未创建。
 
@@ -123,7 +124,7 @@ try { & .\Start-CyberLife.bat } finally { Remove-Item Env:CYBERLIFE_API_KEY_DEFA
 
 局域网需在 %LOCALAPPDATA%/CyberLife/config.toml（或 CYBERLIFE_HOME 对应目录）中配置 [gateway] trusted_lan_base_urls，填实际 RFC1918 IPv4 字面地址、端口及 API Base URL（非 /keys 管理页），重启后选择预设或填精确地址；默认空白名单。HTTP 明文传输，须在可信网络内使用；不要在 Git 中保存实际地址、密钥或数据。公网固定已验证的 DNS 地址，TLS Host/SNI 仍使用原域名；不跟随重定向。当前只支持 Chat Completions 文本 SSE，未承诺所有模型和协议可用。
 
-DPAPI 密钥与模型地址绑定，修改密钥增加 revision 并停用，改地址须先清除；不会返回明文或密文。旧备份可能保留密文；跨机器/账号迁移须重新设置。此机制不防同 Windows 账户恶意进程。真实供应商尚未请求，详细边界见 provider_gateway_design.md。
+DPAPI 密钥与模型地址绑定，修改密钥增加 revision 并停用，改地址须先清除；不会返回明文或密文。旧备份可能保留密文；跨机器/账号迁移须重新设置。此机制不防同 Windows 账户恶意进程。真实供应商尚未请求，详细边界见 doc/design/provider_gateway_design.md。
 
 ## 13. CL-304A 私聊记忆及关系上下文
 
@@ -153,7 +154,7 @@ AI 草稿页增加历史来源下拉与加载更早来源，每页30条，已生
 
 ## 18. CL-401B/C 受控主动交流
 
-v0.4.2 的启动目录为 frontend/dist-v10-channels，数据库 schema v10；下方历史版本说明仍保留。左侧“渠道”创建默认停用的账号绑定，明确启用读写权限。QQ 本地模拟接收事件、按来源创建回复草稿；X 模拟或官方 API（单条帖子 ID 读取、独立文本发布，非回复/转发）；B站仅手工文章草稿。所有草稿进入“审核中心”，批准十分钟内再确认发送，编辑/改绑定使批准失效，未知结果只人工核实，不自动重发。X 真实使用需官方用户 OAuth 令牌环境变量 CYBERLIFE_X_USER_TOKEN、数字账号 ID 及平台权限和费用确认；不自动登录或刷新令牌。QQ 尚未接入真实机器人、验签；B站尚未接入直接投稿。详见 channel_design.md。
+v0.4.2 的启动目录为 frontend/dist-v10-channels，数据库 schema v10；下方历史版本说明仍保留。左侧“渠道”创建默认停用的账号绑定，明确启用读写权限。QQ 本地模拟接收事件、按来源创建回复草稿；X 模拟或官方 API（单条帖子 ID 读取、独立文本发布，非回复/转发）；B站仅手工文章草稿。所有草稿进入“审核中心”，批准十分钟内再确认发送，编辑/改绑定使批准失效，未知结果只人工核实，不自动重发。X 真实使用需官方用户 OAuth 令牌环境变量 CYBERLIFE_X_USER_TOKEN、数字账号 ID 及平台权限和费用确认；不自动登录或刷新令牌。QQ 尚未接入真实机器人、验签；B站尚未接入直接投稿。详见 doc/design/channel_design.md。
 
 任务中心选择 AI 主动生成，可选已有私聊1轮或群聊2–3轮（按成员顺序，最多成员数）。启用及修改时逐项预览主题、角色设定、模型及目标地址；明确授权7天，修改角色/模型/成员或授权过期自动失效，不自动延长。只发送当前任务主题及角色设定、本次主动群聊前序回复，不发送旧历史、记忆或关系；已生成内容进入会话。每日随机时间窗（同日，结束不含）、未交流分钟数可选，默认固定时间、0不限制。每个任务每日1次、全局10个任务、单首位角色3次；主动模型另限每日6次、12000本地预留Token、每角色3次、每轮最多512输出Token；仍受普通预算和运行队列约束，实际费用非硬金额上限。全局暂停/停用/编辑/删除取消主动运行，普通聊天不变；取消已发请求也可能计费。未知/失败不自动重试，已完成轮保留。schema v8→v9 自动备份。
 
@@ -165,13 +166,13 @@ v0.4.2 的启动目录为 frontend/dist-v10-channels，数据库 schema v10；�
 
 合并用户批准的七项聊天修复及P5：外部API系统提示明确模型ID和无联网能力，回复标签来自执行快照，运行状态显示本轮已报告Token与生成耗时；记忆策略收进聊天标题右侧下拉，授权机制不变。旧回复仍按历史快照显示来源，旧耗时无记录显示未知。用户已确认v0.4.3八项人工验收全部通过；v0.4.2剩余8项未确认。
 
-源码版双击 Restart-CyberLife.bat 更新，构建 dist-v11-portable；免安装版使用 Build-Release.bat 在现有开发环境构建，输出 releases 下独立目录、ZIP及SHA256；目标机解压后 Verify、Start、Stop、Restart、Backup、Restore 脚本。程序与数据根分离，schema v11不变，启动已有数据库每日一份一致备份；恢复前保存现有库、核对完整性及schema，恢复后暂停并撤销后台/自动授权。只备份数据库，配置另行安全备份；无自动网络更新，不清理历史备份。详见 release_design.md、deployment.md。用户后续确认 v0.5.0 另一台无开发环境 Windows 10 x64 电脑启动成功，独立部署 B 组 6/6 通过；天气能力说明、备份恢复及升级回退待确认。
+源码版双击 Restart-CyberLife.bat 更新，构建 dist-v11-portable；免安装版使用 Build-Release.bat 在现有开发环境构建，输出 releases 下独立目录、ZIP及SHA256；目标机解压后 Verify、Start、Stop、Restart、Backup、Restore 脚本。程序与数据根分离，schema v11不变，启动已有数据库每日一份一致备份；恢复前保存现有库、核对完整性及schema，恢复后暂停并撤销后台/自动授权。只备份数据库，配置另行安全备份；无自动网络更新，不清理历史备份。详见 doc/deployment/release_design.md、doc/deployment/deployment.md。用户后续确认 v0.5.0 另一台无开发环境 Windows 10 x64 电脑启动成功，独立部署 B 组 6/6 通过；天气能力说明、备份恢复及升级回退待确认。
 
 本次本机验证通过的候选包：`releases/CyberLife-v0.5.0-win64-20261128-040658-e723df.zip`（16,069,070 bytes）；对应目录与 .sha256 同时生成。100项后端、120项Edge、解压专项通过；用户人工验收 13/25 通过（A 7/8、B 6/6、C 0/7、D 0/4），12项待确认，未报告失败。真实数据升级及恢复仍待验；该结果仅适用于 v0.5.0。
 
 ## 21. v0.5.1 局域网配置与用量费用
 
-系统设置→模型管理→可信局域网 API 地址，每行一个精确 Base URL，确认保存即生效；首次保存界面配置后覆盖 TOML 白名单来源（含空列表），移除地址停用模型并使授权失效。仍需用户确认真实接口路径及密钥，不访问 /keys 管理页。每模型「计费配置」填写币种及每百万 Token 输入、输出、可选缓存价，保存后新请求按价格快照估算。左侧「用量与费用」可查看今日/月/累计、分组、金额预算、历史补算及CSV；实际账单、余额、包月/阶梯价格未实现，不混加币种，未知不是0。详见 billing_design.md。schema v12，v11自动备份迁移；新版资源 dist-v12-billing。旧版不直接打开v12。
+系统设置→模型管理→可信局域网 API 地址，每行一个精确 Base URL，确认保存即生效；首次保存界面配置后覆盖 TOML 白名单来源（含空列表），移除地址停用模型并使授权失效。仍需用户确认真实接口路径及密钥，不访问 /keys 管理页。每模型「计费配置」填写币种及每百万 Token 输入、输出、可选缓存价，保存后新请求按价格快照估算。左侧「用量与费用」可查看今日/月/累计、分组、金额预算、历史补算及CSV；实际账单、余额、包月/阶梯价格未实现，不混加币种，未知不是0。详见 doc/design/billing_design.md。schema v12，v11自动备份迁移；新版资源 dist-v12-billing。旧版不直接打开v12。
 
 v0.5.1 本机验证通过的候选包：`releases/CyberLife-v0.5.1-win64-20261128-083648-e192d4.zip`（16,078,409 bytes），105项后端、127项浏览器、独立解压专项通过。用户人工验收 12/21（A 4/6、B 2/5、C 5/6、D 1/4），9项待确认，无明确失败；已确认局域网模型列表获取、价格配置、费用统计、历史补算及金额预算拦截，实际中转聊天和费用结算仍待验。
 
@@ -179,7 +180,7 @@ v0.5.1 本机验证通过的候选包：`releases/CyberLife-v0.5.1-win64-2026112
 
 模型编辑显示实际接口路径，根地址提示检查/补充 /v1（不强制；必须使用可信白名单）；加密密钥保存后仍停用，填写模型ID后可独立启用、聊天测试。测试固定短消息、最多128输出Token，走原预算/队列，不发送个人历史。模型列表和聊天测试失败提供HTTP状态与原因，禁止泄漏原始响应或密钥。新增删除模型：未归档角色引用或活动请求时拒绝；归档并清除当前凭据配置，历史聊天/计价保留。默认Mock不可删除。完成AI消息显示安全Markdown子集，不执行HTML或加载图片。
 
-聊天输入区“联网查询”支持手动查找城市并确认天气，以及配置独立 CYBERLIFE_SEARCH_BRAVE_KEY 后的Brave搜索。结果预览后可插入输入框，用户手动发送，不自动联网。Open-Meteo仅非商业免费端点，当前值为天气模型数据；Brave可能收费且不计入模型估算。详见 model_diagnostics_design.md。schema v13，迁移前自动备份，旧版不可直接打开v13；资源 dist-v13-diagnostics。
+聊天输入区“联网查询”支持手动查找城市并确认天气，以及配置独立 CYBERLIFE_SEARCH_BRAVE_KEY 后的Brave搜索。结果预览后可插入输入框，用户手动发送，不自动联网。Open-Meteo仅非商业免费端点，当前值为天气模型数据；Brave可能收费且不计入模型估算。详见 doc/design/model_diagnostics_design.md。schema v13，迁移前自动备份，旧版不可直接打开v13；资源 dist-v13-diagnostics。
 
 本机验证通过候选包：`releases/CyberLife-v0.5.2-win64-20261128-094115-5fdf0f.zip`（16,087,375 bytes），110项后端、132项Edge、独立解压专项通过。真实网关、天气及搜索需用户验收。
 
@@ -195,6 +196,82 @@ v0.5.1 本机验证通过的候选包：`releases/CyberLife-v0.5.1-win64-2026112
 
 ## v0.6.0 CL-601A/B/C 桌面候选
 
-保留 Python/React/SQLite 及 schema v15，新增 Windows WinForms 原生托盘控制器，使用现有 Microsoft Edge --app 独立聊天窗口和独立用户资料目录。不是嵌入式 WebView2：本机未发现开发SDK，无需新增依赖，不声称完全摆脱浏览器。发布包根 CyberLife.exe；源码 Build-Desktop.bat / Desktop-CyberLife.bat。原浏览器脚本仍可使用；先停止旧版本，旧服务/未知占用不自动杀进程。原实例锁/身份/版本检查、完整性校验保持。控制器关闭/最小化隐藏托盘，托盘打开聊天、显示控制器、安全退出。开机启动默认关闭，明确勾选后才写当前用户Run项；自定义数据根禁用开机注册，旧路径配置不覆盖。通知只读主动消息数量，首次连接基线、不补发历史；控制器位置和通知开关独立保存。Edge应用窗口本身由浏览器管理，控制器不会强行关闭Edge，不保证重复打开仅一个窗口。系统需要 Windows 10 x64 的.NET Framework 4.8及Edge，控制器未签名。桌面实际窗口、托盘、登录自启动及通知受用户系统环境影响，需人工验收。详见 desktop_design.md。
+保留 Python/React/SQLite 及 schema v15，新增 Windows WinForms 原生托盘控制器，使用现有 Microsoft Edge --app 独立聊天窗口和独立用户资料目录。不是嵌入式 WebView2：本机未发现开发SDK，无需新增依赖，不声称完全摆脱浏览器。发布包根 CyberLife.exe；源码 Build-Desktop.bat / Desktop-CyberLife.bat。原浏览器脚本仍可使用；先停止旧版本，旧服务/未知占用不自动杀进程。原实例锁/身份/版本检查、完整性校验保持。控制器关闭/最小化隐藏托盘，托盘打开聊天、显示控制器、安全退出。开机启动默认关闭，明确勾选后才写当前用户Run项；自定义数据根禁用开机注册，旧路径配置不覆盖。通知只读主动消息数量，首次连接基线、不补发历史；控制器位置和通知开关独立保存。Edge应用窗口本身由浏览器管理，控制器不会强行关闭Edge，不保证重复打开仅一个窗口。系统需要 Windows 10 x64 的.NET Framework 4.8及Edge，控制器未签名。桌面实际窗口、托盘、登录自启动及通知受用户系统环境影响，需人工验收。详见 doc/design/desktop_design.md。
 
-最终本机验证通过候选包：`releases/CyberLife-v0.6.0-win64-20261128-153551-317bd9.zip`（16,110,415 bytes）；121项后端、146项Edge、原生编译/自检及独立解压专项通过。人工验收见 `manual_acceptance_v060.md`（25项）。真实联网和Windows桌面交互待确认。
+最终本机验证通过候选包：`releases/CyberLife-v0.6.0-win64-20261128-153551-317bd9.zip`（16,110,415 bytes）；121项后端、146项Edge、原生编译/自检及独立解压专项通过。人工验收见 `doc/testing/manual_acceptance_v060.md`（25项）。真实联网和Windows桌面交互待确认。
+
+## v0.6.1 通用搜索与主动陪伴增强
+
+CL-602D：沿用 Open-Meteo 当前天气专用查询及 Brave Search 通用网页摘要。新增当前消息自然语言识别（明确查询、公开资料/版本/价格/近期新闻等线索，以及未来天气转网页搜索），不需要固定“搜索：”前缀；不限主题，不代表能理解所有意图。普通闲聊不主动联网；短单条公开关键词限定200字符，不从历史/角色/记忆推断关键词，不读取任意网页全文、不做通用模型工具调用。阻止明显隐私及凭据格式；规则不是完整脱敏保证。自然语言搜索即使自动模式也逐次预览准确关键词并确认（取消不发送原消息）；显式搜索前缀和明确城市当前天气仍可在有效自动授权下执行。沿用7天会话授权、单次2分钟计划、现有联网次数/代理、独立费用、来源/时间/耗时及失败保留草稿。v15→v16迁移将旧联网auto改为confirm，避免静默扩大权限。真实Brave需要单独Key并可能计费。
+
+CL-401D / 主动陪伴：AI任务独立勾选“使用本会话已审核相关记忆”和（私聊）“使用本角色已启用关系设定”，默认关闭；授权预览按轮次显示精确文本及模型目标，相关记忆最多3条/2048 UTF-8字节，群聊按成员可见历史起点/加入时间隔离，私聊关系限定当前角色对用户的有效设定，不读取其他私聊或原始历史。授权绑定实际检索资料ID、版本、文本摘要和原成员/角色/模型版本，任何选择内容改变均失效；触发、每轮调用及提交时再校验，已发请求仍可能计费。已完成轮次可查看实际资料快照。无上下文旧任务继续使用原授权；任务默认仍停用。新增同一会话跨任务冷却分钟数（0默认关闭，0～10080），达到冷却条件不补发；保留未交流条件、安静时段、随机时间窗、独立预算、有限轮次、全局暂停和取消。冷却以成功受理的定时发生记录为准，失败的AI运行也占用冷却，避免连续重发。不是无约束自发聊天，不自动联网或读取关系之外的个人资料。schema v16；dist-v16-companion，升级前备份；旧版不可直接打开v16库。桌面沿用v0.6.0 Edge应用模式，不新增依赖。
+
+
+## v0.6.2 开发中：CL-602E1 搜索供应商与查询额度
+
+当前仍使用 v0.6.1 版本标识；本次是 v0.6.2 第一批源码，不是正式发布候选。支持 Brave（兼容旧配置）、Tavily 和关闭搜索，用户数据目录 config.toml 的 [info] 段设置 search_provider、daily_search_limit、daily_weather_limit，重启后生效；默认 brave、5、20，0 禁用对应类型，额度按 UTC 日统计，计数为受理请求尝试而不是供应商账单。系统设置 → 联网服务设置显示供应商及使用次数，供应商/额度暂不支持界面直接修改。Tavily 使用独立 CYBERLIFE_SEARCH_TAVILY_KEY 环境变量，固定官方 API，basic 搜索，不自动回退或重试。切换供应商后旧会话自动授权失效，需重新确认；手动和自动搜索确认绑定实际供应商。不更改数据库 schema v16。尚未实现模型原生 tool_calls、自主工具调度、语音、图片或真实渠道；详见 [通用工具设计](doc/design/tool_gateway_design.md) 与 [验收计划](doc/testing/manual_acceptance_v062.md)。
+
+
+## v0.6.2 开发中：CL-602E2 DeepSeek 独立搜索与网页阅读
+
+新增官方 DeepSeek Search 供应商（不要求聊天模型为 DeepSeek），配置示例：
+```toml
+[info]
+search_provider = "deepseek"
+daily_search_limit = 20
+daily_weather_limit = 20
+deepseek_fetch_enabled = true
+```
+单独设置 CYBERLIFE_SEARCH_DEEPSEEK_KEY 环境变量，修改配置后由用户在测试环境重新构建并启动。既有 brave/tavily/off 保留，默认仍为 brave；网页阅读默认关闭。搜索词最多128字符，每次最多5条摘要，不自动获取正文。启用阅读后，聊天输入区“联网查询”可选择“阅读公开网页（DeepSeek）”，手工输入公开 HTTPS 地址并确认，最多展示4000字符正文，不自动发送给模型。拒绝 IP 地址、内网域名、非标准端口、凭据、查询参数及片段；真实请求前验证目标域名的公网 DNS，远端解析及重定向仍由供应商控制，不能保证任意链接安全。读取与搜索共用独立日次数限额（UTC），失败不重试/回退，计数不是账单。代理及固定官方 API 边界沿用。原生联网与通用 tool_calls 尚未启用，实际运行仍需重新构建；版本标识保持 v0.6.1。
+
+
+## v0.6.2 CL-602E3–E6 受控自主联网候选版
+
+当前源码及前端构建为 v0.6.2，schema v17，前端 dist-v17-tools。首次启动备份 v16 后迁移，旧程序不得直接打开 v17 库。系统设置 → 联网服务设置可即时保存搜索供应商、每日搜索/阅读次数、天气次数、DeepSeek 阅读开关、每日原生联网模型请求数（默认0）。界面保存后的值优先于 config.toml 初始值；Key 仍由独立环境变量配置。变更配置会使旧授权失效，恢复数据库时关闭原生请求额度和网页阅读。
+
+外部模型私聊的“自主联网方式”可选普通聊天/规则联网、智能选择、DeepSeek 原生联网、DeepSeek 原生阅读链接、通用模型工具调用。每次发送都需要明确确认，不继承记忆/联网自动授权；仅允许公开问题（最多200字符，明显隐私模式拒绝），原生阅读只接受一个公开 HTTPS URL。此路径仅发送本次公开输入及固定系统提示，不发送角色设定、聊天历史、记忆、关系。普通聊天仍使用原上下文机制。群聊、主动任务及 Mock 无自主工具权限。
+
+原生只支持官方 https://api.deepseek.com 或 /v1 的 deepseek-flash，默认关闭深度思考，原生阅读须启用 DeepSeek 阅读；请求额度仅限制模型请求次数，服务端搜索次数/Token 事后统计且可能超过本地预留，配置金额预算时拒绝原生模式。智能选择在官方能力且原生额度开启时选择原生，其余选择通用调用（用户需确认模型支持 tool_calls）；失败不自动换路径。通用模式最多1次搜索、2次模型请求，搜索词必须是本次确认问题的原文片段；结果作为不可信工具消息回传。无原生历史签名重放，不支持通用工具循环、自动群聊搜索或深度思考搜索。取消/失败可能已计费，不自动重试。已完成回复展开联网来源与次数；原生流式事件显示进度。
+
+独立请求记录供应商、操作、状态、时间及已知费用估算；DeepSeek 非空结果按 ¥0.005/次估算，无结果/明确失败零，未知不按零计。Brave/Tavily 等不推测金额。原生服务端工具无单独工具费，模型 Token 用量按既有价格配置结算，不是供应商账单。详细人工验证见 doc/testing/manual_acceptance_v062.md。
+
+
+## 人工验收维护
+
+当前验收入口：[v0.6.2 增量人工验收](doc/testing/manual_acceptance_v062.md)；历史版本及维护约定见 [版本验收总索引](doc/testing/acceptance_index.md)。新版必须携带旧版未确认及失败项的操作映射，按改动影响标记复验，历史与本版结果分开。
+
+## v0.7.0 至 v1.0.0 后续详细设计
+
+[开发总路线及逐批任务](doc/development/roadmap_v070_v100.md)；[完整文档索引](doc/README.md)。按语音、图片、真实渠道、深度个性化、稳定版本依次推进；当前仅完成设计，实际软件仍为 v0.6.2 候选。各阶段保留历史验收和增量复验规则，真实供应商与平台准入单独确认。
+
+## v0.7.0-alpha.1 / CL-603A 本地媒体基础
+
+当前源码为开发版 v0.7.0-alpha.1，schema18，dist-v18-media；不是 v0.7.0 完整候选。系统设置新增语音服务设置：独立 Mock STT/TTS 配置、启停/归档、测试确认、额度及记录，固定100ms静音 PCM WAV 验证与模拟用量。真实供应商、麦克风、录音上传、实际转写/合成、音色/播放、持久资产尚未启用。140项后端、161项隔离浏览器检查通过。旧 v0.6.2 包不覆盖；升级前 v17 备份，禁止旧版直接打开 v18。请使用独立数据目录，具体操作及历史复验见 [alpha.1 验收清单](doc/testing/manual_acceptance_v070_alpha1.md)。未打包、未启动正式服务。
+
+## v0.7.0-alpha.2 / 录音与 STT
+
+当前开发版 v0.7.0-alpha.2，schema19，dist-v19-voice。私聊「语音」录音/试听/取消/转写确认/编辑插入草稿，原发送流程不变。Mock 默认配置停用；真实 STT 固定官方 gpt-transcribe，独立 CYBERLIFE_STT_OPENAI_KEY、日次数/秒数/本地估算预算默认0，开启需明确配置，逐次确认。音频及未发送转写不写磁盘；群聊、演示与实时通话不支持。真实 TTS/音色及持久音频待后续。146后端、173隔离浏览器及构建通过，实际麦克风/真实接口待人工。详见 [alpha.2 87项验收](doc/testing/manual_acceptance_v070_alpha2.md)。保持独立测试数据目录，旧版不能打开 v19，回退须使用对应旧库备份；未打包或重启正式服务。
+
+## v0.7.0-alpha.3 / 角色声音及语音播放
+当前开发版 v0.7.0-alpha.3，schema20，dist-v20-speech。角色库「声音」独立选择 Windows 本地声音或 Mock 提示音及语速，保存后试听。系统设置启用 Windows 本地TTS并配置额度，私聊/群聊已提交角色回复可逐次确认生成并手动加载播放。无需外部API Key或费用；旧Speech云端模型退役计划导致本批暂缓云端TTS。单条1–500字符，音频≤4MiB/60秒，SQLite BLOB总容量64MiB，备份含音频且校验，删除保留文字及生成记录。152后端、190隔离Edge、两种实际本机音色合成通过；实际扬声器听感、自动朗读、全局资源管理及正式包待后续。详见 [alpha.3 100项增量验收](doc/testing/manual_acceptance_v070_alpha3.md)。仅使用隔离目录，旧版不可打开v20，回退对应旧库；未打包或重启正式服务。
+
+## v0.7.0-alpha.4 / 前台自动朗读
+当前开发版 v0.7.0-alpha.4，schema21，dist-v21-auto-speech。在会话底部明确确认「启用自动朗读」，仅朗读之后成功完成的新用户触发回复，群聊单槽按序、每轮最多3条、每会话UTC日5次、授权最长10分钟。连续模式仅私聊，播放结束提示下一轮手动录音，仍需逐次确认转写/发送。切换、隐藏、暂停及权限变化停止；不自动播放历史或跨重启恢复。仅 Windows/Mock 本地 TTS，无额外语音云端费用。人工验收 [alpha.4 110项清单](doc/testing/manual_acceptance_v070_alpha4.md)。旧版不可直接读取v21，回退对应旧库，正式包及资源管理待F/G。
+
+## v0.7.0-alpha.5 / 媒体资源、缓存与用量
+当前开发版 v0.7.0-alpha.5，schema22，dist-v22-media。系统设置新增媒体资源中心，统一管理已保存及归档音频；默认64MiB、保留30天、自动清理关闭，明确确认后按策略清理，UTC当天音频保护（逐条确认删除除外）。已有有效同消息音频可手动缓存复用，不增加合成次数。统一语音UTC日统计和清理日志；真实STT金额仅估算。短音频逻辑容量非磁盘占用，备份仍含历史音频，恢复关闭自动清理。旧程序不能直接打开v22。人工验收 [alpha.5 120项清单](doc/testing/manual_acceptance_v070_alpha5.md)，完整发布包及大文件/云端扩展待后续。
+
+## v0.7.0-rc.1 / 本地语音发布候选
+当前候选 v0.7.0-rc.1，schema22，dist-v22-voice-rc1。163后端、216浏览器、17语音专项（含20轮资源循环）、独立Windows x64 ZIP及解压包烟测通过。候选包 releases/CyberLife-v0.7.0-rc.1-win64-20261202-034732-4c48be.zip，SHA256 5a7c7736976b01f848581357ad5a423df65d2af33d0d5ca2051ab4b89127ed7b。先使用独立数据根和端口，校验后启动；[128项集中验收](doc/testing/manual_acceptance_v070.md)、[快速验收](doc/deployment/rc1_quickcheck.md)。候选非正式版本，真实设备/收费STT、干净机、长期耐久及用户批准待验；不包含云端TTS或通用图片文件资产。未操作正式数据/服务。
+
+## v0.7.1-alpha.1 本地头像开发
+schema23，dist-v23-avatar。角色库新增本地PNG头像上传、裁剪、缩略图及恢复默认，最长边1024、5MiB输入，角色隔离和一致备份。166后端/222浏览器通过；仅头像子批次，未发布完整v0.7.1。原v0.7.0 RC1包保留，用户要求至v1.0.0后集中人工验证，见 [134项阶段追踪](doc/testing/manual_acceptance_v071_alpha1.md) 及 [验收维护规范](doc/testing/acceptance_workflow_v100.md)。
+
+## v0.7.1-alpha.2 本地图片资源库
+schema24，dist-v24-images。系统设置图片资源库、原图/缩略图、共享库图头像、角色专属上传、历史消息快照与引用保护，v23头像迁移保持ID；PNG短图BLOB总32MiB。169后端、232浏览器、6图片专项通过。当前[138项开发追踪](doc/testing/manual_acceptance_v071_alpha2.md)，用户最终集中验收；其他格式/文件资产/视觉附件/生成及后续版本仍待。旧语音RC1包不变。
+
+## v0.7.1-alpha.3 本地Mock图片附件
+schema25，dist-v25-vision。模型管理显式启用Mock视觉（默认关闭），普通私聊选择/导入最多4张库图，预览并明确确认发送；仅本地模拟接收，不实际识图，不外发、不使用额外记忆/联网工具。历史引用防误删，后续文字不自动重发图片，备份恢复关闭视觉能力。171项后端、242项浏览器、8图片专项及构建通过。[143项阶段验收](doc/testing/manual_acceptance_v071_alpha3.md)；真实视觉、其他格式、大文件、生成及后续版本仍待。旧语音RC1包不变。
+
+## v0.7.1-alpha.4 视觉协议与多格式输入
+schema25沿用，dist-v25-live-vision。公网HTTPS Chat Completions图片协议默认关闭，明确能力及逐次确认后仅当前文本/角色设定/选图外发，保守Token预留，金额硬预算开启拒绝；真实视觉金额未知，不套文本价格。JPEG/静态WebP浏览器转PNG，聊天单图拖拽/粘贴。173项后端、248项浏览器、10图片专项和构建通过；模拟HTTP并非真实识图测试。 [148项阶段验收](doc/testing/manual_acceptance_v071_alpha4.md)；通用大文件、图片生成及真实供应商验证仍待。旧RC1包保留。

@@ -42,6 +42,16 @@ class ChatService:
         self.executing = set()
         self.approval_key = secrets.token_bytes(32)
 
+    def get_info_tools(self):
+        from .info_tools import InfoTools
+        if not hasattr(self,"info_tools"):
+            self.info_tools=InfoTools(self,self.gateway.transport)
+        return self.info_tools
+
+    def tool_guard(self,cid):
+        tools=self.get_info_tools()
+        return hashlib.sha256(encode([self.group_guard(cid),tools.settings()["revision"],tools.provider(),tools.limits()]).encode()).hexdigest()
+
     def runtime(self):
         active = self.db.one("SELECT COUNT(*) AS n FROM runs WHERE status IN ('queued','running','cancel_requested')")["n"]
         return {"paused":self.paused,"closing":self.closing,"storage_fault":self.storage_fault,
@@ -60,10 +70,15 @@ class ChatService:
         model=snap["model"]
         from .billing import money
         usage=self.db.one("SELECT u.input_tokens,u.output_tokens,u.status,b.cost_nanos,b.currency,b.cached_tokens FROM usage u LEFT JOIN billing_entries b ON b.usage_id=u.id WHERE u.turn_id=? ORDER BY u.attempt_no DESC LIMIT 1",(t["id"],))
-        return {"turn_index":t["turn_index"],"character_name":snap["character"]["name"],"provider":model["provider"],"model_label":model["label"],"model_name":model["model_name"],"base_url":model.get("base_url",""),"status":t["status"],"elapsed_ms":snap.get("elapsed_ms"),"input_tokens":usage["input_tokens"] if usage and usage["status"]=="reported" else None,"output_tokens":usage["output_tokens"] if usage and usage["status"]=="reported" else None,"usage_status":usage["status"] if usage else None,"estimated_cost":money(usage["cost_nanos"]) if usage else None,"currency":usage["currency"] if usage else None,"cached_tokens":usage["cached_tokens"] if usage else None}
+        return {"turn_index":t["turn_index"],"character_name":snap["character"]["name"],"provider":model["provider"],"model_label":model["label"],"model_name":model["model_name"],"base_url":model.get("base_url",""),"status":t["status"],"elapsed_ms":snap.get("elapsed_ms"),"input_tokens":usage["input_tokens"] if usage and usage["status"]=="reported" else None,"output_tokens":usage["output_tokens"] if usage and usage["status"]=="reported" else None,"usage_status":usage["status"] if usage else None,"estimated_cost":money(usage["cost_nanos"]) if usage else None,"currency":usage["currency"] if usage else None,"cached_tokens":usage["cached_tokens"] if usage else None,"tool_mode":snap.get("tool_mode","off"),"tool_summary":snap.get("tool_summary")}
 
     def message_view(self,row):
         row=dict(row)
+        from .vision import Vision
+        row["attachments"]=Vision(self).saved(row["id"])
+        if row["sender_kind"]=="character":
+            avatar=self.db.one("SELECT asset_id FROM message_avatars WHERE message_id=?",(row["id"],))
+            row["avatar_asset_id"]=avatar["asset_id"] if avatar else None
         if row["sender_kind"]=="character" and row.get("run_id"):
             t=self.db.one("SELECT * FROM turns WHERE message_id=?",(row["id"],))
             if t:
@@ -104,7 +119,7 @@ class ChatService:
         return row
 
     def character(self,cid):
-        return require(self.db.one("SELECT * FROM characters WHERE id=? AND owner_id=?",(cid,OWNER)))
+        return require(self.db.one("SELECT c.*,(SELECT a.id FROM role_avatars v JOIN image_resources a ON a.id=v.asset_id WHERE v.character_id=c.id AND a.owner_id=c.owner_id) AS avatar_asset_id FROM characters c WHERE c.id=? AND c.owner_id=?",(cid,OWNER)))
 
     def model(self,mid):
         return require(self.db.one("SELECT * FROM model_profiles WHERE id=? AND owner_id=? AND archived_at IS NULL",(mid,OWNER)))
@@ -908,8 +923,11 @@ class ChatService:
         self.db.event(rid,"run.queued",status="queued")
         return rid
 
-    def submit(self,cid,client_id,content,approved_model_id=None,approved_model_revision=None,max_turns=None,mention=None,group_approval=None,context_approval=None,include_memory=False,auto_context=False):
+    def submit(self,cid,client_id,content,approved_model_id=None,approved_model_revision=None,max_turns=None,mention=None,group_approval=None,context_approval=None,include_memory=False,auto_context=False,tool_mode="off",tool_confirm=False,tool_revision=None,attachment_ids=(),vision_approval=None):
         conv=self.conversation(cid)
+        from .vision import Vision
+        vision=Vision(self)
+        attachment_ids=list(attachment_ids)
         if not content.strip() or len(content)>self.settings.max_input_chars:
             raise Problem("INVALID_ARGUMENT","消息为空或超过长度限制")
         count=max_turns if max_turns is not None else (3 if conv["kind"]=="group" else 1)
@@ -918,10 +936,37 @@ class ChatService:
             if previous:
                 if previous["content"]!=content or previous["max_turns"]!=count or previous["request_mention"]!=mention:
                     raise Problem("IDEMPOTENCY_CONFLICT","相同消息ID的内容或轮次不同",409)
+                if [a["asset_id"] for a in vision.saved(previous["id"])]!=attachment_ids:
+                    raise Problem("IDEMPOTENCY_CONFLICT","相同消息ID的图片不同",409)
+                previous_snap=json.loads(self.db.one("SELECT model_snapshot_json FROM turns WHERE run_id=? AND turn_index=1",(previous["run_id"],))["model_snapshot_json"])
+                if previous_snap.get("requested_tool_mode","off")!=tool_mode:
+                    raise Problem("IDEMPOTENCY_CONFLICT","相同消息ID的联网模式不同",409)
                 return self.accepted(previous["run_id"])
             self.check_capacity(cid)
             plan=self.plan(cid,count,mention)
-            if auto_context:
+            if attachment_ids:
+                if count!=1 or mention or tool_mode!="off" or auto_context or context_approval or include_memory or group_approval:
+                    raise Problem("CAPABILITY_UNSUPPORTED","图片消息仅支持单轮私聊，不使用联网或额外记忆",400)
+                plan[0]["vision_guard"]=vision.approve(cid,client_id,content,attachment_ids,vision_approval)
+            elif tool_mode!="off":
+                from .tool_runtime import public_question,select_mode
+                tools=self.get_info_tools()
+                if conv["kind"]!="private" or len(plan)!=1 or auto_context or context_approval or include_memory or group_approval or not tool_confirm or (tool_mode!="native_read" and not public_question(content)):
+                    raise Problem("APPROVAL_REQUIRED","自主联网仅允许逐次确认的公开问题私聊，不使用记忆或历史",403)
+                if tool_revision!=tools.settings()["revision"]:
+                    raise Problem("REVISION_CONFLICT","联网设置已变化，请重新确认",409)
+                snap=plan[0]
+                self.approve(snap,approved_model_id,approved_model_revision)
+                selected=select_mode(tool_mode,snap["model"],tools)
+                if selected=="native_read":
+                    from .info_tools import public_page_host
+                    public_page_host(content)
+                if selected in ("native","native_read") and self.db.one("SELECT currency FROM money_budgets WHERE daily_nanos IS NOT NULL OR monthly_nanos IS NOT NULL LIMIT 1"):
+                    raise Problem("MONEY_BUDGET_EXCEEDED","原生联网无法保证金额硬预算，请改用通用联网",429)
+                snap["tool_mode"]=selected
+                snap["requested_tool_mode"]=tool_mode
+                snap["tool_guard"]=self.tool_guard(cid)
+            elif auto_context:
                 self.auto_policy(cid,plan,content)
             elif conv["kind"]=="group":
                 if context_approval is not None:
@@ -933,6 +978,8 @@ class ChatService:
                 self.approve_context(cid,plan,["send",client_id,content,mention],content,context_approval)
             mid=uid()
             self.db.execute("INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?,?,?)",(mid,cid,self.next_seq(cid),"user",None,"我",content,"committed",client_id,None,now()))
+            for position,aid in enumerate(attachment_ids):
+                self.db.execute("INSERT INTO message_assets VALUES(?,?,?)",(mid,position,aid))
             rid=self.create_run(cid,mid,plan,mention=mention)
             self.db.execute("UPDATE messages SET run_id=? WHERE id=?",(rid,mid))
         self.schedule(rid)
@@ -944,12 +991,16 @@ class ChatService:
 
     def retry_plan(self,rid):
         old=self.run(rid)
+        if self.db.one("SELECT message_id FROM message_assets WHERE message_id=?",(old["trigger_message_id"],)):
+            raise Problem("INVALID_ARGUMENT","图片消息失败后请重新选图确认，不支持直接重试",409)
         if self.db.one("SELECT run_id FROM diagnostic_runs WHERE run_id=?",(rid,)):
             raise Problem("INVALID_ARGUMENT","接口测试请手动重新发起",409)
         if self.db.one("SELECT run_id FROM proactive_runs WHERE run_id=?",(rid,)):
             raise Problem("INVALID_ARGUMENT","主动任务不自动重试，请重新配置任务",409)
         if self.db.one("SELECT run_id FROM draft_jobs WHERE run_id=?",(rid,)):
             raise Problem("INVALID_ARGUMENT","草稿任务请重新预览发起，不使用聊天重试",409)
+        if any(json.loads(t["model_snapshot_json"]).get("tool_mode") for t in self.db.all("SELECT model_snapshot_json FROM turns WHERE run_id=?",(rid,))):
+            raise Problem("INVALID_ARGUMENT","联网工具运行请重新确认后发送新消息，不自动重试",409)
         if old["status"] not in ("failed","interrupted"):
             raise Problem("INVALID_ARGUMENT","仅失败或中断的运行可重试",409)
         cid=old["conversation_id"]
@@ -1122,6 +1173,9 @@ class ChatService:
                     policy=self.policy_row(cid)
                     if policy and policy["mode"]=="off":
                         recalled=[]
+                    if "vision_guard" in snap:
+                        recalled=[]
+                        history=[{"sender_kind":"user","content":trigger["content"],"seq":trigger["seq"]}]
                     memories=tuple(m["content"] for m in recalled)
                     base+=sum(size(m)+16 for m in memories)
                     extra_context=""
@@ -1143,9 +1197,32 @@ class ChatService:
                         if remove is None:
                             break
                         history.pop(remove)
-                    if estimate()>model["context_tokens"]:
+                    if estimate()>model["context_tokens"] and snap.get("tool_mode","off")=="off":
                         raise Problem("CONTEXT_LIMIT","角色或当前消息超过上下文限制",422)
-                    self.reserve(turn["id"],estimate())
+                    tool_mode=snap.get("tool_mode","off")
+                    if tool_mode!="off":
+                        if self.tool_guard(cid)!=snap["tool_guard"] or self.paused:
+                            raise Problem("APPROVAL_REQUIRED","联网授权变化或服务暂停",403)
+                        if tool_mode in ("native","native_read") and self.db.one("SELECT currency FROM money_budgets WHERE daily_nanos IS NOT NULL OR monthly_nanos IS NOT NULL LIMIT 1"):
+                            raise Problem("MONEY_BUDGET_EXCEEDED","原生联网不支持金额硬预算",429)
+                        history=[{"sender_kind":"user","content":trigger["content"]}]
+                        memories=()
+                        extra_context=""
+                        # Public-only first request; bound second input and output separately.
+                        first_bound=1024+size(trigger["content"])+limit
+                        if tool_mode=="universal" and first_bound+6000>model["context_tokens"]:
+                            raise Problem("CONTEXT_LIMIT","通用联网需要足够上下文空间",422)
+                        reservation=first_bound*2+6000 if tool_mode=="universal" else first_bound*2+16000
+                        if tool_mode in ("native","native_read"):
+                            self.get_info_tools().reserve_native(rid)
+                    else:
+                        reservation=estimate()
+                    if "vision_guard" in snap:
+                        from .vision import Vision
+                        Vision(self).verify(cid,run["trigger_message_id"],snap["vision_guard"])
+                        if model["provider"]!="mock":
+                            reservation=snap["vision_guard"]["token_reservation"]
+                    self.reserve(turn["id"],reservation)
                     token=uid()
                     self.db.execute("UPDATE runs SET status='running',current_turn=?,execution_token=?,started_at=COALESCE(started_at,?) WHERE id=?",(index,token,now(),rid))
                     self.db.execute("UPDATE turns SET status='running' WHERE id=?",(turn["id"],))
@@ -1158,14 +1235,45 @@ class ChatService:
                 usage=None
                 started=monotonic()
                 adapter=self.provider if model["provider"]=="mock" else self.gateway
+                tool_summary=None
+                attachments=()
+                image_data=()
+                preflight=None
+                if "vision_guard" in snap:
+                    from .vision import Vision
+                    vision=Vision(self)
+                    attachments=vision.verify(cid,run["trigger_message_id"],snap["vision_guard"])
+                    if model["provider"]!="mock":
+                        image_data=vision.data(attachments)
+                        def preflight():
+                            live=self.run(rid)
+                            if live["status"]!="running" or live["execution_token"]!=token:
+                                raise Problem("MEDIA_APPROVAL_REVOKED","视觉请求已取消",403)
+                            vision.verify(cid,run["trigger_message_id"],snap["vision_guard"])
+                request=ModelRequest(ch,history,limit,model,memories,extra_context,tool_mode,attachments,image_data,preflight)
+                def guard():
+                    if self.run(rid)["status"]!="running" or self.run(rid)["execution_token"]!=token or self.tool_guard(cid)!=snap.get("tool_guard") or self.paused or self.closing or self.storage_fault:
+                        raise Problem("APPROVAL_REQUIRED","联网运行已取消或授权变化",403)
+                if tool_mode!="off":
+                    from .tool_runtime import execute
+                    guard()
+                    stream=execute(self,request,guard)
+                else:
+                    stream=adapter.stream(request)
                 async with asyncio.timeout(self.settings.turn_timeout_sec):
-                    async for event in adapter.stream(ModelRequest(ch,history,limit,model,memories,extra_context)):
+                    async for event in stream:
                         if finished:
                             raise Problem("PROVIDER_ERROR","终止事件后出现额外数据",502)
                         if event.kind=="finish":
                             finished=True
                         elif event.kind=="usage":
                             usage=event.usage
+                        elif event.kind=="tool_progress" and tool_mode!="off":
+                            with self.db.tx():
+                                guard()
+                                self.db.event(rid,"tool.progress",phase=event.data["phase"],turn_index=index)
+                        elif event.kind=="tool_summary" and tool_mode!="off":
+                            tool_summary=event.data
                         elif event.kind=="delta":
                             output_size+=size(event.delta)
                             if output_size>(limit if model["provider"]=="mock" else min(262144,limit*32)):
@@ -1188,6 +1296,7 @@ class ChatService:
                     self.db.execute("INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?,?,?)",(mid,cid,self.next_seq(cid),"character",ch["id"],ch["name"],"".join(parts),"committed",None,rid,now()))
                     if "context_guard" in snap or "group_context_guard" in snap or memories:
                         snap["used_context"]={"text":extra_context,"local_memories":list(memories)}
+                    if tool_summary is not None:snap["tool_summary"]=tool_summary
                     snap["elapsed_ms"]=round((monotonic()-started)*1000)
                     self.db.execute("UPDATE turns SET model_snapshot_json=? WHERE id=?",(encode(snap),turn["id"]))
                     self.db.execute("UPDATE turns SET status='completed',message_id=? WHERE id=?",(mid,turn["id"]))

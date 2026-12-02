@@ -10,7 +10,7 @@ def test_explicit_intent():
     assert intent("常州今天的实时天气")=={"kind":"weather","query":"常州"}
     assert intent("当前常州市天气")=={"kind":"weather","query":"常州"}
     assert intent("搜索：公开新闻")=={"kind":"search","query":"公开新闻"}
-    for text in ("我家附近天气","你知道我家地址吗","以前的聊天记录","搜索： https://example.com","明天常州天气怎么样","常州天气预报"):
+    for text in ("我家附近天气","你知道我家地址吗","以前的聊天记录","搜索： https://example.com","最近好累","搜索：我的密码","晚安"):
         assert intent(text) is None,text
 
 def test_confirm_auto_policy_and_replay(tmp_path):
@@ -91,3 +91,32 @@ def test_search_only_explicit_keyword(tmp_path,monkeypatch):
         r=c.post(path+"/info-execute",json={**body,"approval_token":plan["approval_token"]})
         assert r.status_code==200 and "公开摘要" in r.json()["text"] and len(calls)==1
         assert "private persona" not in str(calls[0].url)
+
+def test_general_search_natural_confirmation_and_scope(tmp_path,monkeypatch):
+    monkeypatch.setenv("CYBERLIFE_SEARCH_BRAVE_KEY","fixture")
+    for q in ("Qt 最新版本是什么？","今天有哪些新闻？","帮我查一下 OpenCV 文档","明天常州天气怎么样","常州天气预报","推荐开源 CSV 工具"):
+        p=intent(q)
+        assert p and p["kind"]=="search" and p["natural"],q
+    calls=[]
+    def handler(req):
+        calls.append(req)
+        assert req.url.host=="api.search.brave.com"
+        assert req.url.params["q"]=="Qt 最新版本是什么"
+        return httpx.Response(200,json={"web":{"results":[{"title":"公开结果","description":"公开摘要","url":"https://example.com"}]}})
+    with client(tmp_path,handler) as c:
+        auth(c)
+        role=c.post("/api/v1/characters",json={"name":"测试","persona":"PRIVATE_PERSONA"}).json()
+        cid=c.post("/api/v1/conversations",json={"title":"测试","member_ids":[role["id"]]}).json()["id"]
+        path="/api/v1/conversations/"+cid
+        c.patch(path+"/info-policy",json={"mode":"auto","expected_revision":0,"confirm":True})
+        body={"text":"Qt 最新版本是什么？"}
+        p=c.post(path+"/info-preview",json=body).json()
+        assert p["plan"]["natural"] is True and not calls
+        assert c.post(path+"/info-execute",json={**body,"approval_token":p["approval_token"]}).status_code==403
+        assert not calls
+        p=c.post(path+"/info-preview",json=body).json()
+        r=c.post(path+"/info-execute",json={**body,"approval_token":p["approval_token"],"confirm":True})
+        assert r.status_code==200,r.text
+        assert "公开摘要" in r.json()["text"] and len(calls)==1
+        assert "PRIVATE_PERSONA" not in str(calls[0].url)
+        assert c.post(path+"/info-preview",json={"text":"最近好累"}).json()["plan"] is None

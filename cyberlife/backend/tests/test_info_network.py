@@ -101,7 +101,8 @@ def test_public_addresses_and_direct_multi_ip(tmp_path,monkeypatch):
         monkeypatch.setattr(loop,"getaddrinfo",resolver)
         from types import SimpleNamespace
         store=Store(tmp_path/"data")
-        svc=SimpleNamespace(db=store,paused=False,closing=False,storage_fault=False)
+        from cyberlife.config import Settings
+        svc=SimpleNamespace(db=store,settings=Settings(tmp_path),paused=False,closing=False,storage_fault=False)
         calls=[]
         original=httpx.AsyncClient
         def handler(req):
@@ -129,7 +130,7 @@ def test_v13_migration(tmp_path):
     target=tmp_path/"new"/"data";target.mkdir(parents=True)
     shutil.copyfile(backup,target/"cyberlife.sqlite3")
     db=Store(target)
-    assert db.one("PRAGMA user_version")["user_version"]==15
+    assert db.one("PRAGMA user_version")["user_version"]==25
     assert db.one("SELECT mode,proxy,revision FROM info_network")=={"mode":"direct","proxy":"","revision":0}
     assert not db.all("PRAGMA foreign_key_check")
     db.close()

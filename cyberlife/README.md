@@ -284,3 +284,6 @@ schema27，dist-v27-live-image-generation。系统设置独立真实生成配置
 
 ## v0.7.1-alpha.7 ComfyUI本地生成
 schema28，dist-v28-comfy-image-generation。系统设置→图片生成→ComfyUI配置（默认关、127.0.0.1:8188、5张/日）；明确选择可信SD1.5兼容.safetensors checkpoint文件名，手动连接检测；固定512方图20步Euler、逐次确认、任务阶段、本地停止等待（不会中断远端）、最多180秒、规范化PNG预览/下载/入库及来源标识。ComfyUI自身输出和历史独立保留。188后端、277浏览器、15生成专项及构建通过。仅模拟协议验证，实际GPU/模型、真实供应商、通用资产和候选包仍待。[163项阶段验收](doc/testing/manual_acceptance_v071_alpha7.md)。
+
+## v0.7.1-alpha.8 图片资源治理
+schema29，dist-v29-image-governance。系统设置→图片资源库→图片容量与清理：默认32MiB（4–32MiB可设）、保留0天（0–365），显示未引用和生成待保存占用；支持引用及来源组合筛选、清理预览/确认和审计。降低上限不自动删图，批量保护当天及全部历史/头像/附件引用；生成预览独立8张/8MiB，入库失败可保留预览；备份按原硬上限校验，恢复暂停。逻辑容量不等于物理文件缩小。191后端、285浏览器、9图片专项及构建通过。通用大文件、实际供应商和候选包仍待。[167项阶段验收](doc/testing/manual_acceptance_v071_alpha8.md)。

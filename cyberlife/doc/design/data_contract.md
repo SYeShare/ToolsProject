@@ -208,3 +208,6 @@ image_generation_live(id=1,enabled,base_url,model,daily_limit,unit_micros,daily_
 
 ## v0.7.1-alpha.7 schema28
 image_generation_comfy(id=1,enabled,base_url,checkpoint,daily_limit,revision)，默认关、环回8188、checkpoint空、5张。image_generation_jobs重建保留v27数据，provider新增comfyui（512方图、预留0），remote_prompt_id及phase记录本地任务进展；停止等待标unknown/LOCAL_CANCELLED，已用次数保留，迟到结果拒绝。库图generation_provider区分三类来源。备份恢复关闭三类生成及视觉能力；远端ComfyUI自身输出/历史不属于CyberLife备份。
+
+## v0.7.1-alpha.8 schema29
+image_policy(id=1,limit_bytes,retention_days,revision)，默认33554432/0/1；limit_bytes限制4194304–33554432，retention_days 0–365，策略修改不删除图。image_cleanup_log(id,mode,count,bytes,created_at)，mode=single|manual，仅成功删除审计，最近20条查询。库图容量按原图+缩略图逻辑字节，生成预览独立，不改变原表/引用和生成任务记录；备份保留策略及审计，仍以原硬上限校验，不要求既有数据低于动态上限。v28迁移备份保留。

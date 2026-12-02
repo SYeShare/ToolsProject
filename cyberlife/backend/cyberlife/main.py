@@ -315,6 +315,15 @@ class ImageGenerationComfyPatch(StrictModel):
     expected_revision: int=Field(ge=1,strict=True)
     confirm: bool=Field(default=False,strict=True)
 
+class ImagePolicyPatch(StrictModel):
+    limit_mib: int=Field(ge=4,le=32,strict=True)
+    retention_days: int=Field(ge=0,le=365,strict=True)
+    expected_revision: int=Field(ge=1,strict=True)
+
+class ImageCleanupSubmit(StrictModel):
+    approval_token: str=Field(min_length=1,max_length=8192)
+    confirm: Literal[True]
+
 class ImageGenerationPreview(StrictModel):
     prompt: str=Field(min_length=1,max_length=2000)
     size: Literal[256,512,1024]
@@ -616,7 +625,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/health")
     async def health(request:Request):
-        return {"version":__version__,"readiness":"ready","db_schema":28,"comfyui_image_generation":True,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
+        return {"version":__version__,"readiness":"ready","db_schema":29,"image_resource_policy":True,"comfyui_image_generation":True,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
 
     @app.get(prefix+"/session")
     async def session(request:Request):
@@ -956,9 +965,25 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     async def image_generation_discard(jid:UUID,body:TTSDelete,svc:Auth):
         return ImageGeneration(svc).discard(str(jid))
 
+    @app.get(prefix+"/media/image-policy")
+    async def image_policy(svc:Auth):
+        return Images(svc).usage()
+
+    @app.patch(prefix+"/media/image-policy")
+    async def image_policy_save(body:ImagePolicyPatch,svc:Auth):
+        return Images(svc).save_policy(body.limit_mib*1048576,body.retention_days,body.expected_revision)
+
+    @app.post(prefix+"/media/image-cleanup/preview")
+    async def image_cleanup_preview(svc:Auth):
+        return Images(svc).cleanup_preview()
+
+    @app.post(prefix+"/media/image-cleanup")
+    async def image_cleanup(body:ImageCleanupSubmit,svc:Auth):
+        return Images(svc).cleanup(body.approval_token)
+
     @app.get(prefix+"/media/images")
-    async def image_library(svc:Auth,offset:int=Query(default=0,ge=0,le=1000000),library_only:bool=False):
-        return Images(svc).list(offset,library_only)
+    async def image_library(svc:Auth,offset:int=Query(default=0,ge=0,le=1000000),library_only:bool=False,reference:Literal["all","unused","referenced"]="all",source:Literal["all","role","imported","mock","openai_compatible","comfyui"]="all"):
+        return Images(svc).list(offset,library_only,reference,source)
 
     @app.post(prefix+"/media/images")
     async def image_import(request:Request,svc:Auth):

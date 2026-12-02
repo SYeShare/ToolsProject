@@ -72,7 +72,7 @@ class Store:
                           (MOCK,OWNER,"本地 Mock","mock","mock-v1",32768,0.7,2048,1,1))
                 c.execute("PRAGMA user_version=1")
             version = 1
-        elif version not in (1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
+        elif version not in (1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
             raise RuntimeError("Unsupported or changed database schema; migration required")
         migration = """CREATE TABLE model_profiles_v2(id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES owners(id), label TEXT NOT NULL, provider TEXT NOT NULL CHECK(provider IN ('mock','openai_compatible')), model_name TEXT NOT NULL, context_tokens INTEGER NOT NULL, temperature REAL NOT NULL, max_output_tokens INTEGER NOT NULL, enabled INTEGER NOT NULL, revision INTEGER NOT NULL, base_url TEXT NOT NULL DEFAULT '', secret_ref TEXT NOT NULL DEFAULT '')"""
         checksum2 = hashlib.sha256(migration.encode()).hexdigest()
@@ -532,17 +532,34 @@ class Store:
             "INSERT INTO image_generation_comfy VALUES(1,0,'http://127.0.0.1:8188','',5,1)"
         )
         checksum28=hashlib.sha256(";".join(migration28).encode()).hexdigest()
-        if version==28:
+        if version>=28:
             if self.one("SELECT checksum FROM schema_migrations WHERE version=28") != {"checksum":checksum28}:
                 raise RuntimeError("Unsupported schema v28 checksum")
+        else:
+            self.backup(27)
+            with self.tx():
+                for sql in migration28:c.execute(sql)
+                if c.execute("PRAGMA foreign_key_check").fetchone():
+                    raise RuntimeError("Migration foreign key check failed")
+                c.execute("INSERT INTO schema_migrations VALUES(28,?,?)",(now(),checksum28))
+                c.execute("PRAGMA user_version=28")
+        migration29=(
+            "CREATE TABLE image_policy(id INTEGER PRIMARY KEY CHECK(id=1),limit_bytes INTEGER NOT NULL CHECK(limit_bytes BETWEEN 4194304 AND 33554432),retention_days INTEGER NOT NULL CHECK(retention_days BETWEEN 0 AND 365),revision INTEGER NOT NULL CHECK(revision>=1))",
+            "INSERT INTO image_policy VALUES(1,33554432,0,1)",
+            "CREATE TABLE image_cleanup_log(id TEXT PRIMARY KEY,mode TEXT NOT NULL CHECK(mode IN ('single','manual')),count INTEGER NOT NULL CHECK(count>0),bytes INTEGER NOT NULL CHECK(bytes>=0),created_at TEXT NOT NULL)"
+        )
+        checksum29=hashlib.sha256(";".join(migration29).encode()).hexdigest()
+        if version==29:
+            if self.one("SELECT checksum FROM schema_migrations WHERE version=29") != {"checksum":checksum29}:
+                raise RuntimeError("Unsupported schema v29 checksum")
             return
-        self.backup(27)
+        self.backup(28)
         with self.tx():
-            for sql in migration28:c.execute(sql)
+            for sql in migration29:c.execute(sql)
             if c.execute("PRAGMA foreign_key_check").fetchone():
                 raise RuntimeError("Migration foreign key check failed")
-            c.execute("INSERT INTO schema_migrations VALUES(28,?,?)",(now(),checksum28))
-            c.execute("PRAGMA user_version=28")
+            c.execute("INSERT INTO schema_migrations VALUES(29,?,?)",(now(),checksum29))
+            c.execute("PRAGMA user_version=29")
 
     def migrate_v6(self,migration6,checksum6):
         c=self.conn

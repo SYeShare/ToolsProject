@@ -80,3 +80,5 @@ instance.lock
 /frontend/dist-v27-live-image-generation/
 
 /frontend/dist-v28-comfy-image-generation/
+
+/frontend/dist-v29-image-governance/

@@ -296,14 +296,27 @@ class ImageGenerationSettingsPatch(StrictModel):
     daily_limit: int=Field(ge=0,le=20,strict=True)
     expected_revision: int=Field(ge=1,strict=True)
 
+class ImageGenerationLivePatch(StrictModel):
+    enabled: bool=Field(strict=True)
+    base_url: str=Field(max_length=512)
+    model: str=Field(max_length=128)
+    daily_limit: int=Field(ge=0,le=20,strict=True)
+    unit_micros: int=Field(ge=0,le=10000000,strict=True)
+    daily_micros: int=Field(ge=0,le=200000000,strict=True)
+    monthly_micros: int=Field(ge=0,le=1000000000,strict=True)
+    expected_revision: int=Field(ge=1,strict=True)
+    confirm: bool=Field(default=False,strict=True)
+
 class ImageGenerationPreview(StrictModel):
     prompt: str=Field(min_length=1,max_length=2000)
-    size: Literal[256,512]
+    size: Literal[256,512,1024]
+    provider: Literal["mock","openai_compatible"]="mock"
     client_key: UUID
 
 class ImageGenerationSubmit(StrictModel):
     prompt: str=Field(min_length=1,max_length=2000)
-    size: Literal[256,512]
+    size: Literal[256,512,1024]
+    provider: Literal["mock","openai_compatible"]="mock"
     approval_token: str=Field(min_length=1,max_length=8192)
 
 class VisionCapabilityPatch(StrictModel):
@@ -595,7 +608,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/health")
     async def health(request:Request):
-        return {"version":__version__,"readiness":"ready","db_schema":26,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
+        return {"version":__version__,"readiness":"ready","db_schema":27,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
 
     @app.get(prefix+"/session")
     async def session(request:Request):
@@ -887,17 +900,25 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     async def image_generation_settings_save(body:ImageGenerationSettingsPatch,svc:Auth):
         return ImageGeneration(svc).save_settings(body.enabled,body.daily_limit,body.expected_revision)
 
+    @app.get(prefix+"/media/image-generation/live-settings")
+    async def image_generation_live_settings(svc:Auth):
+        return ImageGeneration(svc).live_settings()
+
+    @app.patch(prefix+"/media/image-generation/live-settings")
+    async def image_generation_live_save(body:ImageGenerationLivePatch,svc:Auth):
+        return ImageGeneration(svc).save_live(body)
+
     @app.get(prefix+"/media/image-generation/jobs")
     async def image_generation_recent(svc:Auth):
         return ImageGeneration(svc).recent()
 
     @app.post(prefix+"/media/image-generation/preview")
     async def image_generation_preview(body:ImageGenerationPreview,svc:Auth):
-        return ImageGeneration(svc).preview(body.prompt,body.size,str(body.client_key))
+        return ImageGeneration(svc).preview(body.prompt,body.size,str(body.client_key),body.provider)
 
     @app.post(prefix+"/media/image-generation/jobs")
     async def image_generation_submit(body:ImageGenerationSubmit,svc:Auth):
-        return ImageGeneration(svc).generate(body.prompt,body.size,body.approval_token)
+        return await ImageGeneration(svc).generate(body.prompt,body.size,body.approval_token,body.provider)
 
     @app.get(prefix+"/media/image-generation/jobs/{jid}/preview")
     async def image_generation_content(jid:UUID,svc:Auth):

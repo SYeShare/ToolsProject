@@ -278,3 +278,6 @@ schema25沿用，dist-v25-live-vision。公网HTTPS Chat Completions图片协议
 
 ## v0.7.1-alpha.5 本地图片生成
 schema26，dist-v26-image-generation。系统设置新增独立Mock几何图生成（默认关，5张/UTC日，256/512方图，逐次确认），待保存预览最多8张/8MiB，明确保存到现有图片库或丢弃；记录及用量独立保留。入库图可手动设头像或选择为附件，不自动发送。备份一致并恢复停用。178后端、261浏览器、11图片专项及构建通过。真实生成、ComfyUI及精确费用未接入。[153项阶段验收](doc/testing/manual_acceptance_v071_alpha5.md)。此前alpha.4里程碑已本地提交 fff9616，旧RC1包保留。
+
+## v0.7.1-alpha.6 真实图片生成协议
+schema27，dist-v27-live-image-generation。系统设置独立真实生成配置（默认关，专用环境变量 CYBERLIFE_IMAGE_GENERATION_KEY），声明兼容公网HTTPS /v1/images/generations 单张1024方图low/PNG；逐次确认、独立日/月声明USD micros预留、失败未知保留预留、全局金额硬预算拒绝，非实际账单上限。生成预览可下载PNG，真实/Mock来源区分，明确入库后可手动设头像或附件。183后端、266浏览器、10生成专项及构建通过。仅HTTP模拟验证；ComfyUI、真实供应商及费用、独立取消、候选包待后续。[158项阶段验收](doc/testing/manual_acceptance_v071_alpha6.md)。

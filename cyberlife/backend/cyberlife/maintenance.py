@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from .storage import Store, uid, now
 
-SCHEMA=26
+SCHEMA=27
 
 def sidecars(path):
     return any(Path(str(path)+suffix).exists() for suffix in ("-wal","-shm","-journal"))
@@ -128,6 +128,7 @@ def restore_database(root,source):
                 db.execute("UPDATE audio_policy SET auto_cleanup=0,revision=revision+1 WHERE id=1")
                 db.execute("UPDATE vision_capabilities SET enabled=0,revision=revision+1")
                 db.execute("UPDATE image_generation_settings SET enabled=0,revision=revision+1 WHERE id=1")
+                db.execute("UPDATE image_generation_live SET enabled=0,revision=revision+1 WHERE id=1")
                 db.execute("UPDATE info_network SET mode='direct',proxy='',daily_native_limit=0,fetch_enabled=0,revision=revision+1 WHERE id=1")
                 db.execute("UPDATE info_policies SET mode='off',guard=NULL,expires_at=NULL,revision=revision+1")
                 db.execute("UPDATE model_profiles SET enabled=0,revision=revision+1 WHERE base_url LIKE 'http://%' OR base_url LIKE 'https://10.%' OR base_url LIKE 'https://172.%' OR base_url LIKE 'https://192.168.%'")

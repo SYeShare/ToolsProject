@@ -202,3 +202,6 @@ vision_capabilities 使用既有模型绑定revision；公网HTTPS模型可显�
 
 ## v0.7.1-alpha.5 schema26
 image_generation_settings(id=1,enabled,daily_limit,revision)，默认关/5张；image_generation_jobs(id,owner_id,client_key,request_hash,size,prompt_chars,state,day_utc,created_at,ended_at,error_code,preview_png,sha256,asset_id,saved_at,discarded_at)，owner+client_key唯一；running→completed/failed，重启running→unknown。completed预览或已保存/已丢弃状态互斥；保存后的库图引用ON DELETE SET NULL，生成记录保留。预览BLOB与已存库图不重复持有；图片列表新增generated来源标识；图片生成提示词原文不持久化、无真实费用。迁移保留v25，恢复停用生成。
+
+## v0.7.1-alpha.6 schema27
+image_generation_live(id=1,enabled,base_url,model,daily_limit,unit_micros,daily_micros,monthly_micros,revision)，默认关及0金额；专用环境密钥不入库。image_generation_jobs 原子重建，保留v26数据并增加provider/model/estimated_micros/endpoint；Mock默认model=mock-pattern-v1、预留0；真实单张1024、预留>0。生成资产元数据增加generation_provider，库图删除仍ON DELETE SET NULL，记录与预留保留。真实费用是用户声明预留、非实际账单；恢复停用两类生成，保留任务及预留。

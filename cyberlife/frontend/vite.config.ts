@@ -9,7 +9,7 @@ export default defineConfig(({command})=>{
   return {
   plugins: [react(),{name:'cyberlife-build-info',generateBundle(){this.emitFile({type:'asset',fileName:'build-info.json',source:JSON.stringify(info,null,2)})}}],
   define:{__CYBERLIFE_BUILD__:JSON.stringify(info)},
-  build: { outDir: 'dist-v26-image-generation' },
+  build: { outDir: 'dist-v27-live-image-generation' },
   server: { host: '127.0.0.1', port: 5173, strictPort: true, cors: false, proxy },
   preview: { host: '127.0.0.1', port: 4173, strictPort: true, cors: false, proxy }
   }

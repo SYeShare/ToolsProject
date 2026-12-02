@@ -6,6 +6,8 @@ import {tmpdir} from 'node:os'
 import {join,resolve} from 'node:path'
 import {setTimeout as sleep} from 'node:timers/promises'
 import {createServer} from 'node:net'
+import {createServer as createHttpServer} from 'node:http'
+import {randomUUID} from 'node:crypto'
 
 const root=resolve(import.meta.dirname,'..')
 const local=process.argv.includes('--local')
@@ -14,12 +16,12 @@ const edge=process.env.CYBERLIFE_EDGE || [
   join(process.env.ProgramFiles||'C:/Program Files','Microsoft/Edge/Application/msedge.exe')
 ].find(existsSync)
 assert(edge&&existsSync(edge),'Microsoft Edge executable not found')
-assert(existsSync(join(root,'dist-v27-live-image-generation/index.html')),'Run npm run build first')
+assert(existsSync(join(root,'dist-v28-comfy-image-generation/index.html')),'Run npm run build first')
 const profile=await mkdtemp(join(tmpdir(),'cyberlife-ui-'))
 const testHome=local?await mkdtemp(join(tmpdir(),'cyberlife-backend-')):null
 const evidence=join(root,'logs','ui-smoke')
 await mkdir(evidence,{recursive:true})
-let server,browser,ws
+let server,browser,ws,comfyFixture
 const issues=[]
 let nextId=0
 const pending=new Map()
@@ -99,7 +101,7 @@ try{
   await screenshot('desktop-1280x800.png')
   const buildStamp=await evaluate('document.querySelector(".version-date time")?.dateTime')
   assert(buildStamp&&Number.isFinite(Date.parse(buildStamp)))
-  await check('document.querySelector(".version-number")?.textContent==="CyberLife v0.7.1-alpha.6"&&document.querySelector(".version-date")?.textContent.includes("构建时间")','sidebar build version and time')
+  await check('document.querySelector(".version-number")?.textContent==="CyberLife v0.7.1-alpha.7"&&document.querySelector(".version-date")?.textContent.includes("构建时间")','sidebar build version and time')
   await evaluate('(()=>{const e=document.querySelector(".turn-setting select");e.value="1";e.dispatchEvent(new Event("change",{bubbles:true}));return true})()')
   await click('document.querySelector(".mention-button")')
   await click('Array.from(document.querySelectorAll(".mention-menu button")).find(e=>e.textContent==="晚星")')
@@ -790,6 +792,70 @@ try{
     await check('!!document.querySelector(".attachment-menu")&&Array.from(document.querySelectorAll(".attachment-menu button")).some(e=>e.textContent.includes("Mock生成图"))','generated image selectable as chat attachment')
     await click(button('关闭图片选择'))
 
+    // Isolated local HTTP fixture, never connect to the user's actual ComfyUI.
+    await click(button('系统设置'))
+    await check('!!document.querySelector("[aria-label=启用ComfyUI生成]")','ComfyUI settings present')
+    await click('Array.from(document.querySelectorAll(".image-generation summary")).find(e=>e.textContent.includes("ComfyUI 本地生成配置"))')
+    await check('document.querySelector("[aria-label=启用ComfyUI生成]")?.checked===false&&document.querySelector("[aria-label=ComfyUI服务地址]")?.value==="http://127.0.0.1:8188"','ComfyUI defaults disabled with loopback')
+    const fixtureImage=Buffer.from(await evaluate('(()=>{const c=document.createElement("canvas");c.width=c.height=512;const x=c.getContext("2d");x.fillStyle="#3b7395";x.fillRect(0,0,512,512);return c.toDataURL("image/png").split(",")[1]})()'),'base64')
+    const fixtureCalls=[];const fixtureJobs=new Map();let fixtureComplete=false
+    comfyFixture=createHttpServer(async(req,res)=>{
+      try{
+        const u=new URL(req.url,'http://127.0.0.1')
+        fixtureCalls.push(req.method+' '+u.pathname)
+        const reply=(value)=>{res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(value))}
+        if(req.method==='GET'&&u.pathname==='/object_info/CheckpointLoaderSimple'){reply({CheckpointLoaderSimple:{input:{required:{ckpt_name:[['fixture.safetensors']]}}}});return}
+        if(req.method==='POST'&&u.pathname==='/prompt'){
+          const chunks=[];for await(const chunk of req)chunks.push(chunk)
+          const b=JSON.parse(Buffer.concat(chunks).toString());assert.equal(b.prompt['1'].inputs.ckpt_name,'fixture.safetensors');assert.equal(b.prompt['4'].inputs.width,512)
+          const pid=randomUUID();fixtureJobs.set(pid,b.prompt['7'].inputs.filename_prefix+'_00001_.png')
+          reply({prompt_id:pid,node_errors:{}});return
+        }
+        if(req.method==='GET'&&u.pathname.startsWith('/history/')){
+          const pid=u.pathname.split('/').pop(),name=fixtureJobs.get(pid);assert(name)
+          reply(fixtureComplete?{[pid]:{status:{completed:true,status_str:'success'},outputs:{'7':{images:[{filename:name,subfolder:'',type:'output'}]}}}}:{});return
+        }
+        if(req.method==='GET'&&u.pathname==='/view'){assert([...fixtureJobs.values()].includes(u.searchParams.get('filename')));res.writeHead(200,{'Content-Type':'image/png'});res.end(fixtureImage);return}
+        throw Error('Unexpected fixture request '+req.method+' '+u.pathname)
+      }catch(e){issues.push(String(e));res.writeHead(500);res.end()}
+    })
+    await new Promise((ok,fail)=>{comfyFixture.once('error',fail);comfyFixture.listen(0,'127.0.0.1',ok)})
+    const fixtureURL='http://127.0.0.1:'+comfyFixture.address().port
+    async function generationInput(label,value){await evaluate('(()=>{const e=document.querySelector('+JSON.stringify('[aria-label="'+label+'"]')+');Object.getOwnPropertyDescriptor(e instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,"value").set.call(e,'+JSON.stringify(value)+');e.dispatchEvent(new Event("input",{bubbles:true}));return true})()')}
+    await generationInput('ComfyUI服务地址',fixtureURL)
+    await generationInput('ComfyUI模型文件','fixture.safetensors')
+    await evaluate('window.confirm=()=>true')
+    await click('document.querySelector("[aria-label=启用ComfyUI生成]")')
+    await click(button('保存ComfyUI配置'))
+    await check('document.querySelector(".image-generation [role=status]")?.textContent.includes("ComfyUI配置已保存")','ComfyUI configuration saved')
+    assert.equal(fixtureCalls.length,0)
+    await click(button('检测ComfyUI连接'))
+    await check('document.querySelector(".image-generation [role=status]")?.textContent.includes("ComfyUI连接正常，已找到模型")','ComfyUI explicit connection and checkpoint probe')
+    await generationInput('图片生成提示词','本地生成协议测试')
+    await evaluate('(()=>{const e=document.querySelector("[aria-label=图片生成方式]");e.value="comfyui";e.dispatchEvent(new Event("change",{bubbles:true}));return true})()')
+    await check('('+button('生成ComfyUI图片')+'?.disabled===false)&&document.querySelector(".image-generation")?.textContent.includes("固定尺寸 512")','ComfyUI generation selectable')
+    await evaluate('window.confirm=()=>false')
+    await click(button('生成ComfyUI图片'))
+    await check('('+button('生成ComfyUI图片')+'?.disabled===false)','ComfyUI generation confirmation cancelled')
+    assert.equal(fixtureCalls.filter(x=>x==='POST /prompt').length,0)
+    await evaluate('window.confirm=()=>true')
+    await click(button('生成ComfyUI图片'))
+    await check('!!'+button('停止等待ComfyUI')+'&&document.querySelector(".image-generation")?.textContent.includes("等待本地队列或执行结果")','ComfyUI polling displays task waiting')
+    await screenshot('comfyui-alpha7-waiting-1280x800.png')
+    fixtureComplete=true
+    await check('document.querySelector(".image-generation [role=status]")?.textContent.includes("ComfyUI生成结果已返回")&&document.querySelector(".image-generation img")?.naturalWidth===512','ComfyUI PNG result preview')
+    await screenshot('comfyui-alpha7-result-1280x800.png')
+    await click(button('保存到图片库'))
+    await check('document.querySelector(".image-generation [role=status]")?.textContent.includes("生成图已保存到图片库")&&Array.from(document.querySelectorAll(".image-resources .speech-clip strong")).some(e=>e.textContent.includes("ComfyUI生成图"))','ComfyUI explicit save and origin label')
+    fixtureComplete=false
+    await click(button('生成ComfyUI图片'))
+    await check('!!'+button('停止等待ComfyUI')+'&&document.querySelector(".image-generation")?.textContent.includes("等待本地队列或执行结果")','second ComfyUI task waiting')
+    await click(button('停止等待ComfyUI'))
+    await check('document.querySelector(".image-generation")?.textContent.includes("LOCAL_CANCELLED")&&('+button('生成ComfyUI图片')+'?.disabled===false)','ComfyUI local stop preserves unknown outcome')
+    assert.equal(fixtureCalls.filter(x=>x==='POST /prompt').length,2)
+    assert.equal(fixtureCalls.filter(x=>x==='GET /view').length,1)
+    assert(!fixtureCalls.some(x=>x.includes('/interrupt')||x.includes('/queue')))
+
     await check('document.querySelector(".version-date time")?.dateTime==='+JSON.stringify(buildStamp),'build time unchanged after reconnect')
   }
   assert.deepEqual(issues,[],'browser exceptions')
@@ -797,6 +863,7 @@ try{
   console.log('Screenshots: '+evidence)
 }finally{
   ws?.close()
+  if(comfyFixture){comfyFixture.closeAllConnections();comfyFixture.close()}
   if(browser&&!browser.killed)browser.kill()
   if(server&&!server.killed)server.kill()
   await sleep(400)

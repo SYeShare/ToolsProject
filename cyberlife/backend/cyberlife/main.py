@@ -307,16 +307,24 @@ class ImageGenerationLivePatch(StrictModel):
     expected_revision: int=Field(ge=1,strict=True)
     confirm: bool=Field(default=False,strict=True)
 
+class ImageGenerationComfyPatch(StrictModel):
+    enabled: bool=Field(strict=True)
+    base_url: str=Field(max_length=64)
+    checkpoint: str=Field(max_length=128)
+    daily_limit: int=Field(ge=0,le=20,strict=True)
+    expected_revision: int=Field(ge=1,strict=True)
+    confirm: bool=Field(default=False,strict=True)
+
 class ImageGenerationPreview(StrictModel):
     prompt: str=Field(min_length=1,max_length=2000)
     size: Literal[256,512,1024]
-    provider: Literal["mock","openai_compatible"]="mock"
+    provider: Literal["mock","openai_compatible","comfyui"]="mock"
     client_key: UUID
 
 class ImageGenerationSubmit(StrictModel):
     prompt: str=Field(min_length=1,max_length=2000)
     size: Literal[256,512,1024]
-    provider: Literal["mock","openai_compatible"]="mock"
+    provider: Literal["mock","openai_compatible","comfyui"]="mock"
     approval_token: str=Field(min_length=1,max_length=8192)
 
 class VisionCapabilityPatch(StrictModel):
@@ -608,7 +616,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/health")
     async def health(request:Request):
-        return {"version":__version__,"readiness":"ready","db_schema":27,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
+        return {"version":__version__,"readiness":"ready","db_schema":28,"comfyui_image_generation":True,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
 
     @app.get(prefix+"/session")
     async def session(request:Request):
@@ -907,6 +915,22 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     @app.patch(prefix+"/media/image-generation/live-settings")
     async def image_generation_live_save(body:ImageGenerationLivePatch,svc:Auth):
         return ImageGeneration(svc).save_live(body)
+
+    @app.get(prefix+"/media/image-generation/comfy-settings")
+    async def image_generation_comfy_settings(svc:Auth):
+        return ImageGeneration(svc).comfy_settings()
+
+    @app.patch(prefix+"/media/image-generation/comfy-settings")
+    async def image_generation_comfy_save(body:ImageGenerationComfyPatch,svc:Auth):
+        return ImageGeneration(svc).save_comfy(body)
+
+    @app.post(prefix+"/media/image-generation/comfy-probe")
+    async def image_generation_comfy_probe(body:TTSDelete,svc:Auth):
+        return await ImageGeneration(svc).probe_comfy()
+
+    @app.post(prefix+"/media/image-generation/jobs/{jid}/stop")
+    async def image_generation_comfy_stop(jid:UUID,body:TTSDelete,svc:Auth):
+        return ImageGeneration(svc).stop_comfy(str(jid))
 
     @app.get(prefix+"/media/image-generation/jobs")
     async def image_generation_recent(svc:Auth):

@@ -281,3 +281,6 @@ schema26，dist-v26-image-generation。系统设置新增独立Mock几何图生�
 
 ## v0.7.1-alpha.6 真实图片生成协议
 schema27，dist-v27-live-image-generation。系统设置独立真实生成配置（默认关，专用环境变量 CYBERLIFE_IMAGE_GENERATION_KEY），声明兼容公网HTTPS /v1/images/generations 单张1024方图low/PNG；逐次确认、独立日/月声明USD micros预留、失败未知保留预留、全局金额硬预算拒绝，非实际账单上限。生成预览可下载PNG，真实/Mock来源区分，明确入库后可手动设头像或附件。183后端、266浏览器、10生成专项及构建通过。仅HTTP模拟验证；ComfyUI、真实供应商及费用、独立取消、候选包待后续。[158项阶段验收](doc/testing/manual_acceptance_v071_alpha6.md)。
+
+## v0.7.1-alpha.7 ComfyUI本地生成
+schema28，dist-v28-comfy-image-generation。系统设置→图片生成→ComfyUI配置（默认关、127.0.0.1:8188、5张/日）；明确选择可信SD1.5兼容.safetensors checkpoint文件名，手动连接检测；固定512方图20步Euler、逐次确认、任务阶段、本地停止等待（不会中断远端）、最多180秒、规范化PNG预览/下载/入库及来源标识。ComfyUI自身输出和历史独立保留。188后端、277浏览器、15生成专项及构建通过。仅模拟协议验证，实际GPU/模型、真实供应商、通用资产和候选包仍待。[163项阶段验收](doc/testing/manual_acceptance_v071_alpha7.md)。

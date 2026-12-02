@@ -16,6 +16,7 @@ from .images import Images
 from .image_assets import encode_png, avatar_png, MAX_UPLOAD
 from .assets import AssetError
 from .gateway import normalize_url, verify_public, GatewayError
+from . import comfy_generation as comfy
 
 MAX_PREVIEWS=8
 MAX_PREVIEW_BYTES=8*1024*1024
@@ -89,11 +90,48 @@ class ImageGeneration:
                 raise Problem("REVISION_CONFLICT","真实生成配置已变化，请刷新",409)
         return self.live_settings()
 
+    def comfy_settings(self):
+        p=self.db.one("SELECT * FROM image_generation_comfy WHERE id=1")
+        day=now()[:10]
+        used=self.db.one("SELECT COUNT(*) n FROM image_generation_jobs WHERE owner_id=? AND provider='comfyui' AND day_utc=?",(OWNER,day))["n"]
+        return {**p,"enabled":bool(p["enabled"]),"used":used,"day_utc":day,"workflow":comfy.WORKFLOW,"size":comfy.SIZE,"timeout_seconds":comfy.TOTAL_SECONDS}
+
+    def save_comfy(self,b):
+        Media(self.svc).check()
+        base=b.base_url.strip();checkpoint=b.checkpoint.strip()
+        try:
+            comfy.validate_config(base,checkpoint if checkpoint else "placeholder.safetensors")
+        except ValueError:raise Problem("INVALID_ARGUMENT","仅允许http://127.0.0.1:端口和单个safetensors文件名",400) from None
+        if b.enabled:
+            if not b.confirm:raise Problem("MEDIA_APPROVAL_REQUIRED","请确认信任本地ComfyUI及checkpoint",403)
+            if not checkpoint or not b.daily_limit:raise Problem("INVALID_ARGUMENT","启用需要checkpoint和正数日额度",400)
+        with self.db.tx():
+            if not self.db.execute("UPDATE image_generation_comfy SET enabled=?,base_url=?,checkpoint=?,daily_limit=?,revision=revision+1 WHERE id=1 AND revision=?",(int(b.enabled),base,checkpoint,b.daily_limit,b.expected_revision)).rowcount:
+                raise Problem("REVISION_CONFLICT","ComfyUI配置已变化，请刷新",409)
+        return self.comfy_settings()
+
+    async def probe_comfy(self):
+        Media(self.svc).check()
+        p=self.comfy_settings()
+        if not p["enabled"]:raise Problem("MEDIA_DISABLED","请先启用ComfyUI生成",403)
+        try:return await comfy.probe(self.svc.gateway.transport,p["base_url"],p["checkpoint"])
+        except (ValueError,GatewayError,httpx.HTTPError,TimeoutError):
+            raise Problem("COMFY_CONNECTION_FAILED","无法连接或服务接口不兼容，请检查本机ComfyUI",502) from None
+
+    def stop_comfy(self,jid):
+        # Local stop only; older ComfyUI servers may treat /interrupt as global.
+        with self.db.tx():
+            row=self.row(jid)
+            if row["provider"]!=comfy.PROVIDER:raise Problem("INVALID_ARGUMENT","只支持停止等待本地ComfyUI任务",400)
+            if row["state"]=="running":
+                self.db.execute("UPDATE image_generation_jobs SET state='unknown',error_code='LOCAL_CANCELLED',ended_at=? WHERE id=? AND state='running'",(now(),jid))
+        return self.view(self.row(jid))
+
     def guard(self,prompt,side,provider,check_quota=True):
         Media(self.svc).check()
-        if not isinstance(prompt,str) or not prompt.strip() or len(prompt)>2000 or (provider=="mock" and side not in SIZES) or (provider==LIVE and side!=1024) or provider not in ("mock",LIVE):
-            raise Problem("INVALID_ARGUMENT","提示词1至2000字符；Mock 256/512，真实生成固定1024",400)
-        if check_quota and self.db.one("SELECT id FROM image_generation_jobs WHERE state='running' LIMIT 1"):
+        if not isinstance(prompt,str) or not prompt.strip() or len(prompt)>2000 or (provider=="mock" and side not in SIZES) or (provider==LIVE and side!=1024) or (provider==comfy.PROVIDER and side!=comfy.SIZE) or provider not in ("mock",LIVE,comfy.PROVIDER):
+            raise Problem("INVALID_ARGUMENT","提示词1至2000字符；Mock 256/512，HTTPS 1024，ComfyUI 512",400)
+        if check_quota and (getattr(self.svc,"comfy_generation_active",None) or self.db.one("SELECT id FROM image_generation_jobs WHERE state='running' LIMIT 1")):
             raise Problem("MEDIA_BUSY","已有图片生成任务执行中",409)
         p=self.settings()
         if check_quota and (p["preview_count"]>=MAX_PREVIEWS or p["preview_bytes"]+side*side*4+8192>MAX_PREVIEW_BYTES):
@@ -102,6 +140,13 @@ class ImageGeneration:
             if not p["enabled"]:raise Problem("MEDIA_DISABLED","请先启用本地Mock图片生成",403)
             if check_quota and p["used"]>=p["daily_limit"]:raise Problem("MEDIA_LIMIT","今日图片生成额度已用完",429)
             return {"provider":"mock","model":MODEL,"revision":p["revision"],"unit_micros":0,"endpoint":""}
+        if provider==comfy.PROVIDER:
+            p=self.comfy_settings()
+            if not p["enabled"]:raise Problem("MEDIA_DISABLED","ComfyUI生成未启用",403)
+            if check_quota and p["used"]>=p["daily_limit"]:raise Problem("MEDIA_LIMIT","ComfyUI今日生成额度已用完",429)
+            try:comfy.validate_config(p["base_url"],p["checkpoint"])
+            except ValueError:raise Problem("ENDPOINT_BLOCKED","ComfyUI配置无效",400) from None
+            return {"provider":provider,"model":p["checkpoint"],"revision":p["revision"],"unit_micros":0,"endpoint":p["base_url"]+"/prompt","base_url":p["base_url"],"workflow":comfy.WORKFLOW}
         p=self.live_settings()
         if not p["enabled"]:raise Problem("MEDIA_DISABLED","真实图片生成未启用",403)
         if self.global_budget_blocked():raise Problem("MONEY_BUDGET_EXCEEDED","全局金额硬预算开启，禁止独立未知实际费用的生成",429)
@@ -119,9 +164,10 @@ class ImageGeneration:
 
     def preview(self,prompt,side,key,provider="mock"):
         g=self.guard(prompt,side,provider)
+        if provider==comfy.PROVIDER:g["seed"]=int(hashlib.sha256(key.encode()).hexdigest()[:8],16)
         digest=self.digest(prompt,side,key,g)
         return {"approval_token":STT(self.svc).sign({"type":"image_generate","key":key,"provider":provider,"digest":digest,"guard_digest":hashlib.sha256(encode(g).encode()).hexdigest(),"input_digest":hashlib.sha256(encode([prompt,side,provider]).encode()).hexdigest(),"expires":int(time())+120}),
-                "prompt":prompt,"size":side,"count":1,"provider":provider,"model":g["model"],"endpoint":g["endpoint"],"external_cost":provider==LIVE,"estimated_micros":g["unit_micros"],"currency":"USD","cost_known":False,"expires_in":120}
+                "prompt":prompt,"size":side,"count":1,"provider":provider,"model":g["model"],"endpoint":g["endpoint"],"external_cost":provider==LIVE,"estimated_micros":g["unit_micros"],"currency":"USD","cost_known":False,"workflow":g.get("workflow"),"seed":g.get("seed"),"expires_in":120}
 
     def row(self,jid):
         return require(self.db.one("SELECT * FROM image_generation_jobs WHERE id=? AND owner_id=?",(jid,OWNER)))
@@ -131,10 +177,10 @@ class ImageGeneration:
         return {"id":row["id"],"provider":row["provider"],"model":row["model"],"state":row["state"],"size":row["size"],"prompt_chars":row["prompt_chars"],
                 "created_at":row["created_at"],"ended_at":row["ended_at"],"error_code":row["error_code"],"preview_available":row["preview_png"] is not None,
                 "asset_id":row["asset_id"],"saved_at":row["saved_at"],"discarded_at":row["discarded_at"],"sha256":row["sha256"],"external_cost":row["provider"]==LIVE,
-                "estimated_micros":row["estimated_micros"],"currency":"USD","endpoint":row["endpoint"]}
+                "estimated_micros":row["estimated_micros"],"currency":"USD","endpoint":row["endpoint"],"phase":row["phase"],"remote_prompt_id":row["remote_prompt_id"]}
 
     def recent(self):
-        rows=self.db.all("SELECT id,owner_id,state,size,prompt_chars,created_at,ended_at,error_code,CASE WHEN preview_png IS NULL THEN NULL ELSE 1 END AS preview_png,asset_id,saved_at,discarded_at,sha256,provider,model,estimated_micros,endpoint FROM image_generation_jobs WHERE owner_id=? ORDER BY created_at DESC,id DESC LIMIT 100",(OWNER,))
+        rows=self.db.all("SELECT id,owner_id,state,size,prompt_chars,created_at,ended_at,error_code,CASE WHEN preview_png IS NULL THEN NULL ELSE 1 END AS preview_png,asset_id,saved_at,discarded_at,sha256,provider,model,estimated_micros,endpoint,phase,remote_prompt_id FROM image_generation_jobs WHERE owner_id=? ORDER BY created_at DESC,id DESC LIMIT 100",(OWNER,))
         return {"items":[self.view(row) for row in rows]}
 
     async def fetch_live(self,prompt,side,g,preflight):
@@ -176,16 +222,28 @@ class ImageGeneration:
                 if old["request_hash"]!=b["digest"]:raise Problem("IDEMPOTENCY_CONFLICT","请求编号已绑定其他图片生成任务",409)
                 return self.view(self.row(old["id"]))
             g=self.guard(prompt,side,provider)
+            if provider==comfy.PROVIDER:g["seed"]=int(hashlib.sha256(b["key"].encode()).hexdigest()[:8],16)
             if self.digest(prompt,side,b["key"],g)!=b["digest"]:raise Problem("MEDIA_APPROVAL_REQUIRED","图片生成配置已变化，请重新确认",403)
             jid=uid();stamp=now()
             self.db.execute("INSERT INTO image_generation_jobs(id,owner_id,client_key,request_hash,size,prompt_chars,state,day_utc,created_at,provider,model,estimated_micros,endpoint) VALUES(?,?,?,?,?,?,'running',?,?,?,?,?,?)",(jid,OWNER,b["key"],b["digest"],side,len(prompt),stamp[:10],stamp,provider,g["model"],g["unit_micros"],g["endpoint"]))
+        if provider==comfy.PROVIDER:self.svc.comfy_generation_active=jid
         def preflight():
-            if self.guard(prompt,side,provider,False)!=g:raise Problem("MEDIA_APPROVAL_REQUIRED","生成授权已撤销",403)
+            if self.row(jid)["state"]!="running":raise Problem("MEDIA_APPROVAL_REQUIRED","已停止等待",403)
+            current=self.guard(prompt,side,provider,False)
+            if provider==comfy.PROVIDER:current["seed"]=g["seed"]
+            if current!=g:raise Problem("MEDIA_APPROVAL_REQUIRED","生成授权已撤销",403)
+        def progress(phase,pid=None):
+            with self.db.tx():
+                self.db.execute("UPDATE image_generation_jobs SET phase=?,remote_prompt_id=? WHERE id=? AND state='running'",(phase,pid,jid))
         def finish_error(state,code):
             with self.db.tx():
                 self.db.execute("UPDATE image_generation_jobs SET state=?,error_code=?,ended_at=? WHERE id=? AND state='running'",(state,code,now(),jid))
         try:
-            data=mock_image(prompt,side) if provider=="mock" else await self.fetch_live(prompt,side,g,preflight)
+            if provider==comfy.PROVIDER:
+                progress("submitting")
+                data=await comfy.generate(self.svc.gateway.transport,prompt,g,jid,preflight,progress)
+            else:
+                data=mock_image(prompt,side) if provider=="mock" else await self.fetch_live(prompt,side,g,preflight)
             try:asset=avatar_png(data)
             except AssetError:raise GatewayError("ASSET_INVALID") from None
             if (asset["width"],asset["height"])!=(side,side):raise GatewayError("ASSET_INVALID")
@@ -195,8 +253,12 @@ class ImageGeneration:
         except asyncio.CancelledError:
             finish_error("unknown","INTERRUPTED")
             raise
+        except TimeoutError:
+            finish_error("unknown" if provider!="mock" else "failed","COMFY_TIMEOUT" if provider==comfy.PROVIDER else "PROVIDER_TIMEOUT")
         except Exception as e:
-            finish_error("unknown" if provider==LIVE else "failed",getattr(e,"code","MEDIA_GENERATION_ERROR"))
+            finish_error("unknown" if provider!= "mock" else "failed",getattr(e,"code","MEDIA_GENERATION_ERROR"))
+        finally:
+            if provider==comfy.PROVIDER:self.svc.comfy_generation_active=None
         return self.view(self.row(jid))
 
     def content(self,jid):

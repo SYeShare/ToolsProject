@@ -205,3 +205,6 @@ image_generation_settings(id=1,enabled,daily_limit,revision)，默认关/5张；
 
 ## v0.7.1-alpha.6 schema27
 image_generation_live(id=1,enabled,base_url,model,daily_limit,unit_micros,daily_micros,monthly_micros,revision)，默认关及0金额；专用环境密钥不入库。image_generation_jobs 原子重建，保留v26数据并增加provider/model/estimated_micros/endpoint；Mock默认model=mock-pattern-v1、预留0；真实单张1024、预留>0。生成资产元数据增加generation_provider，库图删除仍ON DELETE SET NULL，记录与预留保留。真实费用是用户声明预留、非实际账单；恢复停用两类生成，保留任务及预留。
+
+## v0.7.1-alpha.7 schema28
+image_generation_comfy(id=1,enabled,base_url,checkpoint,daily_limit,revision)，默认关、环回8188、checkpoint空、5张。image_generation_jobs重建保留v27数据，provider新增comfyui（512方图、预留0），remote_prompt_id及phase记录本地任务进展；停止等待标unknown/LOCAL_CANCELLED，已用次数保留，迟到结果拒绝。库图generation_provider区分三类来源。备份恢复关闭三类生成及视觉能力；远端ComfyUI自身输出/历史不属于CyberLife备份。

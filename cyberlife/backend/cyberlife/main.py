@@ -247,6 +247,16 @@ class ChannelBindingPatch(StrictModel):
     expected_revision: int=Field(ge=1,strict=True)
     character_id: UUID | None
 
+class QQSandboxEvent(StrictModel):
+    expected_revision: int=Field(ge=1,strict=True)
+    kind: Literal["private","group"]
+    message_id: str=Field(pattern=r"^[A-Za-z0-9_.!:-]{1,256}$")
+    actor_id: str=Field(pattern=r"^[A-Za-z0-9_-]{1,128}$")
+    destination: str=Field(pattern=r"^[A-Za-z0-9_-]{1,128}$")
+    content: str=Field(min_length=1,max_length=4000)
+    event_at: str=Field(min_length=1,max_length=40)
+    scenario: Literal["normal","tampered","stale_signature"]="normal"
+
 class InboundDraft(StrictModel):
     event_id: str=Field(pattern="^[A-Za-z0-9_.:-]{1,128}$")
     actor_id: str=Field(pattern="^[A-Za-z0-9_.:-]{1,128}$")
@@ -644,7 +654,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/health")
     async def health(request:Request):
-        return {"version":__version__,"readiness":"ready","db_schema":31,"channel_accounts":True,"local_file_assets":True,"image_resource_policy":True,"comfyui_image_generation":True,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
+        return {"version":__version__,"readiness":"ready","db_schema":32,"qq_protocol_sandbox":True,"channel_accounts":True,"local_file_assets":True,"image_resource_policy":True,"comfyui_image_generation":True,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
 
     @app.get(prefix+"/session")
     async def session(request:Request):
@@ -757,6 +767,10 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     @app.get(prefix+"/channels/{cid}/inbox")
     async def inbox(cid:UUID,request:Request,svc:Auth):
         return request.app.state.channels.inbox(str(cid))
+
+    @app.post(prefix+"/channels/{cid}/qq-sandbox")
+    async def qq_sandbox(cid:UUID,body:QQSandboxEvent,request:Request,svc:Auth):
+        return request.app.state.channels.qq_sandbox(str(cid),body)
 
     @app.post(prefix+"/channels/{cid}/mock-event")
     async def mock_event(cid:UUID,body:InboundDraft,request:Request,svc:Auth):

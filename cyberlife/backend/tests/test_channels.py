@@ -178,7 +178,7 @@ def test_bilibili_manual_and_migration(tmp_path):
     target=tmp_path/"restored"/"data";target.mkdir(parents=True)
     shutil.copyfile(source,target/"cyberlife.sqlite3")
     db=Store(target)
-    assert db.one("PRAGMA user_version")["user_version"]==31
+    assert db.one("PRAGMA user_version")["user_version"]==32
     assert not db.all("PRAGMA foreign_key_check") and not db.all("SELECT * FROM channels")
     db.close()
     with closing(sqlite3.connect(next((target.parent/"backups").glob("schema-v9-*.sqlite3")))) as old:

@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from .storage import Store, uid, now
 
-SCHEMA=31
+SCHEMA=32
 from .file_assets import records,check_files,asset_path,verify,publish,inventory,MAX_TOTAL,MAX_OBJECTS,require_space
 from .file_backup import create_bundle,extract_bundle
 
@@ -23,6 +23,8 @@ def check(db):
     if db.execute("PRAGMA user_version").fetchone()[0]!=SCHEMA:
         raise RuntimeError("Backup schema does not match this release")
     records(db)
+    if db.execute("""SELECT 1 FROM qq_sandbox_events q JOIN inbound_events e ON e.id=q.inbound_id JOIN channels c ON c.id=e.channel_id JOIN channel_accounts a ON a.id=q.account_id WHERE e.source<>'qq_sandbox' OR a.owner_id<>c.owner_id OR a.platform<>'qq' OR a.mode<>'mock' LIMIT 1""").fetchone() or db.execute("SELECT 1 FROM inbound_events e LEFT JOIN qq_sandbox_events q ON q.inbound_id=e.id WHERE e.source='qq_sandbox' AND q.inbound_id IS NULL LIMIT 1").fetchone():
+        raise RuntimeError("Invalid QQ sandbox event reference")
     if db.execute("""SELECT 1 FROM channels c LEFT JOIN channel_accounts a ON a.owner_id=c.owner_id AND a.platform=c.platform AND a.mode=c.mode AND a.external_account_id=c.account_id WHERE a.id IS NULL LIMIT 1""").fetchone():
         raise RuntimeError("Missing channel account policy")
     if db.execute("""SELECT 1 FROM channel_role_bindings b JOIN channels c ON c.id=b.channel_id JOIN characters r ON r.id=b.character_id WHERE c.owner_id<>r.owner_id LIMIT 1""").fetchone():

@@ -2,6 +2,9 @@ import hashlib
 import json
 import os
 import re
+import secrets
+import time
+from . import qq_protocol as qq
 from datetime import datetime,timedelta,timezone
 import httpx
 from .storage import OWNER,uid,now,encode
@@ -79,6 +82,7 @@ class Channels:
         self.svc=svc
         self.db=svc.db
         self.x=adapter or XAdapter()
+        self.qq_simulation_key=secrets.token_bytes(32)
 
     def channel(self,cid):
         return require(self.db.one("SELECT * FROM channels WHERE id=? AND owner_id=?",(cid,OWNER)))
@@ -94,7 +98,7 @@ class Channels:
 
     def capabilities(self):
         return {"items":[
-            {"platform":"qq","mode":"mock","state":"local","read":True,"write":True,"reason":"本地模拟事件与被动回复"},
+            {"platform":"qq","mode":"mock","state":"local","read":True,"write":True,"reason":"本地模拟及QQ协议沙箱（非官方验签）"},
             {"platform":"qq","mode":"official","state":"blocked","read":False,"write":False,"reason":"待官方应用资格及事件验签"},
             {"platform":"x","mode":"mock","state":"local","read":True,"write":True,"reason":"本地模拟"},
             {"platform":"x","mode":"x_api","state":"blocked","read":False,"write":False,"reason":"待独立身份、scope及费用核验"},
@@ -222,7 +226,42 @@ class Channels:
 
     def inbox(self,cid):
         self.channel(cid)
-        return {"items":self.db.all("SELECT * FROM inbound_events WHERE channel_id=? ORDER BY received_at DESC,id LIMIT 100",(cid,))}
+        return {"items":self.db.all("SELECT e.*,q.event_type AS qq_event_type,q.message_id AS qq_message_id,q.event_at AS qq_event_at,q.expires_at AS qq_expires_at FROM inbound_events e LEFT JOIN qq_sandbox_events q ON q.inbound_id=e.id WHERE e.channel_id=? ORDER BY e.received_at DESC,e.id LIMIT 100",(cid,))}
+
+    def qq_sandbox(self,cid,body):
+        self.check()
+        c=self.live(cid)
+        if c["platform"]!="qq" or c["mode"]!="mock":raise Problem("CHANNEL_SCOPE","仅QQ本地模拟渠道可使用协议沙箱",403)
+        if c["revision"]!=body.expected_revision:raise Problem("REVISION_CONFLICT","渠道已变化",409)
+        if body.destination!=c["destination"] or (body.kind=="private" and body.actor_id!=body.destination):
+            raise Problem("CHANNEL_SCOPE","不在绑定目标范围内",403)
+        clock=time.time()
+        stamp=str(int(clock)-(600 if body.scenario=="stale_signature" else 0))
+        raw=qq.fixture(body.kind,body.message_id,body.actor_id,body.destination,body.content,body.event_at)
+        sig=qq.sign_simulation(self.qq_simulation_key,stamp,raw)
+        if body.scenario=="tampered":sig="0"*64
+        try:
+            qq.verify_simulation(self.qq_simulation_key,stamp,raw,sig,clock)
+            event=qq.normalize(raw,clock)
+        except qq.QQProtocolError as e:raise Problem("QQ_SANDBOX_REJECTED",str(e),400) from None
+        if event["destination"]!=c["destination"]:raise Problem("CHANNEL_SCOPE","目标未绑定",403)
+        a=self.account_for(c)
+        with self.db.tx():
+            existing=self.db.one("SELECT e.*,q.payload_digest FROM qq_sandbox_events q JOIN inbound_events e ON e.id=q.inbound_id WHERE q.account_id=? AND q.message_id=?",(a["id"],event["message_id"]))
+            if existing:
+                if existing["channel_id"]!=cid or existing["channel_revision"]!=c["revision"] or existing["payload_digest"]!=event["payload_digest"]:
+                    raise Problem("IDEMPOTENCY_CONFLICT","账号内消息ID已使用或事件内容变化",409)
+                return {"id":existing["id"],"duplicate":True,"simulation":True,"expires_at":event["expires_at"]}
+            mid=uid()
+            ext="qqsim:"+hashlib.sha256((a["id"]+":"+event["message_id"]).encode()).hexdigest()
+            self.reserve(c,"read",mid)
+            self.db.execute("INSERT INTO inbound_events VALUES(?,?,?,?,?,?,?,?,?)",(mid,cid,ext,event["actor"],event["destination"],event["content"],"qq_sandbox",now(),c["revision"]))
+            self.db.execute("INSERT INTO qq_sandbox_events VALUES(?,?,?,?,?,?,?)",(mid,a["id"],event["message_id"],event["event_type"],event["event_at"],event["expires_at"],event["payload_digest"]))
+        return {"id":mid,"duplicate":False,"simulation":True,"expires_at":event["expires_at"]}
+
+    def qq_source(self,source_id):
+        if not source_id:return None
+        return self.db.one("SELECT q.*,e.destination FROM qq_sandbox_events q JOIN inbound_events e ON e.id=q.inbound_id WHERE q.inbound_id=?",(source_id,))
 
     def ingest(self,cid,event_id,actor,destination,text,source):
         c=self.live(cid)
@@ -246,6 +285,7 @@ class Channels:
         c=self.live(cid)
         if c["mode"]!="mock":
             raise Problem("INVALID_ARGUMENT","仅模拟渠道可注入测试事件")
+        if event_id.startswith("qqsim:"):raise Problem("INVALID_ARGUMENT","保留的协议沙箱事件标识")
         return self.ingest(cid,event_id,actor,destination,text,"mock")
 
     async def read_x(self,cid,post_id,revision):
@@ -284,6 +324,12 @@ class Channels:
         source=require(self.db.one("SELECT * FROM inbound_events WHERE id=? AND channel_id=?",(source_id,c["id"])))
         if source["channel_revision"]!=c["revision"] or source["destination"]!=c["destination"]:
             raise Problem("REVISION_CONFLICT","来源绑定已变化",409)
+        meta=self.qq_source(source_id)
+        if source["source"]=="qq_sandbox":
+            if not meta or c["platform"]!="qq" or c["mode"]!="mock" or meta["account_id"]!=self.account_for(c)["id"]:
+                raise Problem("CHANNEL_SCOPE","协议沙箱来源无效",409)
+            if datetime.fromisoformat(meta["expires_at"])<=datetime.now(timezone.utc):
+                raise Problem("SOURCE_EXPIRED","QQ协议沙箱回复期限已过",409)
         if require_fresh and c["platform"]=="qq" and datetime.fromisoformat(source["received_at"])+timedelta(minutes=5)<=datetime.now(timezone.utc):
             raise Problem("SOURCE_EXPIRED","QQ回复来源已过期",409)
 
@@ -302,7 +348,8 @@ class Channels:
         return {"items":[self.view(r) for r in rows]}
 
     def view(self,row):
-        return {**row,"review_digest":digest(row),"send_text":PREFIX+row["content"],"current_channel_revision":self.channel(row["channel_id"])["revision"]}
+        meta=self.qq_source(row["source_id"])
+        return {**row,"review_digest":digest(row),"send_text":PREFIX+row["content"],"current_channel_revision":self.channel(row["channel_id"])["revision"],"qq_reply_preview":qq.reply(meta,PREFIX+row["content"]) if meta else None,"qq_expires_at":meta["expires_at"] if meta else None}
 
     def create(self,oid,cid,title,content,source_id):
         c=self.channel(cid)
@@ -344,7 +391,10 @@ class Channels:
                 self.validate_source(c,r["source_id"],True)
                 if c["platform"]=="bilibili" and len(r["content"].strip())<200:
                     raise Problem("INVALID_ARGUMENT","B站纯文本文章正文至少200字符")
-            self.db.execute("UPDATE outbox SET status=?,approved_digest=?,approved_until=?,revision=revision+1,updated_at=? WHERE id=?",("approved" if decision=="approve" else "rejected",review_digest if decision=="approve" else None,stamp_after(10) if decision=="approve" else None,now(),oid))
+            until=stamp_after(10)
+            meta=self.qq_source(r["source_id"])
+            if meta:until=min(until,meta["expires_at"])
+            self.db.execute("UPDATE outbox SET status=?,approved_digest=?,approved_until=?,revision=revision+1,updated_at=? WHERE id=?",("approved" if decision=="approve" else "rejected",review_digest if decision=="approve" else None,until if decision=="approve" else None,now(),oid))
         return self.view(self.outbox(oid))
 
     def validate_send(self,r,revision=None):
@@ -376,6 +426,8 @@ class Channels:
         status="sent";external=None;error=None
         try:
             if c["mode"]=="mock":
+                meta=self.qq_source(r["source_id"])
+                if meta:qq.reply(meta,PREFIX+r["content"]) # validate exact passive-only payload; no HTTP
                 status=mock_outcome
                 external="mock-"+uid() if status=="sent" else None
                 error=None if status=="sent" else "MOCK_"+status.upper()

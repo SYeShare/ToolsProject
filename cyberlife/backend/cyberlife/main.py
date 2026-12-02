@@ -320,6 +320,10 @@ class ImagePolicyPatch(StrictModel):
     retention_days: int=Field(ge=0,le=365,strict=True)
     expected_revision: int=Field(ge=1,strict=True)
 
+class FileDelete(StrictModel):
+    confirm: Literal[True]
+    expected_sha256: str=Field(pattern=r"^[0-9a-f]{64}$")
+
 class ImageCleanupSubmit(StrictModel):
     approval_token: str=Field(min_length=1,max_length=8192)
     confirm: Literal[True]
@@ -990,6 +994,24 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
             except TimeoutError:raise Problem("MEDIA_LIMIT","文件上传超时",408) from None
             return Files(svc).add(name,buf)
         finally:request.app.state.file_upload_active=False
+
+    @app.post(prefix+"/media/files/orphans/preview")
+    async def file_orphans_preview(request:Request,svc:Auth):
+        from .file_assets import Files
+        if getattr(request.app.state,"file_upload_active",False):raise Problem("MEDIA_BUSY","文件导入中",409)
+        return Files(svc).orphan_preview()
+
+    @app.post(prefix+"/media/files/orphans/cleanup")
+    async def file_orphans_cleanup(body:ImageCleanupSubmit,request:Request,svc:Auth):
+        from .file_assets import Files
+        if getattr(request.app.state,"file_upload_active",False):raise Problem("MEDIA_BUSY","文件导入中",409)
+        return Files(svc).orphan_cleanup(body.approval_token)
+
+    @app.delete(prefix+"/media/files/{aid}")
+    async def file_delete(aid:UUID,body:FileDelete,request:Request,svc:Auth):
+        from .file_assets import Files
+        if getattr(request.app.state,"file_upload_active",False):raise Problem("MEDIA_BUSY","文件导入中",409)
+        return Files(svc).delete(str(aid),body.expected_sha256)
 
     @app.get(prefix+"/media/files/{aid}")
     async def file_download(aid:UUID,svc:Auth):

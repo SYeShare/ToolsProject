@@ -84,3 +84,5 @@ instance.lock
 /frontend/dist-v29-image-governance/
 
 /frontend/dist-v30-file-assets/
+
+/frontend/dist-v30-file-governance/

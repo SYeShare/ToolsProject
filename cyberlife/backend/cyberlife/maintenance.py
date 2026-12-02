@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from .storage import Store, uid, now
 
 SCHEMA=30
-from .file_assets import records,check_files,asset_path,verify,publish,inventory,MAX_TOTAL,MAX_OBJECTS
+from .file_assets import records,check_files,asset_path,verify,publish,inventory,MAX_TOTAL,MAX_OBJECTS,require_space
 from .file_backup import create_bundle,extract_bundle
 
 def sidecars(path):
@@ -69,6 +69,8 @@ def copy_db(source, target):
     # SQLite online backup, not a raw file copy; publish only after integrity checks.
     if target.exists():
         raise FileExistsError(target)
+    db_size=source.execute("PRAGMA page_count").fetchone()[0]*source.execute("PRAGMA page_size").fetchone()[0]
+    require_space(target.parent,db_size)
     temp=target.with_name(target.name+"."+uid()+".tmp")
     try:
         with closing(sqlite3.connect(temp)) as dst:
@@ -119,6 +121,8 @@ def restore_database(root,source):
     if source==path.resolve() or not source.is_file() or sidecars(source) or sidecars(path):
         raise RuntimeError("Stop CyberLife cleanly; use a standalone backup file")
     path.parent.mkdir(parents=True,exist_ok=True)
+    # Staged extraction, database copy, and WAL/checkpoint working space.
+    require_space(path.parent,3*source.stat().st_size)
     with TemporaryDirectory(prefix="restore-",dir=path.parent) as name:
         stage=Path(name)
         staged=stage/"cyberlife.sqlite3"
@@ -172,6 +176,7 @@ def restore_database(root,source):
             else:missing.append((aid,size,digest))
         if count+len(missing)>MAX_OBJECTS or total+sum(n for _,n,_ in missing)>MAX_TOTAL:
             raise RuntimeError("Insufficient file asset capacity for safe restore; old files retained")
+        if missing:require_space(root,sum(n for _,n,_ in missing))
         for aid,size,digest in missing:
             publish(root,aid,bundle/"file-assets"/(aid+".bin"),size,digest)
         # Immutable existing files are never removed. Database switch is last.

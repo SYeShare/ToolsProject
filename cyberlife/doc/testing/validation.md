@@ -401,3 +401,6 @@ SHA256：5a7c7736976b01f848581357ad5a423df65d2af33d0d5ca2051ab4b89127ed7b
 
 ## 2026-12-02 CL-604A/E alpha.9 文件资产基础验证
 2026-12-02 v0.7.1-alpha.9 / P71-file-assets，schema30，dist-v30-file-assets。首轮文件专项3/3通过（2.39秒）；随后增加恢复UUID冲突及旧文件回退保护测试，最终后端全量195/195通过（03e97bae-1c57-45c8-bf1d-c00677e725c6，124.39秒，既有AnyIO弃用警告1条），含4项新增文件资产集成测试；TypeScript/Vite 1614模块构建通过；隔离Edge 291项检查通过（f80a9809-96dc-4547-83fd-3047fa3e55ca，exit0，无未捕获异常），新增6项文件列表、选择、取消、导入、下载blob字节及刷新。截图 frontend/logs/ui-smoke/file-assets-alpha9-1280x800.png。测试验证跨目录完整ZIP恢复、缺失/篡改/额外成员、裸库拒绝、物理限额、hash错误及已有UUID冲突，保留旧库及文件并支持回退。仅隔离模拟及本地文件，不读取正式库、不安装依赖、不实际外发或启动用户ComfyUI，未打包。文件删除、孤立文件治理、跨业务引用、流式传输及2GiB规模仍待。
+
+## 2026-12-02 CL-604A/E alpha.10 文件治理验证
+2026-12-02 v0.7.1-alpha.10 / P71-file-governance，保持schema30，dist-v30-file-governance。文件专项8/8通过（3d99cfdd-2630-45dd-b46b-e488245eb6c8，17.67秒）；后端全量199/199通过（373ed55d-1f4a-4d2b-82b4-8cba817c42aa，126.97秒，既有AnyIO弃用警告1条）；TypeScript/Vite 1614模块构建通过（ba13eb07-561e-4e94-9de3-8fdfda3239d9）；隔离Edge 295项检查通过（399ee765-7447-4ab1-bab4-c5e1649428cc，exit0，无未捕获异常），新增4项删除取消、已登记文件保护、删除及物理释放、删除后清理预览。新增4项后端测试覆盖删除后旧ZIP恢复、签名孤立清理与24小时保护、unlink失败及磁盘不足。截图 frontend/logs/ui-smoke/file-governance-alpha10-1280x800.png。旧schema30/ZIP格式不变，未删除旧备份或正式文件。未打包，未安装依赖、外发或启动用户真实服务。真实供应商/模型、跨业务文件引用、持久文件审计及大规模流式传输等单列遗留，下一批准备有界范围v0.7.1-rc.1。

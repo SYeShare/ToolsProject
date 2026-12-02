@@ -49,7 +49,8 @@
 ## 测试与人工验收
 
 - [acceptance_index.md](testing/acceptance_index.md)：版本人工验收总索引、历史记录及增量规则
-- [manual_acceptance_v071_alpha9.md](testing/manual_acceptance_v071_alpha9.md)：当前171项开发追踪
+- [manual_acceptance_v071_alpha10.md](testing/manual_acceptance_v071_alpha10.md)：当前174项开发追踪
+- [manual_acceptance_v071_alpha9.md](testing/manual_acceptance_v071_alpha9.md)：历史171项开发追踪
 - [manual_acceptance_v071_alpha8.md](testing/manual_acceptance_v071_alpha8.md)：历史167项开发追踪
 - [manual_acceptance_v071_alpha7.md](testing/manual_acceptance_v071_alpha7.md)：历史163项开发追踪
 - [manual_acceptance_v071_alpha6.md](testing/manual_acceptance_v071_alpha6.md)：历史158项开发追踪

@@ -97,3 +97,92 @@ def test_restore_preserves_old_files_and_refuses_collision(tmp_path):
     restore_database(dest,prior)
     with client(dest) as c:
         auth(c);assert c.get(P+"/"+old["id"]).content==b"old data"
+
+
+def test_file_delete_and_restore_from_existing_backup(tmp_path):
+    with client(tmp_path) as c:
+        auth(c);a=add(c).json()
+    backup=backup_database(tmp_path)
+    with client(tmp_path) as c:
+        auth(c)
+        endpoint=P+"/"+a["id"]
+        assert c.request("DELETE",endpoint,json={"confirm":False,"expected_sha256":a["sha256"]}).status_code==400
+        assert c.request("DELETE",endpoint,json={"confirm":True,"expected_sha256":"0"*64}).status_code==409
+        r=c.request("DELETE",endpoint,json={"confirm":True,"expected_sha256":a["sha256"]})
+        assert r.status_code==200,r.text
+        assert r.json()["file_removed"] and r.json()["released_bytes"]==len(DATA)
+        assert c.get(endpoint).status_code==404
+        assert not asset_path(tmp_path,a["id"]).exists()
+        assert c.get(P).json()["physical_bytes"]==0
+    assert backup.is_file()
+    restore_database(tmp_path,backup)
+    with client(tmp_path) as c:
+        auth(c);assert c.get(P+"/"+a["id"]).content==DATA
+
+def test_orphan_cleanup_signed_plan_and_age(tmp_path):
+    import os,time
+    from uuid import uuid4
+    with client(tmp_path) as c:
+        auth(c);a=add(c).json()
+        root=tmp_path/"file-assets"
+        old=root/(str(uuid4())+".bin");old.write_bytes(b"orphan")
+        partial=root/(str(uuid4())+".tmp");partial.write_bytes(b"partial")
+        fresh=root/(str(uuid4())+".bin");fresh.write_bytes(b"fresh")
+        for path in (old,partial,asset_path(tmp_path,a["id"])):
+            os.utime(path,(time.time()-90000,)*2)
+        def plan():
+            res=c.post(P+"/orphans/preview",json={})
+            assert res.status_code==200,res.text
+            return res.json()
+        p=plan()
+        assert {i["name"] for i in p["items"]}=={old.name,partial.name}
+        old.write_bytes(b"modified")
+        os.utime(old,(time.time()-90000,)*2)
+        assert c.post(P+"/orphans/cleanup",json={"approval_token":p["approval_token"],"confirm":True}).status_code==409
+        assert old.exists() and partial.exists()
+        p=plan()
+        assert c.post(P+"/orphans/cleanup",json={"approval_token":p["approval_token"],"confirm":False}).status_code==400
+        res=c.post(P+"/orphans/cleanup",json={"approval_token":p["approval_token"],"confirm":True})
+        assert res.status_code==200,res.text
+        assert res.json()=={"count":2,"bytes":15,"failed":[]}
+        assert not old.exists() and not partial.exists() and fresh.exists()
+        assert c.get(P+"/"+a["id"]).content==DATA
+        assert c.get(P).json()["unindexed_bytes"]==5
+
+def test_file_unlink_failure_reports_remaining_orphan(tmp_path,monkeypatch):
+    from pathlib import Path
+    with client(tmp_path) as c:
+        auth(c);a=add(c).json()
+        target=asset_path(tmp_path,a["id"])
+        original=Path.unlink
+        def fail(self,*args,**kwargs):
+            if self==target:raise PermissionError("fixture")
+            return original(self,*args,**kwargs)
+        with monkeypatch.context() as m:
+            m.setattr(Path,"unlink",fail)
+            res=c.request("DELETE",P+"/"+a["id"],json={"confirm":True,"expected_sha256":a["sha256"]})
+        assert res.status_code==200,res.text
+        assert res.json()["file_removed"] is False and res.json()["released_bytes"]==0
+        assert target.read_bytes()==DATA
+        assert c.get(P+"/"+a["id"]).status_code==404
+        assert c.get(P).json()["unindexed_bytes"]==len(DATA)
+
+def test_file_space_checks_preserve_database_and_objects(tmp_path,monkeypatch):
+    from cyberlife import file_assets
+    from collections import namedtuple
+    Usage=namedtuple("Usage","total used free")
+    with client(tmp_path) as c:
+        auth(c);a=add(c).json()
+        with monkeypatch.context() as m:
+            m.setattr(file_assets.shutil,"disk_usage",lambda _:Usage(100,99,1))
+            assert add(c).status_code==409
+        assert c.get(P+"/"+a["id"]).content==DATA
+    bundle=backup_database(tmp_path)
+    dbpath=tmp_path/"data"/"cyberlife.sqlite3"
+    before=dbpath.read_bytes()
+    with monkeypatch.context() as m:
+        m.setattr(file_assets.shutil,"disk_usage",lambda _:Usage(100,99,1))
+        with pytest.raises(RuntimeError,match="Insufficient disk space"):backup_database(tmp_path)
+        with pytest.raises(RuntimeError,match="Insufficient disk space"):restore_database(tmp_path,bundle)
+    assert dbpath.read_bytes()==before
+    assert asset_path(tmp_path,a["id"]).read_bytes()==DATA and bundle.exists()

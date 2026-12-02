@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from contextlib import closing
 import sqlite3
 import zipfile
-from .file_assets import records,check_files,asset_path,verify,MAX_FILE,MAX_TOTAL,MAX_OBJECTS,CHUNK
+from .file_assets import records,check_files,asset_path,verify,MAX_FILE,MAX_TOTAL,MAX_OBJECTS,CHUNK,require_space
 from .storage import uid
 
 MAX_DB=512*1024*1024
@@ -22,6 +22,11 @@ def digest_file(path):
 
 def create_bundle(db,root,target,copy_db):
     if target.exists():raise FileExistsError(target)
+    rows=records(db)
+    db_size=db.execute("PRAGMA page_count").fetchone()[0]*db.execute("PRAGMA page_size").fetchone()[0]
+    if db_size>MAX_DB:raise RuntimeError("Database exceeds bundle limit")
+    # Snapshot, uncompressed ZIP, and verification extraction coexist.
+    require_space(target.parent,3*db_size+2*sum(n for _,n,_ in rows)+2*1024*1024)
     with TemporaryDirectory(prefix="bundle-",dir=target.parent) as d:
         stage=Path(d);snapshot=copy_db(db,stage/DB)
         if snapshot.stat().st_size>MAX_DB:raise RuntimeError("Database exceeds bundle limit")
@@ -35,6 +40,7 @@ def create_bundle(db,root,target,copy_db):
             for i,n,h in rows:z.write(asset_path(root,i),"files/"+i+".bin")
         # Verify the actual archive before publishing.
         extract_bundle(temp,stage/"verified",lambda db:None)
+        with temp.open("r+b") as f:os.fsync(f.fileno())
         os.rename(temp,target)
     return target
 
@@ -49,11 +55,14 @@ def extract_entry(z,info,path,limit):
             total+=len(b)
             if total>limit:raise RuntimeError("Backup entry exceeds limit")
             dst.write(b)
+        dst.flush();os.fsync(dst.fileno())
     if total!=info.file_size:raise RuntimeError("Backup entry size mismatch")
 
 def extract_bundle(source,stage,check_db):
+    size=source.stat().st_size
+    if size>MAX_DB+MAX_TOTAL+2*1024*1024:raise RuntimeError("Backup exceeds bundle limit")
+    require_space(stage.parent,size)
     stage.mkdir()
-    if source.stat().st_size>MAX_DB+MAX_TOTAL+2*1024*1024:raise RuntimeError("Backup exceeds bundle limit")
     try:
         with zipfile.ZipFile(source) as z:
             infos=z.infolist();names=[i.filename for i in infos]

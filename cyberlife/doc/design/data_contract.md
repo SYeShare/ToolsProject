@@ -217,3 +217,7 @@ file_assets(id,owner_id,name,bytes,sha256,created_at)，id UUID，owner local，
 
 ## v0.7.1-alpha.10（保持schema30）
 file_assets原表及备份格式不变。显式删除先删除索引再删除磁盘对象，失败保留未索引文件；不产生新指向缺失文件的索引。未索引清理为签名计划，120秒、mtime至少24小时、每批最多200，实际成功及失败分开返回。无新增持久清理审计表；未来引用表接入前须补齐引用保护。旧备份不删除，完整ZIP可恢复删除文件。
+
+## v0.7.1-rc.1
+
+冻结schema30，保持alpha.9/10的SQLite/ZIP完整备份格式，不新增数据库迁移或业务字段。

@@ -297,3 +297,6 @@ schema30，dist-v30-file-assets。系统设置→通用文件资产：原样导�
 ## v0.7.1-rc.1 独立候选
 
 schema30不变，冻结当前有界功能。199后端、295浏览器、独立ZIP烟测通过；包名 CyberLife-v0.7.1-rc.1-win64-20261202-131726-d06804.zip，16226571字节，SHA-256 b22899396b99cb40c0da1166fe209911f27a99368978b5b8e7aeb23c77152ca5。实际目录releases，保留旧RC1，不提交生成品。内置Python3.11.9 x64，系统.NET 4.8/Edge依赖；未签名。真实接口/GPU/干净机/耐久待验。[176项候选验收](doc/testing/manual_acceptance_v071.md)、[快速验收](doc/deployment/v071_rc1_quickcheck.md)。下一阶段v0.8.0 CL-801A渠道基础。
+
+## v0.8.0-alpha.1 渠道账户基础
+schema31，dist-v31-channel-foundation。渠道管理增加统一账户策略、同平台/模式/账号共享UTC日额度（默认5读3写、0–20可配）、可选角色绑定，账户/渠道双重权限、策略或绑定变化撤销旧批准；角色配置变化需重新绑定。QQ/X Mock及B站手工继续复用Outbox，真实QQ/X/B站未开放（X旧真实入口锁定，协议隔离测试保留）。旧库迁移及恢复关闭账户/渠道并撤销批准，保留历史及账本。真实身份/scopes/凭据/费用、官方事件、AI草稿与数据治理待后续；202后端、302浏览器、8渠道专项及构建通过。当前未打包，旧候选保持。[180项阶段验收](doc/testing/manual_acceptance_v080_alpha1.md)。

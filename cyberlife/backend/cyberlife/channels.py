@@ -92,14 +92,90 @@ class Channels:
         if self.svc.paused:
             raise Problem("PAUSED","全局暂停中",409)
 
+    def capabilities(self):
+        return {"items":[
+            {"platform":"qq","mode":"mock","state":"local","read":True,"write":True,"reason":"本地模拟事件与被动回复"},
+            {"platform":"qq","mode":"official","state":"blocked","read":False,"write":False,"reason":"待官方应用资格及事件验签"},
+            {"platform":"x","mode":"mock","state":"local","read":True,"write":True,"reason":"本地模拟"},
+            {"platform":"x","mode":"x_api","state":"blocked","read":False,"write":False,"reason":"待独立身份、scope及费用核验"},
+            {"platform":"bilibili","mode":"manual","state":"manual","read":False,"write":True,"reason":"手工草稿及提交标记"},
+            {"platform":"bilibili","mode":"official","state":"blocked","read":False,"write":False,"reason":"待官方应用及投稿授权"}
+        ]}
+
+    def account_for(self,c):
+        return require(self.db.one("SELECT * FROM channel_accounts WHERE owner_id=? AND platform=? AND mode=? AND external_account_id=?",(OWNER,c["platform"],c["mode"],c["account_id"])))
+
+    def account(self,aid):
+        return require(self.db.one("SELECT * FROM channel_accounts WHERE owner_id=? AND id=?",(OWNER,aid)))
+
+    def account_view(self,a):
+        usage=self.db.one("SELECT COALESCE(SUM(op='read'),0) reads,COALESCE(SUM(op IN ('write','manual')),0) writes FROM channel_account_calls WHERE account_id=? AND created_at LIKE ?",(a["id"],now()[:10]+"%"))
+        return {**a,**usage,"auth_state":"blocked" if a["mode"]=="x_api" else "local_only","credential_ref":"CYBERLIFE_X_USER_TOKEN" if a["mode"]=="x_api" else None,"cost_known":a["mode"]!="x_api","day_utc":now()[:10]}
+
+    def accounts(self):
+        return {"items":[self.account_view(a) for a in self.db.all("SELECT * FROM channel_accounts WHERE owner_id=? ORDER BY created_at,id",(OWNER,))]}
+
+    def invalidate(self,cid):
+        self.db.execute("UPDATE channels SET revision=revision+1,updated_at=? WHERE id=?",(now(),cid))
+        self.db.execute("UPDATE outbox SET status='pending',approved_digest=NULL,approved_until=NULL,revision=revision+1,updated_at=? WHERE channel_id=? AND status='approved'",(now(),cid))
+
+    def save_account(self,aid,body):
+        if self.svc.closing or self.svc.storage_fault:raise Problem("STORAGE_ERROR","渠道不可用",503)
+        with self.db.tx():
+            a=self.account(aid)
+            if a["revision"]!=body.expected_revision:raise Problem("REVISION_CONFLICT","账户策略已变化",409)
+            if body.enabled and a["mode"]=="x_api":raise Problem("CHANNEL_BLOCKED","真实X待官方身份及权限核验",409)
+            if a["mode"]=="manual" and body.allow_read:raise Problem("INVALID_ARGUMENT","手工渠道不支持读取")
+            self.db.execute("UPDATE channel_accounts SET enabled=?,allow_read=?,allow_write=?,daily_read=?,daily_write=?,revision=revision+1 WHERE id=?",(int(body.enabled),int(body.allow_read),int(body.allow_write),body.daily_read,body.daily_write,aid))
+            for c in self.db.all("SELECT id FROM channels WHERE owner_id=? AND platform=? AND mode=? AND account_id=?",(OWNER,a["platform"],a["mode"],a["external_account_id"])):
+                self.invalidate(c["id"])
+        return self.account_view(self.account(aid))
+
+    def binding(self,cid):
+        c=self.channel(cid)
+        b=self.db.one("SELECT * FROM channel_role_bindings WHERE channel_id=?",(cid,))
+        return {"channel_id":cid,"channel_revision":c["revision"],"binding":b}
+
+    def bind(self,cid,revision,role_id):
+        if self.svc.closing or self.svc.storage_fault:raise Problem("STORAGE_ERROR","渠道不可用",503)
+        with self.db.tx():
+            c=self.channel(cid)
+            if c["revision"]!=revision:raise Problem("REVISION_CONFLICT","渠道已变化",409)
+            if role_id:
+                role=self.svc.character(role_id)
+                if not role["enabled"] or role["archived_at"]:raise Problem("INVALID_ARGUMENT","角色不可用",409)
+                self.db.execute("INSERT INTO channel_role_bindings VALUES(?,?,?) ON CONFLICT(channel_id) DO UPDATE SET character_id=excluded.character_id,character_revision=excluded.character_revision",(cid,role_id,role["revision"]))
+            else:self.db.execute("DELETE FROM channel_role_bindings WHERE channel_id=?",(cid,))
+            self.invalidate(cid)
+        return self.binding(cid)
+
+    def guard_account(self,c,write=False):
+        a=self.account_for(c)
+        if c["mode"]=="x_api":raise Problem("CHANNEL_BLOCKED","真实X未开放；待官方身份、scope及费用核验",409)
+        if not a["enabled"] or not a["allow_write" if write else "allow_read"]:
+            raise Problem("CHANNEL_DISABLED","账户或对应权限未启用",409)
+        b=self.db.one("SELECT * FROM channel_role_bindings WHERE channel_id=?",(c["id"],))
+        if b:
+            role=self.svc.character(b["character_id"])
+            if not role["enabled"] or role["archived_at"] or role["revision"]!=b["character_revision"]:raise Problem("REVISION_CONFLICT","绑定角色已变化，请重新绑定",409)
+        return a
+
+    def reserve(self,c,op,ref):
+        a=self.guard_account(c,op!="read")
+        used=self.account_view(a)["reads" if op=="read" else "writes"]
+        if used>=a["daily_read" if op=="read" else "daily_write"]:
+            raise Problem("CHANNEL_LIMIT","账户每日额度已用完",429)
+        self.db.execute("INSERT INTO channel_account_calls VALUES(?,?,?,?,?,?)",(uid(),a["id"],c["id"],op,ref,now()))
+
     def live(self,cid,write=False):
         c=self.channel(cid)
         if not c["enabled"] or not c["allow_write" if write else "allow_read"]:
             raise Problem("CHANNEL_DISABLED","渠道或对应权限未启用",409)
+        self.guard_account(c,write)
         return c
 
     def list(self):
-        return {"items":self.db.all("SELECT * FROM channels WHERE owner_id=? ORDER BY created_at DESC,id",(OWNER,)),
+        return {"items":[{**c,"account_policy_id":self.account_for(c)["id"],"binding":self.binding(c["id"])["binding"]} for c in self.db.all("SELECT * FROM channels WHERE owner_id=? ORDER BY created_at DESC,id",(OWNER,))],
                 "x_token_configured":bool(os.environ.get("CYBERLIFE_X_USER_TOKEN"))}
 
     def save(self,cid,config,revision=None):
@@ -115,6 +191,7 @@ class Channels:
             raise Problem("INVALID_ARGUMENT","X 模式无效")
         if config["platform"]=="bilibili" and config["allow_read"]:
             raise Problem("INVALID_ARGUMENT","B站草稿不支持读取")
+        if config["mode"]=="x_api" and config["enabled"]:raise Problem("CHANNEL_BLOCKED","真实X尚未开放",409)
         with self.db.tx():
             existing=self.db.one("SELECT * FROM channels WHERE id=? AND owner_id=?",(cid,OWNER))
             if revision is None and existing:
@@ -126,12 +203,21 @@ class Channels:
                 if old["revision"]!=revision:
                     raise Problem("REVISION_CONFLICT","渠道已修改",409)
                 # Platform/target changes invalidate old draft snapshots.
+                if any(old[k]!=config[k] for k in ("platform","mode","account_id","destination")):
+                    self.db.execute("DELETE FROM channel_role_bindings WHERE channel_id=?",(cid,))
                 self.db.execute("UPDATE channels SET "+",".join(k+"=?" for k in config)+",revision=revision+1,updated_at=? WHERE id=?",(*config.values(),now(),cid))
             else:
                 if self.db.one("SELECT COUNT(*) n FROM channels WHERE owner_id=?",(OWNER,))["n"]>=MAX_CHANNELS:
                     raise Problem("INVALID_ARGUMENT","最多20个渠道")
                 values={**config,"id":cid,"owner_id":OWNER,"revision":1,"created_at":now(),"updated_at":now()}
                 self.db.execute("INSERT INTO channels("+",".join(values)+") VALUES("+",".join("?" for _ in values)+")",tuple(values.values()))
+            if not self.db.one("SELECT id FROM channel_accounts WHERE owner_id=? AND platform=? AND mode=? AND external_account_id=?",(OWNER,config["platform"],config["mode"],config["account_id"])) and self.db.one("SELECT COUNT(*) n FROM channel_accounts WHERE owner_id=?",(OWNER,))["n"]>=100:
+                raise Problem("CHANNEL_LIMIT","最多100个账户身份",409)
+            # First explicit channel configuration initializes its local account;
+            # later channels never silently widen an existing account's policy.
+            self.db.execute("INSERT OR IGNORE INTO channel_accounts VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",(uid(),OWNER,config["platform"],config["mode"],config["account_id"],int(config["enabled"] and config["mode"]!="x_api"),int(config["allow_read"] and config["mode"]!="x_api"),int(config["allow_write"] and config["mode"]!="x_api"),5,3,1,now()))
+            if revision is not None:
+                self.db.execute("UPDATE outbox SET status='pending',approved_digest=NULL,approved_until=NULL,revision=revision+1,updated_at=? WHERE channel_id=? AND status='approved'",(now(),cid))
             return self.channel(cid)
 
     def inbox(self,cid):
@@ -151,6 +237,7 @@ class Channels:
                     raise Problem("IDEMPOTENCY_CONFLICT","重复事件正文不同",409)
                 return old
             mid=uid()
+            self.reserve(c,"read",mid)
             self.db.execute("INSERT INTO inbound_events VALUES(?,?,?,?,?,?,?,?,?)",(mid,cid,event_id,actor,destination,text,source,now(),c["revision"]))
             return require(self.db.one("SELECT * FROM inbound_events WHERE id=?",(mid,)))
 
@@ -284,6 +371,7 @@ class Channels:
             count=self.db.one("SELECT COUNT(*) n FROM outbox WHERE attempted_at LIKE ?",(day,))["n"]
             if count>=5:
                 raise Problem("CHANNEL_LIMIT","每日发送尝试已达上限",429)
+            self.reserve(c,"write",oid)
             self.db.execute("UPDATE outbox SET status='sending',attempted_at=?,revision=revision+1,updated_at=? WHERE id=?",(now(),now(),oid))
         status="sent";external=None;error=None
         try:
@@ -316,7 +404,8 @@ class Channels:
             if r["status"]=="unknown" and decision in ("confirmed_sent","confirmed_failed"):
                 target=decision
             elif r["mode"]=="manual" and r["status"]=="approved" and decision=="manual_done":
-                self.validate_send(r,revision)
+                c=self.validate_send(r,revision)
+                self.reserve(c,"manual",oid)
                 target="manual_done"
             else:
                 raise Problem("INVALID_ARGUMENT","当前状态不能人工标记",409)

@@ -235,6 +235,18 @@ class ChannelPatch(StrictModel):
     expected_revision: int=Field(ge=1)
     config: ChannelConfig
 
+class ChannelAccountPatch(StrictModel):
+    expected_revision: int=Field(ge=1,strict=True)
+    enabled: bool=Field(strict=True)
+    allow_read: bool=Field(strict=True)
+    allow_write: bool=Field(strict=True)
+    daily_read: int=Field(ge=0,le=20,strict=True)
+    daily_write: int=Field(ge=0,le=20,strict=True)
+
+class ChannelBindingPatch(StrictModel):
+    expected_revision: int=Field(ge=1,strict=True)
+    character_id: UUID | None
+
 class InboundDraft(StrictModel):
     event_id: str=Field(pattern="^[A-Za-z0-9_.:-]{1,128}$")
     actor_id: str=Field(pattern="^[A-Za-z0-9_.:-]{1,128}$")
@@ -632,7 +644,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/health")
     async def health(request:Request):
-        return {"version":__version__,"readiness":"ready","db_schema":30,"local_file_assets":True,"image_resource_policy":True,"comfyui_image_generation":True,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
+        return {"version":__version__,"readiness":"ready","db_schema":31,"channel_accounts":True,"local_file_assets":True,"image_resource_policy":True,"comfyui_image_generation":True,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
 
     @app.get(prefix+"/session")
     async def session(request:Request):
@@ -709,6 +721,26 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     async def characters(svc:Auth,cursor:str="",limit:int=Query(50,ge=1,le=100)):
         rows=svc.db.all("SELECT c.*,(SELECT a.id FROM role_avatars v JOIN image_resources a ON a.id=v.asset_id WHERE v.character_id=c.id AND a.owner_id=c.owner_id) AS avatar_asset_id FROM characters c WHERE c.owner_id=? AND c.id>? AND NOT EXISTS(SELECT 1 FROM diagnostic_runs d WHERE d.character_id=c.id) ORDER BY c.id LIMIT ?",(OWNER,cursor,limit+1))
         return {"items":rows[:limit],"next_cursor":rows[limit-1]["id"] if len(rows)>limit else None}
+
+    @app.get(prefix+"/channels/capabilities")
+    async def channel_capabilities(request:Request,svc:Auth):
+        return request.app.state.channels.capabilities()
+
+    @app.get(prefix+"/channel-accounts")
+    async def channel_accounts(request:Request,svc:Auth):
+        return request.app.state.channels.accounts()
+
+    @app.patch(prefix+"/channel-accounts/{aid}")
+    async def channel_account_patch(aid:UUID,body:ChannelAccountPatch,request:Request,svc:Auth):
+        return request.app.state.channels.save_account(str(aid),body)
+
+    @app.get(prefix+"/channels/{cid}/binding")
+    async def channel_binding(cid:UUID,request:Request,svc:Auth):
+        return request.app.state.channels.binding(str(cid))
+
+    @app.patch(prefix+"/channels/{cid}/binding")
+    async def channel_bind(cid:UUID,body:ChannelBindingPatch,request:Request,svc:Auth):
+        return request.app.state.channels.bind(str(cid),body.expected_revision,str(body.character_id) if body.character_id else None)
 
     @app.get(prefix+"/channels")
     async def channels(request:Request,svc:Auth):

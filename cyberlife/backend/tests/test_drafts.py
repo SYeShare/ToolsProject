@@ -142,7 +142,7 @@ def test_v6_to_v7_migration(tmp_path):
     target=tmp_path/"restored"/"data";target.mkdir(parents=True)
     shutil.copyfile(fixture,target/"cyberlife.sqlite3")
     db=Store(target)
-    assert db.one("PRAGMA user_version")["user_version"]==30
+    assert db.one("PRAGMA user_version")["user_version"]==31
     assert db.all("SELECT * FROM draft_jobs")==[]
     assert not db.all("PRAGMA foreign_key_check")
     db.close()

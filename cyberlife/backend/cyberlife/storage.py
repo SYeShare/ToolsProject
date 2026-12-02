@@ -72,7 +72,7 @@ class Store:
                           (MOCK,OWNER,"本地 Mock","mock","mock-v1",32768,0.7,2048,1,1))
                 c.execute("PRAGMA user_version=1")
             version = 1
-        elif version not in (1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
+        elif version not in (1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
             raise RuntimeError("Unsupported or changed database schema; migration required")
         migration = """CREATE TABLE model_profiles_v2(id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES owners(id), label TEXT NOT NULL, provider TEXT NOT NULL CHECK(provider IN ('mock','openai_compatible')), model_name TEXT NOT NULL, context_tokens INTEGER NOT NULL, temperature REAL NOT NULL, max_output_tokens INTEGER NOT NULL, enabled INTEGER NOT NULL, revision INTEGER NOT NULL, base_url TEXT NOT NULL DEFAULT '', secret_ref TEXT NOT NULL DEFAULT '')"""
         checksum2 = hashlib.sha256(migration.encode()).hexdigest()
@@ -562,17 +562,38 @@ class Store:
                 c.execute("PRAGMA user_version=29")
         migration30=("CREATE TABLE file_assets(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL REFERENCES owners(id),name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 160),bytes INTEGER NOT NULL CHECK(bytes BETWEEN 1 AND 33554432),sha256 TEXT NOT NULL CHECK(length(sha256)=64),created_at TEXT NOT NULL)",)
         checksum30=hashlib.sha256(";".join(migration30).encode()).hexdigest()
-        if version==30:
+        if version>=30:
             if self.one("SELECT checksum FROM schema_migrations WHERE version=30") != {"checksum":checksum30}:
                 raise RuntimeError("Unsupported schema v30 checksum")
+        else:
+            self.backup(29)
+            with self.tx():
+                for sql in migration30:c.execute(sql)
+                if c.execute("PRAGMA foreign_key_check").fetchone():
+                    raise RuntimeError("Migration foreign key check failed")
+                c.execute("INSERT INTO schema_migrations VALUES(30,?,?)",(now(),checksum30))
+                c.execute("PRAGMA user_version=30")
+        migration31=(
+            "CREATE TABLE channel_accounts(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL REFERENCES owners(id),platform TEXT NOT NULL CHECK(platform IN ('qq','x','bilibili')),mode TEXT NOT NULL CHECK(mode IN ('mock','manual','x_api')),external_account_id TEXT NOT NULL,enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),allow_read INTEGER NOT NULL CHECK(allow_read IN (0,1)),allow_write INTEGER NOT NULL CHECK(allow_write IN (0,1)),daily_read INTEGER NOT NULL CHECK(daily_read BETWEEN 0 AND 20),daily_write INTEGER NOT NULL CHECK(daily_write BETWEEN 0 AND 20),revision INTEGER NOT NULL CHECK(revision>=1),created_at TEXT NOT NULL,UNIQUE(owner_id,platform,mode,external_account_id),CHECK(mode<>'x_api' OR enabled=0))",
+            "INSERT INTO channel_accounts SELECT lower(hex(randomblob(4)))||'-'||lower(hex(randomblob(2)))||'-4'||substr(lower(hex(randomblob(2))),2)||'-8'||substr(lower(hex(randomblob(2))),2)||'-'||lower(hex(randomblob(6))),owner_id,platform,mode,account_id,0,0,0,5,3,1,MIN(created_at) FROM channels GROUP BY owner_id,platform,mode,account_id",
+            "CREATE TABLE channel_role_bindings(channel_id TEXT PRIMARY KEY REFERENCES channels(id),character_id TEXT NOT NULL REFERENCES characters(id),character_revision INTEGER NOT NULL CHECK(character_revision>=1))",
+            "CREATE TABLE channel_account_calls(id TEXT PRIMARY KEY,account_id TEXT NOT NULL REFERENCES channel_accounts(id),channel_id TEXT NOT NULL REFERENCES channels(id),op TEXT NOT NULL CHECK(op IN ('read','write','manual')),reference_id TEXT NOT NULL,created_at TEXT NOT NULL,UNIQUE(op,reference_id))",
+            "CREATE INDEX channel_account_calls_day ON channel_account_calls(account_id,created_at,op)",
+            "UPDATE channels SET enabled=0,revision=revision+1",
+            "UPDATE outbox SET status='pending',approved_digest=NULL,approved_until=NULL,revision=revision+1 WHERE status='approved'"
+        )
+        checksum31=hashlib.sha256(";".join(migration31).encode()).hexdigest()
+        if version==31:
+            if self.one("SELECT checksum FROM schema_migrations WHERE version=31") != {"checksum":checksum31}:
+                raise RuntimeError("Unsupported schema v31 checksum")
             return
-        self.backup(29)
+        self.backup(30)
         with self.tx():
-            for sql in migration30:c.execute(sql)
+            for sql in migration31:c.execute(sql)
             if c.execute("PRAGMA foreign_key_check").fetchone():
                 raise RuntimeError("Migration foreign key check failed")
-            c.execute("INSERT INTO schema_migrations VALUES(30,?,?)",(now(),checksum30))
-            c.execute("PRAGMA user_version=30")
+            c.execute("INSERT INTO schema_migrations VALUES(31,?,?)",(now(),checksum31))
+            c.execute("PRAGMA user_version=31")
 
     def migrate_v6(self,migration6,checksum6):
         c=self.conn

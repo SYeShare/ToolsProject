@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from .storage import Store, uid, now
 
-SCHEMA=30
+SCHEMA=31
 from .file_assets import records,check_files,asset_path,verify,publish,inventory,MAX_TOTAL,MAX_OBJECTS,require_space
 from .file_backup import create_bundle,extract_bundle
 
@@ -23,6 +23,12 @@ def check(db):
     if db.execute("PRAGMA user_version").fetchone()[0]!=SCHEMA:
         raise RuntimeError("Backup schema does not match this release")
     records(db)
+    if db.execute("""SELECT 1 FROM channels c LEFT JOIN channel_accounts a ON a.owner_id=c.owner_id AND a.platform=c.platform AND a.mode=c.mode AND a.external_account_id=c.account_id WHERE a.id IS NULL LIMIT 1""").fetchone():
+        raise RuntimeError("Missing channel account policy")
+    if db.execute("""SELECT 1 FROM channel_role_bindings b JOIN channels c ON c.id=b.channel_id JOIN characters r ON r.id=b.character_id WHERE c.owner_id<>r.owner_id LIMIT 1""").fetchone():
+        raise RuntimeError("Invalid channel role binding")
+    if db.execute("""SELECT 1 FROM channel_account_calls l JOIN channel_accounts a ON a.id=l.account_id JOIN channels c ON c.id=l.channel_id WHERE a.owner_id<>c.owner_id LIMIT 1""").fetchone():
+        raise RuntimeError("Invalid channel usage owner")
     if db.execute("SELECT id FROM owners WHERE id='local'").fetchone() is None:
         raise RuntimeError("Not a CyberLife database")
     from .voice_engine import validate_clip, MAX_TOTAL_BYTES
@@ -158,6 +164,7 @@ def restore_database(root,source):
                 db.execute("UPDATE lan_settings SET urls_json='[]',revision=revision+1")
                 db.execute("UPDATE scheduled_jobs SET enabled=0,next_due_at=NULL,approval_json=NULL,revision=revision+1")
                 db.execute("UPDATE channels SET enabled=0,revision=revision+1,updated_at=?",(now(),))
+                db.execute("UPDATE channel_accounts SET enabled=0,revision=revision+1")
                 db.execute("UPDATE conversation_memory_policies SET mode='confirm',grant_json=NULL,revision=revision+1,updated_at=? WHERE mode='auto'",(now(),))
                 db.execute("UPDATE outbox SET status='pending',approved_digest=NULL,approved_until=NULL,revision=revision+1,updated_at=? WHERE status='approved'",(now(),))
         finally:

@@ -221,3 +221,6 @@ file_assets原表及备份格式不变。显式删除先删除索引再删除磁
 ## v0.7.1-rc.1
 
 冻结schema30，保持alpha.9/10的SQLite/ZIP完整备份格式，不新增数据库迁移或业务字段。
+
+## v0.8.0-alpha.1 schema31
+channel_accounts(id,owner_id,platform,mode,external_account_id,enabled,allow_read,allow_write,daily_read,daily_write,revision,created_at)，唯一(owner,platform,mode,external_account_id)，最多100个身份；X真实账号CHECK强制enabled=0。channel_role_bindings(channel_id PK,character_id,character_revision)，可选绑定已启用未归档角色，角色revision变化拒绝动作；身份/目标改变移除绑定。channel_account_calls(id,account_id,channel_id,op,reference_id,created_at)，op=read|write|manual，唯一(op,reference_id)，记录本地尝试、UTC日统计，非外部账单。保留原channels/inbound_events/outbox，关联账户或绑定修改增加渠道revision并撤销approved状态；既有草稿快照不会被改写，须新建。迁移保留schema30备份并停用旧渠道及账户、撤销批准，历史不回放；恢复同样停用账户并保留账本。新账本只记录schema31后的尝试，不追溯历史次数。

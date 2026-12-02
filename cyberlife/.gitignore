@@ -74,3 +74,5 @@ instance.lock
 /frontend/dist-v25-vision/
 
 /frontend/dist-v25-live-vision/
+
+/frontend/dist-v26-image-generation/

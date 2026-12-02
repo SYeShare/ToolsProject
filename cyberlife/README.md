@@ -275,3 +275,6 @@ schema25，dist-v25-vision。模型管理显式启用Mock视觉（默认关闭�
 
 ## v0.7.1-alpha.4 视觉协议与多格式输入
 schema25沿用，dist-v25-live-vision。公网HTTPS Chat Completions图片协议默认关闭，明确能力及逐次确认后仅当前文本/角色设定/选图外发，保守Token预留，金额硬预算开启拒绝；真实视觉金额未知，不套文本价格。JPEG/静态WebP浏览器转PNG，聊天单图拖拽/粘贴。173项后端、248项浏览器、10图片专项和构建通过；模拟HTTP并非真实识图测试。 [148项阶段验收](doc/testing/manual_acceptance_v071_alpha4.md)；通用大文件、图片生成及真实供应商验证仍待。旧RC1包保留。
+
+## v0.7.1-alpha.5 本地图片生成
+schema26，dist-v26-image-generation。系统设置新增独立Mock几何图生成（默认关，5张/UTC日，256/512方图，逐次确认），待保存预览最多8张/8MiB，明确保存到现有图片库或丢弃；记录及用量独立保留。入库图可手动设头像或选择为附件，不自动发送。备份一致并恢复停用。178后端、261浏览器、11图片专项及构建通过。真实生成、ComfyUI及精确费用未接入。[153项阶段验收](doc/testing/manual_acceptance_v071_alpha5.md)。此前alpha.4里程碑已本地提交 fff9616，旧RC1包保留。

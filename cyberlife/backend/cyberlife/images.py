@@ -29,13 +29,13 @@ class Images:
     def metadata(self,aid):
         return require(self.db.one("""SELECT a.id,a.scope,a.scope_id,a.width,a.height,a.thumb_side,a.bytes,a.sha256,a.created_at,
             (SELECT COUNT(*) FROM role_avatars r WHERE r.asset_id=a.id) AS roles,
-            ((SELECT COUNT(*) FROM message_avatars m WHERE m.asset_id=a.id)+(SELECT COUNT(*) FROM message_assets m WHERE m.asset_id=a.id)) AS messages
+            ((SELECT COUNT(*) FROM message_avatars m WHERE m.asset_id=a.id)+(SELECT COUNT(*) FROM message_assets m WHERE m.asset_id=a.id)) AS messages,EXISTS(SELECT 1 FROM image_generation_jobs j WHERE j.asset_id=a.id) AS generated
             FROM image_resources a WHERE a.owner_id=? AND a.id=?""",(OWNER,aid)))
 
     def list(self,offset=0,library_only=False):
         rows=self.db.all("""SELECT a.id,a.scope,a.scope_id,a.width,a.height,a.thumb_side,a.bytes,a.sha256,a.created_at,
             (SELECT COUNT(*) FROM role_avatars r WHERE r.asset_id=a.id) AS roles,
-            ((SELECT COUNT(*) FROM message_avatars m WHERE m.asset_id=a.id)+(SELECT COUNT(*) FROM message_assets m WHERE m.asset_id=a.id)) AS messages
+            ((SELECT COUNT(*) FROM message_avatars m WHERE m.asset_id=a.id)+(SELECT COUNT(*) FROM message_assets m WHERE m.asset_id=a.id)) AS messages,EXISTS(SELECT 1 FROM image_generation_jobs j WHERE j.asset_id=a.id) AS generated
             FROM image_resources a WHERE a.owner_id=? AND (?=0 OR a.scope='library') ORDER BY a.created_at DESC,a.id DESC LIMIT 51 OFFSET ?""",(OWNER,int(library_only),offset))
         return {"items":rows[:50],"next_offset":offset+50 if len(rows)>50 else None,"bytes":self.total(),"limit_bytes":img.MAX_TOTAL}
 

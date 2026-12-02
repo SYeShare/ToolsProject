@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from .storage import Store, uid, now
 
-SCHEMA=25
+SCHEMA=26
 
 def sidecars(path):
     return any(Path(str(path)+suffix).exists() for suffix in ("-wal","-shm","-journal"))
@@ -36,6 +36,16 @@ def check(db):
     if db.execute("""SELECT 1 FROM message_assets x JOIN image_resources a ON a.id=x.asset_id JOIN messages m ON m.id=x.message_id JOIN conversations c ON c.id=m.conversation_id WHERE a.owner_id<>c.owner_id OR a.scope<>'library' OR m.sender_kind<>'user' OR c.kind<>'private' LIMIT 1""").fetchone():
         raise RuntimeError("Invalid message attachment reference")
     from .image_assets import decode_png, MAX_TOTAL
+    from .image_generation import MAX_PREVIEWS, MAX_PREVIEW_BYTES
+    count,total=db.execute("SELECT COUNT(*),COALESCE(SUM(length(preview_png)),0) FROM image_generation_jobs WHERE preview_png IS NOT NULL").fetchone()
+    if count>MAX_PREVIEWS or total>MAX_PREVIEW_BYTES:
+        raise RuntimeError("Generation preview storage exceeds limit")
+    for data,size,digest in db.execute("SELECT preview_png,size,sha256 FROM image_generation_jobs WHERE preview_png IS NOT NULL"):
+        try:
+            if hashlib.sha256(data).hexdigest()!=digest or decode_png(data)[:2]!=(size,size):raise ValueError("Preview metadata mismatch")
+        except (ValueError,TypeError) as exc:raise RuntimeError("Invalid generation preview") from exc
+    if db.execute("""SELECT 1 FROM image_generation_jobs j JOIN image_resources a ON a.id=j.asset_id WHERE j.owner_id<>a.owner_id OR a.scope<>'library' OR a.sha256<>j.sha256 OR a.width<>j.size OR a.height<>j.size LIMIT 1""").fetchone():
+        raise RuntimeError("Invalid generated image reference")
     if db.execute("""SELECT 1 FROM role_avatars r JOIN image_resources a ON a.id=r.asset_id JOIN characters c ON c.id=r.character_id
         WHERE c.owner_id<>a.owner_id OR (a.scope='role' AND a.scope_id<>r.character_id) LIMIT 1""").fetchone():
         raise RuntimeError("Invalid role avatar reference")
@@ -117,6 +127,7 @@ def restore_database(root,source):
                 db.execute("UPDATE tts_settings SET enabled=0,revision=revision+1 WHERE id=1")
                 db.execute("UPDATE audio_policy SET auto_cleanup=0,revision=revision+1 WHERE id=1")
                 db.execute("UPDATE vision_capabilities SET enabled=0,revision=revision+1")
+                db.execute("UPDATE image_generation_settings SET enabled=0,revision=revision+1 WHERE id=1")
                 db.execute("UPDATE info_network SET mode='direct',proxy='',daily_native_limit=0,fetch_enabled=0,revision=revision+1 WHERE id=1")
                 db.execute("UPDATE info_policies SET mode='off',guard=NULL,expires_at=NULL,revision=revision+1")
                 db.execute("UPDATE model_profiles SET enabled=0,revision=revision+1 WHERE base_url LIKE 'http://%' OR base_url LIKE 'https://10.%' OR base_url LIKE 'https://172.%' OR base_url LIKE 'https://192.168.%'")

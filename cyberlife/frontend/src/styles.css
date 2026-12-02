@@ -284,3 +284,5 @@ nav {display:flex;flex-direction:column;gap:2px;overflow:auto;min-height:0;scrol
 .settings-grid>.image-resources{grid-column:1/-1}.image-resources .avatar-preview img{max-width:min(100%,512px);max-height:420px}
 
 .attachment-picker{padding:5px 12px;border-top:1px solid var(--border)}.attachment-list{display:flex;gap:8px;flex-wrap:wrap;margin:5px 0}.attachment-thumb{display:inline-flex;flex-direction:column;gap:3px;max-width:120px;vertical-align:top}.attachment-thumb img{width:120px;height:90px;object-fit:contain;border-radius:6px}.attachment-menu{max-height:220px;overflow:auto;display:flex;gap:6px;flex-wrap:wrap;align-items:center}.vision-capability{font-size:12px}
+
+.settings-grid>.image-generation{grid-column:1/-1}.image-generation .avatar-preview img{max-width:min(100%,512px);max-height:420px}.image-generation textarea{width:100%;resize:vertical}

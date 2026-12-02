@@ -199,3 +199,6 @@ vision_capabilities(model_id PRIMARY KEY,enabled,revision,model_revision)；mess
 
 ## v0.7.1-alpha.4（沿用schema25）
 vision_capabilities 使用既有模型绑定revision；公网HTTPS模型可显式开启Chat Completions图片协议。运行快照vision_guard增加端点、模型名、配置上下文预留、输出限制、价格快照及HMAC凭据指纹；只保存图片资源ID/hash等元数据，实际PNG字节从授权资源取出，仅内存组装请求。billing_entries仍用既有live类型，视觉price_json=null、金额未知；文本历史补算通过vision_guard标识排除视觉记录。备份恢复关闭所有视觉能力。JPEG/WebP仅客户端转换，image_resources仍为PNG。
+
+## v0.7.1-alpha.5 schema26
+image_generation_settings(id=1,enabled,daily_limit,revision)，默认关/5张；image_generation_jobs(id,owner_id,client_key,request_hash,size,prompt_chars,state,day_utc,created_at,ended_at,error_code,preview_png,sha256,asset_id,saved_at,discarded_at)，owner+client_key唯一；running→completed/failed，重启running→unknown。completed预览或已保存/已丢弃状态互斥；保存后的库图引用ON DELETE SET NULL，生成记录保留。预览BLOB与已存库图不重复持有；图片列表新增generated来源标识；图片生成提示词原文不持久化、无真实费用。迁移保留v25，恢复停用生成。

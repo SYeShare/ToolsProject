@@ -24,6 +24,7 @@ from .tts import TTS
 from .audio_resources import AudioResources
 from .images import Images
 from .vision import Vision
+from .image_generation import ImageGeneration
 from . import image_assets
 from .assets import AssetError
 from .auto_speech import AutoSpeech
@@ -289,6 +290,21 @@ class MemoryDefault(StrictModel):
 class MemoryPolicyPatch(MemoryDefault):
     expected_revision: int=Field(ge=0)
     approval_token: str | None=Field(default=None,pattern="^[0-9a-f]{64}$")
+
+class ImageGenerationSettingsPatch(StrictModel):
+    enabled: bool=Field(strict=True)
+    daily_limit: int=Field(ge=0,le=20,strict=True)
+    expected_revision: int=Field(ge=1,strict=True)
+
+class ImageGenerationPreview(StrictModel):
+    prompt: str=Field(min_length=1,max_length=2000)
+    size: Literal[256,512]
+    client_key: UUID
+
+class ImageGenerationSubmit(StrictModel):
+    prompt: str=Field(min_length=1,max_length=2000)
+    size: Literal[256,512]
+    approval_token: str=Field(min_length=1,max_length=8192)
 
 class VisionCapabilityPatch(StrictModel):
     enabled: bool=Field(strict=True)
@@ -579,7 +595,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/health")
     async def health(request:Request):
-        return {"version":__version__,"readiness":"ready","db_schema":25,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
+        return {"version":__version__,"readiness":"ready","db_schema":26,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
 
     @app.get(prefix+"/session")
     async def session(request:Request):
@@ -862,6 +878,38 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
                 raise Problem("ASSET_INVALID","仅支持最长边1024、8位 RGB/RGBA 非交错 PNG，有效方形裁剪；不支持动画或损坏图片",400)
         finally:
             request.app.state.avatar_active=False
+
+    @app.get(prefix+"/media/image-generation/settings")
+    async def image_generation_settings(svc:Auth):
+        return ImageGeneration(svc).settings()
+
+    @app.patch(prefix+"/media/image-generation/settings")
+    async def image_generation_settings_save(body:ImageGenerationSettingsPatch,svc:Auth):
+        return ImageGeneration(svc).save_settings(body.enabled,body.daily_limit,body.expected_revision)
+
+    @app.get(prefix+"/media/image-generation/jobs")
+    async def image_generation_recent(svc:Auth):
+        return ImageGeneration(svc).recent()
+
+    @app.post(prefix+"/media/image-generation/preview")
+    async def image_generation_preview(body:ImageGenerationPreview,svc:Auth):
+        return ImageGeneration(svc).preview(body.prompt,body.size,str(body.client_key))
+
+    @app.post(prefix+"/media/image-generation/jobs")
+    async def image_generation_submit(body:ImageGenerationSubmit,svc:Auth):
+        return ImageGeneration(svc).generate(body.prompt,body.size,body.approval_token)
+
+    @app.get(prefix+"/media/image-generation/jobs/{jid}/preview")
+    async def image_generation_content(jid:UUID,svc:Auth):
+        return Response(ImageGeneration(svc).content(str(jid)),media_type="image/png")
+
+    @app.post(prefix+"/media/image-generation/jobs/{jid}/save")
+    async def image_generation_save(jid:UUID,body:TTSDelete,svc:Auth):
+        return ImageGeneration(svc).save_image(str(jid))
+
+    @app.post(prefix+"/media/image-generation/jobs/{jid}/discard")
+    async def image_generation_discard(jid:UUID,body:TTSDelete,svc:Auth):
+        return ImageGeneration(svc).discard(str(jid))
 
     @app.get(prefix+"/media/images")
     async def image_library(svc:Auth,offset:int=Query(default=0,ge=0,le=1000000),library_only:bool=False):

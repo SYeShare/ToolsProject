@@ -72,7 +72,7 @@ class Store:
                           (MOCK,OWNER,"本地 Mock","mock","mock-v1",32768,0.7,2048,1,1))
                 c.execute("PRAGMA user_version=1")
             version = 1
-        elif version not in (1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
+        elif version not in (1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
             raise RuntimeError("Unsupported or changed database schema; migration required")
         migration = """CREATE TABLE model_profiles_v2(id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES owners(id), label TEXT NOT NULL, provider TEXT NOT NULL CHECK(provider IN ('mock','openai_compatible')), model_name TEXT NOT NULL, context_tokens INTEGER NOT NULL, temperature REAL NOT NULL, max_output_tokens INTEGER NOT NULL, enabled INTEGER NOT NULL, revision INTEGER NOT NULL, base_url TEXT NOT NULL DEFAULT '', secret_ref TEXT NOT NULL DEFAULT '')"""
         checksum2 = hashlib.sha256(migration.encode()).hexdigest()
@@ -468,17 +468,36 @@ class Store:
             "CREATE INDEX message_assets_asset ON message_assets(asset_id)"
         )
         checksum25=hashlib.sha256(";".join(migration25).encode()).hexdigest()
-        if version==25:
+        if version>=25:
             if self.one("SELECT checksum FROM schema_migrations WHERE version=25") != {"checksum":checksum25}:
                 raise RuntimeError("Unsupported schema v25 checksum")
+        else:
+            self.backup(24)
+            with self.tx():
+                for sql in migration25:c.execute(sql)
+                if c.execute("PRAGMA foreign_key_check").fetchone():
+                    raise RuntimeError("Migration foreign key check failed")
+                c.execute("INSERT INTO schema_migrations VALUES(25,?,?)",(now(),checksum25))
+                c.execute("PRAGMA user_version=25")
+        migration26=(
+            "CREATE TABLE image_generation_settings(id INTEGER PRIMARY KEY CHECK(id=1),enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),daily_limit INTEGER NOT NULL CHECK(daily_limit BETWEEN 0 AND 20),revision INTEGER NOT NULL CHECK(revision>=1),CHECK(enabled=0 OR daily_limit>0))",
+            "INSERT INTO image_generation_settings VALUES(1,0,5,1)",
+            "CREATE TABLE image_generation_jobs(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL REFERENCES owners(id),client_key TEXT NOT NULL,request_hash TEXT NOT NULL CHECK(length(request_hash)=64),size INTEGER NOT NULL CHECK(size IN (256,512)),prompt_chars INTEGER NOT NULL CHECK(prompt_chars BETWEEN 1 AND 2000),state TEXT NOT NULL CHECK(state IN ('running','completed','failed','unknown')),day_utc TEXT NOT NULL,created_at TEXT NOT NULL,ended_at TEXT,error_code TEXT,preview_png BLOB CHECK(length(preview_png)<=1056768),sha256 TEXT CHECK(length(sha256)=64),asset_id TEXT REFERENCES image_resources(id) ON DELETE SET NULL,saved_at TEXT,discarded_at TEXT,UNIQUE(owner_id,client_key),CHECK(saved_at IS NULL OR discarded_at IS NULL),CHECK(asset_id IS NULL OR saved_at IS NOT NULL),CHECK((state='completed' AND sha256 IS NOT NULL AND (preview_png IS NOT NULL OR saved_at IS NOT NULL OR discarded_at IS NOT NULL)) OR (state<>'completed' AND sha256 IS NULL AND preview_png IS NULL AND saved_at IS NULL AND discarded_at IS NULL)),CHECK(preview_png IS NULL OR (saved_at IS NULL AND discarded_at IS NULL AND asset_id IS NULL)))",
+            "CREATE INDEX image_generation_day ON image_generation_jobs(owner_id,day_utc)",
+            "CREATE INDEX image_generation_asset ON image_generation_jobs(asset_id)"
+        )
+        checksum26=hashlib.sha256(";".join(migration26).encode()).hexdigest()
+        if version==26:
+            if self.one("SELECT checksum FROM schema_migrations WHERE version=26") != {"checksum":checksum26}:
+                raise RuntimeError("Unsupported schema v26 checksum")
             return
-        self.backup(24)
+        self.backup(25)
         with self.tx():
-            for sql in migration25:c.execute(sql)
+            for sql in migration26:c.execute(sql)
             if c.execute("PRAGMA foreign_key_check").fetchone():
                 raise RuntimeError("Migration foreign key check failed")
-            c.execute("INSERT INTO schema_migrations VALUES(25,?,?)",(now(),checksum25))
-            c.execute("PRAGMA user_version=25")
+            c.execute("INSERT INTO schema_migrations VALUES(26,?,?)",(now(),checksum26))
+            c.execute("PRAGMA user_version=26")
 
     def migrate_v6(self,migration6,checksum6):
         c=self.conn
@@ -587,6 +606,7 @@ class Store:
             self.execute("UPDATE outbox SET status='unknown',error_code='INTERRUPTED',revision=revision+1,updated_at=? WHERE status='sending'",(now(),))
             self.execute("UPDATE info_audit SET status='failed',error_code='INTERRUPTED' WHERE status='started'")
             self.execute("UPDATE info_request_details SET status='unknown' WHERE status='started'")
+            self.execute("UPDATE image_generation_jobs SET state='unknown',error_code='INTERRUPTED',ended_at=? WHERE state='running'",(now(),))
             self.execute("UPDATE tts_requests SET state='unknown',error_code='INTERRUPTED',ended_at=? WHERE state='running'",(now(),))
             self.execute("UPDATE stt_requests SET state='unknown',error_code='INTERRUPTED',ended_at=? WHERE state='running'",(now(),))
             self.execute("UPDATE media_usage SET status='unknown' WHERE status='reserved'")

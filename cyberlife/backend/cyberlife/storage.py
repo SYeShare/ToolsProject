@@ -72,7 +72,7 @@ class Store:
                           (MOCK,OWNER,"本地 Mock","mock","mock-v1",32768,0.7,2048,1,1))
                 c.execute("PRAGMA user_version=1")
             version = 1
-        elif version not in (1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
+        elif version not in (1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
             raise RuntimeError("Unsupported or changed database schema; migration required")
         migration = """CREATE TABLE model_profiles_v2(id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES owners(id), label TEXT NOT NULL, provider TEXT NOT NULL CHECK(provider IN ('mock','openai_compatible')), model_name TEXT NOT NULL, context_tokens INTEGER NOT NULL, temperature REAL NOT NULL, max_output_tokens INTEGER NOT NULL, enabled INTEGER NOT NULL, revision INTEGER NOT NULL, base_url TEXT NOT NULL DEFAULT '', secret_ref TEXT NOT NULL DEFAULT '')"""
         checksum2 = hashlib.sha256(migration.encode()).hexdigest()
@@ -598,17 +598,34 @@ class Store:
             "CREATE TABLE qq_sandbox_events(inbound_id TEXT PRIMARY KEY REFERENCES inbound_events(id),account_id TEXT NOT NULL REFERENCES channel_accounts(id),message_id TEXT NOT NULL CHECK(length(message_id) BETWEEN 1 AND 256),event_type TEXT NOT NULL CHECK(event_type IN ('C2C_MESSAGE_CREATE','GROUP_AT_MESSAGE_CREATE')),event_at TEXT NOT NULL,expires_at TEXT NOT NULL,payload_digest TEXT NOT NULL CHECK(length(payload_digest)=64),UNIQUE(account_id,message_id))",
         )
         checksum32=hashlib.sha256(";".join(migration32).encode()).hexdigest()
-        if version==32:
+        if version>=32:
             if self.one("SELECT checksum FROM schema_migrations WHERE version=32") != {"checksum":checksum32}:
                 raise RuntimeError("Unsupported schema v32 checksum")
+        else:
+            self.backup(31)
+            with self.tx():
+                for sql in migration32:c.execute(sql)
+                if c.execute("PRAGMA foreign_key_check").fetchone():
+                    raise RuntimeError("Migration foreign key check failed")
+                c.execute("INSERT INTO schema_migrations VALUES(32,?,?)",(now(),checksum32))
+                c.execute("PRAGMA user_version=32")
+        migration33=(
+            "CREATE TABLE x_sandbox_policy(account_id TEXT PRIMARY KEY REFERENCES channel_accounts(id),enabled INTEGER NOT NULL CHECK(enabled IN(0,1)),fixture_identity TEXT NOT NULL,users_read INTEGER NOT NULL CHECK(users_read IN(0,1)),tweet_read INTEGER NOT NULL CHECK(tweet_read IN(0,1)),tweet_write INTEGER NOT NULL CHECK(tweet_write IN(0,1)),identity_micros INTEGER NOT NULL CHECK(identity_micros BETWEEN 0 AND 10000000),read_micros INTEGER NOT NULL CHECK(read_micros BETWEEN 0 AND 10000000),write_micros INTEGER NOT NULL CHECK(write_micros BETWEEN 0 AND 10000000),daily_micros INTEGER NOT NULL CHECK(daily_micros BETWEEN 0 AND 200000000),monthly_micros INTEGER NOT NULL CHECK(monthly_micros BETWEEN 0 AND 1000000000),revision INTEGER NOT NULL CHECK(revision>=1))",
+            "CREATE TABLE x_sandbox_attempts(id TEXT PRIMARY KEY,account_id TEXT NOT NULL REFERENCES channel_accounts(id),channel_id TEXT NOT NULL REFERENCES channels(id),op TEXT NOT NULL CHECK(op IN('read','write')),reference_id TEXT NOT NULL,estimated_micros INTEGER NOT NULL CHECK(estimated_micros BETWEEN 1 AND 20000000),state TEXT NOT NULL CHECK(state IN('reserved','completed','failed','unknown')),created_at TEXT NOT NULL,UNIQUE(channel_id,op,reference_id))",
+            "CREATE INDEX x_sandbox_attempts_day ON x_sandbox_attempts(account_id,created_at)"
+        )
+        checksum33=hashlib.sha256(";".join(migration33).encode()).hexdigest()
+        if version==33:
+            if self.one("SELECT checksum FROM schema_migrations WHERE version=33") != {"checksum":checksum33}:
+                raise RuntimeError("Unsupported schema v33 checksum")
             return
-        self.backup(31)
+        self.backup(32)
         with self.tx():
-            for sql in migration32:c.execute(sql)
+            for sql in migration33:c.execute(sql)
             if c.execute("PRAGMA foreign_key_check").fetchone():
                 raise RuntimeError("Migration foreign key check failed")
-            c.execute("INSERT INTO schema_migrations VALUES(32,?,?)",(now(),checksum32))
-            c.execute("PRAGMA user_version=32")
+            c.execute("INSERT INTO schema_migrations VALUES(33,?,?)",(now(),checksum33))
+            c.execute("PRAGMA user_version=33")
 
     def migrate_v6(self,migration6,checksum6):
         c=self.conn
@@ -714,6 +731,7 @@ class Store:
 
     def recover(self):
         with self.tx():
+            self.execute("UPDATE x_sandbox_attempts SET state='unknown' WHERE state='reserved'")
             self.execute("UPDATE outbox SET status='unknown',error_code='INTERRUPTED',revision=revision+1,updated_at=? WHERE status='sending'",(now(),))
             self.execute("UPDATE info_audit SET status='failed',error_code='INTERRUPTED' WHERE status='started'")
             self.execute("UPDATE info_request_details SET status='unknown' WHERE status='started'")

@@ -227,3 +227,6 @@ channel_accounts(id,owner_id,platform,mode,external_account_id,enabled,allow_rea
 
 ## v0.8.0-alpha.2 schema32
 qq_sandbox_events(inbound_id PK,account_id,message_id,event_type,event_at,expires_at,payload_digest)，UNIQUE(account_id,message_id)，仅存本地模拟消息的规范元数据及原始摘要。关联inbound_events.source=qq_sandbox，external_id为保留qqsim:摘要标识；原普通Mock收件禁止伪造此前缀。账号/目标/渠道版本及原始摘要匹配时幂等，否则拒绝；读额度和事件元数据同事务写入。回复预览由事件类型、绑定目标及消息ID派生，固定文本类型0与seq1；仅Mock发送。审批期限取原10分钟和事件expires_at较早者。恢复保留消息与账本并停用渠道/账户，旧批准撤销。schema31迁移备份保留。
+
+## v0.8.0-alpha.3 schema33
+x_sandbox_policy(account_id PK,enabled,fixture_identity,users_read,tweet_read,tweet_write,identity_micros,read_micros,write_micros,daily_micros,monthly_micros,revision)；仅X Mock账户，默认无策略/关闭/零费用及预算。x_sandbox_attempts(id,account_id,channel_id,op,reference_id,estimated_micros,state,created_at)，UNIQUE(channel_id,op,reference_id)，op=read|write，state=reserved|completed|failed|unknown；预留计入UTC日/月共享额度，失败或未知不退款。读来源x_sandbox，external_id=xsim:帖子ID，普通Mock不能使用保留前缀；读取成功的同渠道同版本ID幂等。写关联原Outbox ID，回执mock-x-，模拟策略变更撤销关联批准。恢复停用策略及账户/渠道，reserved转unknown，保留费用账本；schema32迁移备份保留。无真实OAuth令牌字段或真实费率。

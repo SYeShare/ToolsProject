@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from .storage import Store, uid, now
 
-SCHEMA=32
+SCHEMA=33
 from .file_assets import records,check_files,asset_path,verify,publish,inventory,MAX_TOTAL,MAX_OBJECTS,require_space
 from .file_backup import create_bundle,extract_bundle
 
@@ -23,6 +23,8 @@ def check(db):
     if db.execute("PRAGMA user_version").fetchone()[0]!=SCHEMA:
         raise RuntimeError("Backup schema does not match this release")
     records(db)
+    if db.execute("SELECT 1 FROM x_sandbox_policy p JOIN channel_accounts a ON a.id=p.account_id WHERE a.platform<>'x' OR a.mode<>'mock' LIMIT 1").fetchone() or db.execute("SELECT 1 FROM x_sandbox_attempts l JOIN channel_accounts a ON a.id=l.account_id JOIN channels c ON c.id=l.channel_id WHERE a.platform<>'x' OR a.mode<>'mock' OR a.owner_id<>c.owner_id LIMIT 1").fetchone():
+        raise RuntimeError("Invalid X sandbox policy or attempt owner")
     if db.execute("""SELECT 1 FROM qq_sandbox_events q JOIN inbound_events e ON e.id=q.inbound_id JOIN channels c ON c.id=e.channel_id JOIN channel_accounts a ON a.id=q.account_id WHERE e.source<>'qq_sandbox' OR a.owner_id<>c.owner_id OR a.platform<>'qq' OR a.mode<>'mock' LIMIT 1""").fetchone() or db.execute("SELECT 1 FROM inbound_events e LEFT JOIN qq_sandbox_events q ON q.inbound_id=e.id WHERE e.source='qq_sandbox' AND q.inbound_id IS NULL LIMIT 1").fetchone():
         raise RuntimeError("Invalid QQ sandbox event reference")
     if db.execute("""SELECT 1 FROM channels c LEFT JOIN channel_accounts a ON a.owner_id=c.owner_id AND a.platform=c.platform AND a.mode=c.mode AND a.external_account_id=c.account_id WHERE a.id IS NULL LIMIT 1""").fetchone():
@@ -167,6 +169,8 @@ def restore_database(root,source):
                 db.execute("UPDATE scheduled_jobs SET enabled=0,next_due_at=NULL,approval_json=NULL,revision=revision+1")
                 db.execute("UPDATE channels SET enabled=0,revision=revision+1,updated_at=?",(now(),))
                 db.execute("UPDATE channel_accounts SET enabled=0,revision=revision+1")
+                db.execute("UPDATE x_sandbox_policy SET enabled=0,revision=revision+1")
+                db.execute("UPDATE x_sandbox_attempts SET state='unknown' WHERE state='reserved'")
                 db.execute("UPDATE conversation_memory_policies SET mode='confirm',grant_json=NULL,revision=revision+1,updated_at=? WHERE mode='auto'",(now(),))
                 db.execute("UPDATE outbox SET status='pending',approved_digest=NULL,approved_until=NULL,revision=revision+1,updated_at=? WHERE status='approved'",(now(),))
         finally:

@@ -100,7 +100,7 @@ class Channels:
         return {"items":[
             {"platform":"qq","mode":"mock","state":"local","read":True,"write":True,"reason":"本地模拟及QQ协议沙箱（非官方验签）"},
             {"platform":"qq","mode":"official","state":"blocked","read":False,"write":False,"reason":"待官方应用资格及事件验签"},
-            {"platform":"x","mode":"mock","state":"local","read":True,"write":True,"reason":"本地模拟"},
+            {"platform":"x","mode":"mock","state":"local","read":True,"write":True,"reason":"本地模拟与X协议沙箱（身份、scope及模拟费用）"},
             {"platform":"x","mode":"x_api","state":"blocked","read":False,"write":False,"reason":"待独立身份、scope及费用核验"},
             {"platform":"bilibili","mode":"manual","state":"manual","read":False,"write":True,"reason":"手工草稿及提交标记"},
             {"platform":"bilibili","mode":"official","state":"blocked","read":False,"write":False,"reason":"待官方应用及投稿授权"}
@@ -114,7 +114,7 @@ class Channels:
 
     def account_view(self,a):
         usage=self.db.one("SELECT COALESCE(SUM(op='read'),0) reads,COALESCE(SUM(op IN ('write','manual')),0) writes FROM channel_account_calls WHERE account_id=? AND created_at LIKE ?",(a["id"],now()[:10]+"%"))
-        return {**a,**usage,"auth_state":"blocked" if a["mode"]=="x_api" else "local_only","credential_ref":"CYBERLIFE_X_USER_TOKEN" if a["mode"]=="x_api" else None,"cost_known":a["mode"]!="x_api","day_utc":now()[:10]}
+        return {**a,**usage,"x_sandbox":{**self.x_policy(a["id"]),**self.x_usage(a["id"])} if a["platform"]=="x" and a["mode"]=="mock" else None,"auth_state":"blocked" if a["mode"]=="x_api" else "local_only","credential_ref":"CYBERLIFE_X_USER_TOKEN" if a["mode"]=="x_api" else None,"cost_known":a["mode"]!="x_api","day_utc":now()[:10]}
 
     def accounts(self):
         return {"items":[self.account_view(a) for a in self.db.all("SELECT * FROM channel_accounts WHERE owner_id=? ORDER BY created_at,id",(OWNER,))]}
@@ -180,7 +180,7 @@ class Channels:
 
     def list(self):
         return {"items":[{**c,"account_policy_id":self.account_for(c)["id"],"binding":self.binding(c["id"])["binding"]} for c in self.db.all("SELECT * FROM channels WHERE owner_id=? ORDER BY created_at DESC,id",(OWNER,))],
-                "x_token_configured":bool(os.environ.get("CYBERLIFE_X_USER_TOKEN"))}
+                "x_token_configured":False}
 
     def save(self,cid,config,revision=None):
         if self.svc.closing or self.svc.storage_fault:
@@ -285,8 +285,106 @@ class Channels:
         c=self.live(cid)
         if c["mode"]!="mock":
             raise Problem("INVALID_ARGUMENT","仅模拟渠道可注入测试事件")
-        if event_id.startswith("qqsim:"):raise Problem("INVALID_ARGUMENT","保留的协议沙箱事件标识")
+        if event_id.startswith(("qqsim:","xsim:")):raise Problem("INVALID_ARGUMENT","保留的协议沙箱事件标识")
         return self.ingest(cid,event_id,actor,destination,text,"mock")
+
+    def x_policy(self,aid):
+        return self.db.one("SELECT * FROM x_sandbox_policy WHERE account_id=?",(aid,)) or {"account_id":aid,"enabled":0,"fixture_identity":"","users_read":0,"tweet_read":0,"tweet_write":0,"identity_micros":0,"read_micros":0,"write_micros":0,"daily_micros":0,"monthly_micros":0,"revision":0}
+
+    def x_usage(self,aid):
+        stamp=now()
+        return self.db.one("SELECT COALESCE(SUM(CASE WHEN created_at LIKE ? THEN estimated_micros ELSE 0 END),0) daily_used,COALESCE(SUM(CASE WHEN created_at LIKE ? THEN estimated_micros ELSE 0 END),0) monthly_used FROM x_sandbox_attempts WHERE account_id=?",(stamp[:10]+"%",stamp[:7]+"%",aid))
+
+    def x_policy_view(self,aid):
+        a=self.account(aid)
+        if a["platform"]!="x" or a["mode"]!="mock":raise Problem("CHANNEL_SCOPE","仅X本地模拟账户支持协议沙箱",403)
+        return {**self.x_policy(aid),**self.x_usage(aid),"simulation":True,"actual_cost_known":False,"account_revision":a["revision"]}
+
+    def save_x_policy(self,aid,body):
+        self.check()
+        with self.db.tx():
+            a=self.account(aid);p=self.x_policy_view(aid)
+            if p["revision"]!=body.expected_revision or a["revision"]!=body.expected_account_revision:
+                raise Problem("REVISION_CONFLICT","账户或沙箱策略已变化",409)
+            if body.enabled and (not NUM.fullmatch(a["external_account_id"]) or not a["enabled"] or not body.fixture_identity or min(body.identity_micros,body.read_micros,body.write_micros,body.daily_micros,body.monthly_micros)<=0):
+                raise Problem("INVALID_ARGUMENT","启用沙箱需要数字测试账号、已启用账户及正数模拟费用和限额")
+            values=body.model_dump(exclude={"expected_revision","expected_account_revision","confirm"})
+            values={k:int(v) if isinstance(v,bool) else v for k,v in values.items()}
+            self.db.execute("INSERT INTO x_sandbox_policy(account_id,"+",".join(values)+",revision) VALUES("+",".join("?" for _ in range(len(values)+2))+") ON CONFLICT(account_id) DO UPDATE SET "+",".join(k+"=excluded."+k for k in values)+",revision=x_sandbox_policy.revision+1",(aid,*values.values(),1))
+            for c in self.db.all("SELECT id FROM channels WHERE owner_id=? AND platform='x' AND mode='mock' AND account_id=?",(OWNER,a["external_account_id"])):
+                self.invalidate(c["id"])
+        return self.x_policy_view(aid)
+
+    def sandbox_guard(self,c,write=False):
+        a=self.guard_account(c,write)
+        p=self.x_policy(a["id"])
+        if c["platform"]!="x" or c["mode"]!="mock" or not p["enabled"] or not p["users_read"] or not p["tweet_read"] or (write and not p["tweet_write"]):
+            raise Problem("CHANNEL_SCOPE","X沙箱未启用或缺少模拟scope",409)
+        return p
+
+    def sandbox_reserve(self,c,op,reference):
+        p=self.sandbox_guard(c,op=="write")
+        if self.db.one("SELECT id FROM x_sandbox_attempts WHERE channel_id=? AND op=? AND reference_id=?",(c["id"],op,reference)):
+            raise Problem("IDEMPOTENCY_CONFLICT","此沙箱操作已尝试，不自动重试",409)
+        cost=p["identity_micros"]+p["write_micros" if op=="write" else "read_micros"]
+        usage=self.x_usage(p["account_id"])
+        if cost<=0 or usage["daily_used"]+cost>p["daily_micros"] or usage["monthly_used"]+cost>p["monthly_micros"]:
+            raise Problem("CHANNEL_LIMIT","X沙箱模拟费用额度不足",429)
+        aid=uid()
+        self.db.execute("INSERT INTO x_sandbox_attempts VALUES(?,?,?,?,?,?,'reserved',?)",(aid,p["account_id"],c["id"],op,reference,cost,now()))
+        return aid,p
+
+    def sandbox_adapter(self,p,post_id="1",outcome="sent",receipt="999"):
+        # Never use self.x or a real credential/transport for these paths.
+        def handler(req):
+            path=req.url.path
+            if req.method=="GET" and path=="/2/users/me":
+                return httpx.Response(200,json={"data":{"id":p["fixture_identity"]}})
+            if req.method=="GET" and path=="/2/tweets/"+post_id:
+                return httpx.Response(200,json={"data":{"id":post_id,"author_id":"777","text":"X协议沙箱测试帖子 "+post_id}})
+            if req.method=="POST" and path=="/2/tweets":
+                if outcome=="unknown":return httpx.Response(503)
+                if outcome=="failed":return httpx.Response(403)
+                return httpx.Response(201,json={"data":{"id":receipt}})
+            raise AssertionError("Unexpected sandbox route")
+        return XAdapter(httpx.MockTransport(handler),lambda:"local-fixture")
+
+    def sandbox_recheck(self,c,p,write=False):
+        self.check()
+        current=self.live(c["id"],write)
+        if current["revision"]!=c["revision"] or self.sandbox_guard(current,write)!=p:
+            raise Problem("REVISION_CONFLICT","X沙箱授权已变化",409)
+
+    async def sandbox_read(self,cid,post_id,revision):
+        self.check()
+        c=self.live(cid)
+        if c["revision"]!=revision or c["destination"]!="public":raise Problem("REVISION_CONFLICT","X沙箱渠道配置不符",409)
+        self.sandbox_guard(c)
+        ext="xsim:"+post_id
+        with self.db.tx():
+            old=self.db.one("SELECT * FROM inbound_events WHERE channel_id=? AND external_id=?",(cid,ext))
+            if old:
+                if old["source"]!="x_sandbox" or old["channel_revision"]!=revision:raise Problem("REVISION_CONFLICT","旧来源绑定变化",409)
+                return old
+            attempt,p=self.sandbox_reserve(c,"read",post_id)
+            mid=uid()
+            self.reserve(c,"read",mid)
+        try:
+            adapter=self.sandbox_adapter(p,post_id)
+            token=await adapter.identity(c["account_id"])
+            self.sandbox_recheck(c,p)
+            post=await adapter.lookup(post_id,token)
+            self.sandbox_recheck(c,p)
+            with self.db.tx():
+                self.db.execute("INSERT INTO inbound_events VALUES(?,?,?,?,?,?,?,?,?)",(mid,cid,ext,post["author_id"],c["destination"],post["text"],"x_sandbox",now(),revision))
+                self.db.execute("UPDATE x_sandbox_attempts SET state='completed' WHERE id=?",(attempt,))
+            return require(self.db.one("SELECT * FROM inbound_events WHERE id=?",(mid,)))
+        except ChannelError as e:
+            self.db.execute("UPDATE x_sandbox_attempts SET state=? WHERE id=?",("unknown" if e.unknown else "failed",attempt))
+            raise Problem(e.code,"X沙箱模拟请求失败",409) from None
+        except BaseException:
+            self.db.execute("UPDATE x_sandbox_attempts SET state='unknown' WHERE id=?",(attempt,))
+            raise
 
     async def read_x(self,cid,post_id,revision):
         self.check()
@@ -349,7 +447,11 @@ class Channels:
 
     def view(self,row):
         meta=self.qq_source(row["source_id"])
-        return {**row,"review_digest":digest(row),"send_text":PREFIX+row["content"],"current_channel_revision":self.channel(row["channel_id"])["revision"],"qq_reply_preview":qq.reply(meta,PREFIX+row["content"]) if meta else None,"qq_expires_at":meta["expires_at"] if meta else None}
+        attempt=self.db.one("SELECT estimated_micros,state FROM x_sandbox_attempts WHERE channel_id=? AND op='write' AND reference_id=?",(row["channel_id"],row["id"]))
+        c=self.channel(row["channel_id"])
+        policy=self.x_policy(self.account_for(c)["id"]) if c["platform"]=="x" and c["mode"]=="mock" and c["revision"]==row["channel_revision"] else None
+        estimate=policy["identity_micros"]+policy["write_micros"] if policy and policy["enabled"] else None
+        return {**row,"x_sandbox_estimate":estimate,"x_sandbox_attempt":attempt,"review_digest":digest(row),"send_text":PREFIX+row["content"],"current_channel_revision":self.channel(row["channel_id"])["revision"],"qq_reply_preview":qq.reply(meta,PREFIX+row["content"]) if meta else None,"qq_expires_at":meta["expires_at"] if meta else None}
 
     def create(self,oid,cid,title,content,source_id):
         c=self.channel(cid)
@@ -389,6 +491,9 @@ class Channels:
                 if c["revision"]!=r["channel_revision"]:
                     raise Problem("REVISION_CONFLICT","目标已变化，请新建草稿",409)
                 self.validate_source(c,r["source_id"],True)
+                if c["platform"]=="x" and c["mode"]=="mock" and self.x_policy(self.account_for(c)["id"])["enabled"]:
+                    self.sandbox_guard(c,True)
+                    if c["destination"]!="public":raise Problem("CHANNEL_SCOPE","X沙箱发布目标必须为public",409)
                 if c["platform"]=="bilibili" and len(r["content"].strip())<200:
                     raise Problem("INVALID_ARGUMENT","B站纯文本文章正文至少200字符")
             until=stamp_after(10)
@@ -421,11 +526,21 @@ class Channels:
             count=self.db.one("SELECT COUNT(*) n FROM outbox WHERE attempted_at LIKE ?",(day,))["n"]
             if count>=5:
                 raise Problem("CHANNEL_LIMIT","每日发送尝试已达上限",429)
+            x_attempt=None;x_policy=None
+            if c["platform"]=="x" and c["mode"]=="mock" and self.x_policy(self.account_for(c)["id"])["enabled"]:
+                if c["destination"]!="public":raise Problem("CHANNEL_SCOPE","X沙箱发布目标必须为public",409)
+                x_attempt,x_policy=self.sandbox_reserve(c,"write",oid)
             self.reserve(c,"write",oid)
             self.db.execute("UPDATE outbox SET status='sending',attempted_at=?,revision=revision+1,updated_at=? WHERE id=?",(now(),now(),oid))
         status="sent";external=None;error=None
         try:
-            if c["mode"]=="mock":
+            if x_attempt:
+                adapter=self.sandbox_adapter(x_policy,outcome=mock_outcome,receipt=str(int(oid.replace("-",""),16) % 10**24))
+                token=await adapter.identity(c["account_id"])
+                self.sandbox_recheck(c,x_policy,True)
+                self.validate_send(self.outbox(oid))
+                external="mock-x-"+await adapter.publish(PREFIX+r["content"],token)
+            elif c["mode"]=="mock":
                 meta=self.qq_source(r["source_id"])
                 if meta:qq.reply(meta,PREFIX+r["content"]) # validate exact passive-only payload; no HTTP
                 status=mock_outcome
@@ -443,8 +558,10 @@ class Channels:
             # A cancellation or process exit after claim is never safe to replay.
             with self.db.tx():
                 self.db.execute("UPDATE outbox SET status='unknown',error_code='INTERRUPTED',revision=revision+1,updated_at=? WHERE id=? AND status='sending'",(now(),oid))
+                if x_attempt:self.db.execute("UPDATE x_sandbox_attempts SET state='unknown' WHERE id=?",(x_attempt,))
             raise
         with self.db.tx():
+            if x_attempt:self.db.execute("UPDATE x_sandbox_attempts SET state=? WHERE id=?",("completed" if status=="sent" else status,x_attempt))
             self.db.execute("UPDATE outbox SET status=?,external_id=?,error_code=?,revision=revision+1,updated_at=? WHERE id=? AND status='sending'",(status,external,error,now(),oid))
         return self.view(self.outbox(oid))
 

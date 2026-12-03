@@ -1088,6 +1088,7 @@ class ChatService:
         stamp=now()
         for prefix,limit in ((stamp[:10],self.settings.daily_token_limit),(stamp[:7],self.settings.monthly_token_limit)):
             consumed=self.db.one("SELECT COALESCE(SUM(reserved_tokens),0) AS n FROM usage WHERE created_at LIKE ?",(prefix+"%",))["n"]
+            consumed+=self.db.one("SELECT COALESCE(SUM(tokens),0) n FROM channel_model_attempts WHERE created_at LIKE ?",(prefix+"%",))["n"]
             if consumed+amount>limit:
                 raise Problem("BUDGET_EXCEEDED","本地 token 预算不足",429)
         usage_id=uid()

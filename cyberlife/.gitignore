@@ -98,3 +98,5 @@ instance.lock
 /frontend/dist-v34-bilibili-article/
 
 /frontend/dist-v35-channel-drafts/
+
+/frontend/dist-v36-channel-models/

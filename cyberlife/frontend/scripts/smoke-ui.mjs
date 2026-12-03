@@ -16,7 +16,7 @@ const edge=process.env.CYBERLIFE_EDGE || [
   join(process.env.ProgramFiles||'C:/Program Files','Microsoft/Edge/Application/msedge.exe')
 ].find(existsSync)
 assert(edge&&existsSync(edge),'Microsoft Edge executable not found')
-assert(existsSync(join(root,'dist-v35-channel-drafts/index.html')),'Run npm run build first')
+assert(existsSync(join(root,'dist-v36-channel-models/index.html')),'Run npm run build first')
 const profile=await mkdtemp(join(tmpdir(),'cyberlife-ui-'))
 const testHome=local?await mkdtemp(join(tmpdir(),'cyberlife-backend-')):null
 const evidence=join(root,'logs','ui-smoke')
@@ -101,7 +101,7 @@ try{
   await screenshot('desktop-1280x800.png')
   const buildStamp=await evaluate('document.querySelector(".version-date time")?.dateTime')
   assert(buildStamp&&Number.isFinite(Date.parse(buildStamp)))
-  await check('document.querySelector(".version-number")?.textContent==="CyberLife v0.8.0-alpha.5"&&document.querySelector(".version-date")?.textContent.includes("构建时间")','sidebar build version and time')
+  await check('document.querySelector(".version-number")?.textContent==="CyberLife v0.8.0-alpha.6"&&document.querySelector(".version-date")?.textContent.includes("构建时间")','sidebar build version and time')
   await evaluate('(()=>{const e=document.querySelector(".turn-setting select");e.value="1";e.dispatchEvent(new Event("change",{bubbles:true}));return true})()')
   await click('document.querySelector(".mention-button")')
   await click('Array.from(document.querySelectorAll(".mention-menu button")).find(e=>e.textContent==="晚星")')
@@ -713,6 +713,30 @@ try{
     await click(button('打开审核中心'))
     await check('Array.from(document.querySelectorAll(".outbox-card")).some(e=>e.textContent.includes("隔离生成主题")&&e.textContent.includes("本地Mock生成")&&e.textContent.includes("待审核"))','generated draft remains pending')
     await screenshot('channel-drafts-alpha5-1280x800.png')
+    // Local API fixture only: the preview is real code, no external call is permitted.
+    await evaluate('(async()=>{const {token}=await fetch("/api/v1/session").then(r=>r.json());const headers={"X-Session-Token":token,"Content-Type":"application/json"};const write=async(path,method,body)=>{const r=await fetch("/api/v1"+path,{method,headers,body:JSON.stringify(body)});if(!r.ok)throw Error(await r.text());return r.json()};const cfg={label:"渠道预览测试模型",model_name:"channel-fixture",base_url:"https://provider.example.com/v1",secret_ref:"",context_tokens:32768,temperature:0.7,max_output_tokens:1024,enabled:false,include_usage:true};let m=await write("/models","POST",cfg);m=await write("/models/"+m.id,"PATCH",{expected_revision:m.revision,config:{...cfg,enabled:true}});await write("/models/"+m.id+"/price","PATCH",{expected_revision:0,model_revision:m.revision,price:{currency:"USD",input_mills:100,output_mills:200,cache_mills:null}});const r=await write("/characters","POST",{name:"渠道预览角色",style:"简洁",persona:"PRIVATE_PREVIEW_FIXTURE",model_profile_id:m.id});const ch=await write("/channels","POST",{id:crypto.randomUUID(),config:{platform:"x",mode:"mock",label:"模型预览隔离渠道",account_id:"12345678",destination:"public",enabled:true,allow_read:true,allow_write:true}});await write("/channels/"+ch.id+"/binding","PATCH",{expected_revision:ch.revision,character_id:r.id});return true})()')
+    await click(button('渠道'))
+    await check('Array.from(document.querySelectorAll(".channel-accounts article")).some(e=>e.textContent.includes("X · 12345678")&&e.textContent.includes("模型草稿：关闭")&&e.textContent.includes("今日 0/0次"))','channel model defaults disabled')
+    await click('Array.from(document.querySelectorAll(".channel-accounts article")).find(e=>e.textContent.includes("X · 12345678")).querySelector("button:nth-of-type(3)")')
+    await click('document.querySelector("[aria-label=模型草稿启用]")')
+    await evaluate('(()=>{for(const [label,v] of [["模型草稿每日次数","2"],["模型草稿每日Token","20000"],["模型草稿每月Token","50000"],["模型草稿每日金额（纳单位）","10000000"],["模型草稿每月金额（纳单位）","30000000"]]){const e=Array.from(document.querySelectorAll(".modal input")).find(x=>x.getAttribute("aria-label")===label);Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(e,v);e.dispatchEvent(new Event("input",{bubbles:true}))}return true})()')
+    await evaluate('window.confirm=()=>true')
+    await click(button('保存模型草稿策略'))
+    await check('Array.from(document.querySelectorAll(".channel-accounts article")).find(e=>e.textContent.includes("X · 12345678"))?.textContent.includes("模型草稿：已启用（逐次确认） · 今日 0/2次")&&!document.querySelector(".modal")','channel model policy saved')
+    await click('Array.from(document.querySelectorAll(".channel-card")).find(e=>e.textContent.includes("模型预览隔离渠道")).querySelector(".role-actions button:first-child")')
+    await check('!!'+button('生成模型内容草稿')+'&&!'+button('生成模型内容草稿')+'?.disabled','channel model preview entry ready')
+    await click(button('生成模型内容草稿'))
+    await evaluate('(()=>{const e=document.querySelector("[aria-label=模型草稿主题]");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(e,"模型预览测试主题");e.dispatchEvent(new Event("input",{bubbles:true}));return true})()')
+    await click(button('预览模型调用'))
+    await check('document.querySelector(".model-draft-preview")?.textContent.includes("https://provider.example.com/v1")&&document.querySelector(".model-draft-preview")?.textContent.includes("模型预览测试主题")&&document.querySelector(".model-draft-preview")?.textContent.includes("Token预留")&&!document.querySelector(".model-draft-preview")?.textContent.includes("PRIVATE_PREVIEW_FIXTURE")&&!'+button('确认调用模型生成')+'?.disabled','channel model isolated request preview')
+    await screenshot('channel-model-preview-alpha6-1280x800.png')
+    await evaluate('(()=>{window.confirm=()=>false;window.__channelModelFetch=window.fetch;window.__channelModelBlocked=0;window.fetch=(...args)=>{if(String(args[0] instanceof Request?args[0].url:args[0]).includes("/model-draft-generate")){window.__channelModelBlocked++;throw Error("No model call allowed in browser smoke")};return window.__channelModelFetch(...args)};return true})()')
+    await click(button('确认调用模型生成'))
+    await check('window.__channelModelBlocked===0&&!!document.querySelector(".model-draft-preview")','channel model decline sends no request')
+    await click('Array.from(document.querySelectorAll(".modal button")).find(e=>e.textContent.trim()==="取消")')
+    await check('!document.querySelector(".modal")&&Array.from(document.querySelectorAll(".channel-accounts article")).find(e=>e.textContent.includes("X · 12345678"))?.textContent.includes("今日 0/2次")','channel model preview cancellation uses no budget')
+    await evaluate('(()=>{window.fetch=window.__channelModelFetch;window.confirm=()=>true;return true})()')
+
 
 
 

@@ -290,6 +290,26 @@ class ChannelDraftPolicy(StrictModel):
     enabled: bool=Field(strict=True)
     daily_limit: int=Field(ge=0,le=20,strict=True)
 
+class ChannelModelPolicy(StrictModel):
+    expected_revision: int=Field(ge=0,strict=True)
+    expected_account_revision: int=Field(ge=1,strict=True)
+    confirm: Literal[True]
+    enabled: bool=Field(strict=True)
+    daily_calls: int=Field(ge=0,le=5,strict=True)
+    daily_tokens: int=Field(ge=0,le=1000000,strict=True)
+    monthly_tokens: int=Field(ge=0,le=10000000,strict=True)
+    currency: Literal["CNY","USD","JPY","EUR","HKD"]
+    daily_nanos: int=Field(ge=0,le=1000000000000,strict=True)
+    monthly_nanos: int=Field(ge=0,le=10000000000000,strict=True)
+
+class ChannelModelGenerate(StrictModel):
+    id: UUID
+    expected_revision: int=Field(ge=1,strict=True)
+    expected_policy_revision: int=Field(ge=1,strict=True)
+    source_id: UUID | None=None
+    topic: str=Field(default="",max_length=500)
+    approval_token: str | None=Field(default=None,pattern=r"^[0-9]{10}\.[0-9a-f]{64}$")
+
 class ChannelDraftGenerate(StrictModel):
     id: UUID
     expected_revision: int=Field(ge=1,strict=True)
@@ -704,7 +724,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/health")
     async def health(request:Request):
-        return {"version":__version__,"readiness":"ready","db_schema":35,"channel_mock_drafts":True,"bilibili_article_workflow":True,"x_protocol_sandbox":True,"qq_protocol_sandbox":True,"channel_accounts":True,"local_file_assets":True,"image_resource_policy":True,"comfyui_image_generation":True,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
+        return {"version":__version__,"readiness":"ready","db_schema":36,"channel_model_drafts":True,"channel_mock_drafts":True,"bilibili_article_workflow":True,"x_protocol_sandbox":True,"qq_protocol_sandbox":True,"channel_accounts":True,"local_file_assets":True,"image_resource_policy":True,"comfyui_image_generation":True,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
 
     @app.get(prefix+"/session")
     async def session(request:Request):
@@ -849,6 +869,18 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     @app.post(prefix+"/channels/{cid}/generate-draft")
     async def channel_generate_draft(cid:UUID,body:ChannelDraftGenerate,request:Request,svc:Auth):
         return request.app.state.channels.generate_draft(str(cid),body)
+
+    @app.patch(prefix+"/channel-accounts/{aid}/model-draft-policy")
+    async def channel_model_policy(aid:UUID,body:ChannelModelPolicy,request:Request,svc:Auth):
+        return request.app.state.channels.models.save(str(aid),body)
+
+    @app.post(prefix+"/channels/{cid}/model-draft-preview")
+    async def channel_model_preview(cid:UUID,body:ChannelModelGenerate,request:Request,svc:Auth):
+        return request.app.state.channels.models.preview(str(cid),body)
+
+    @app.post(prefix+"/channels/{cid}/model-draft-generate")
+    async def channel_model_generate(cid:UUID,body:ChannelModelGenerate,request:Request,svc:Auth):
+        return await request.app.state.channels.models.generate(str(cid),body)
 
     @app.get(prefix+"/outbox")
     async def outbox(request:Request,svc:Auth):

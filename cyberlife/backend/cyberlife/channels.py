@@ -83,6 +83,8 @@ class Channels:
         self.db=svc.db
         self.x=adapter or XAdapter()
         self.qq_simulation_key=secrets.token_bytes(32)
+        from .channel_models import ChannelModels
+        self.models=ChannelModels(self)
 
     def channel(self,cid):
         return require(self.db.one("SELECT * FROM channels WHERE id=? AND owner_id=?",(cid,OWNER)))
@@ -114,7 +116,7 @@ class Channels:
 
     def account_view(self,a):
         usage=self.db.one("SELECT COALESCE(SUM(op='read'),0) reads,COALESCE(SUM(op IN ('write','manual')),0) writes FROM channel_account_calls WHERE account_id=? AND created_at LIKE ?",(a["id"],now()[:10]+"%"))
-        return {**a,**usage,"draft_policy":self.draft_policy(a["id"]),"x_sandbox":{**self.x_policy(a["id"]),**self.x_usage(a["id"])} if a["platform"]=="x" and a["mode"]=="mock" else None,"auth_state":"blocked" if a["mode"]=="x_api" else "local_only","credential_ref":"CYBERLIFE_X_USER_TOKEN" if a["mode"]=="x_api" else None,"cost_known":a["mode"]!="x_api","day_utc":now()[:10]}
+        return {**a,**usage,"draft_policy":self.draft_policy(a["id"]),"model_draft_policy":self.models.policy(a["id"]),"x_sandbox":{**self.x_policy(a["id"]),**self.x_usage(a["id"])} if a["platform"]=="x" and a["mode"]=="mock" else None,"auth_state":"blocked" if a["mode"]=="x_api" else "local_only","credential_ref":"CYBERLIFE_X_USER_TOKEN" if a["mode"]=="x_api" else None,"cost_known":a["mode"]!="x_api","day_utc":now()[:10]}
 
     def accounts(self):
         return {"items":[self.account_view(a) for a in self.db.all("SELECT * FROM channel_accounts WHERE owner_id=? ORDER BY created_at,id",(OWNER,))]}
@@ -531,6 +533,7 @@ class Channels:
         return a,p,role,m
 
     def generation_current(self,c,r):
+        self.models.current(c,r)
         g=self.db.one("SELECT * FROM channel_draft_generations WHERE outbox_id=?",(r["id"],))
         if not g:return
         a,p,role,m=self.generation_guard(c)
@@ -553,7 +556,7 @@ class Channels:
                 row=self.outbox(oid)
                 self.generation_current(c,row)
                 return self.view(row)
-            if self.db.one("SELECT id FROM outbox WHERE id=?",(oid,)):raise Problem("IDEMPOTENCY_CONFLICT","草稿ID已使用",409)
+            if self.db.one("SELECT id FROM outbox WHERE id=?",(oid,)) or self.db.one("SELECT id FROM channel_model_attempts WHERE id=?",(oid,)):raise Problem("IDEMPOTENCY_CONFLICT","草稿ID已使用",409)
             if p["used"]>=p["daily_limit"]:raise Problem("CHANNEL_LIMIT","账户每日草稿生成额度已用完",429)
             if bool(source_id)==bool(topic) or (c["platform"]=="qq" and not source_id) or (c["platform"]=="bilibili" and source_id):
                 raise Problem("INVALID_ARGUMENT","请选择单一有效消息或主题")
@@ -601,13 +604,14 @@ class Channels:
         policy=self.x_policy(self.account_for(c)["id"]) if c["platform"]=="x" and c["mode"]=="mock" and c["revision"]==row["channel_revision"] else None
         estimate=policy["identity_micros"]+policy["write_micros"] if policy and policy["enabled"] else None
         p=self.article_params(row["id"])
-        return {**row,"mock_generation":self.db.one("SELECT character_id,character_revision,model_id,model_revision,created_at FROM channel_draft_generations WHERE outbox_id=?",(row["id"],)),"bilibili_params":p,"bilibili_submission":self.db.one("SELECT article_id,state,revision,note,created_at,updated_at FROM bilibili_submissions WHERE outbox_id=?",(row["id"],)),"review_digest":self.review_digest(row),"x_sandbox_estimate":estimate,"x_sandbox_attempt":attempt,"send_text":PREFIX+row["content"],"current_channel_revision":self.channel(row["channel_id"])["revision"],"qq_reply_preview":qq.reply(meta,PREFIX+row["content"]) if meta else None,"qq_expires_at":meta["expires_at"] if meta else None}
+        return {**row,"model_generation":self.db.one("SELECT character_id,model_id,model_revision,currency,tokens,nanos,input_tokens,output_tokens,actual_nanos,state FROM channel_model_attempts WHERE id=?",(row["id"],)),"mock_generation":self.db.one("SELECT character_id,character_revision,model_id,model_revision,created_at FROM channel_draft_generations WHERE outbox_id=?",(row["id"],)),"bilibili_params":p,"bilibili_submission":self.db.one("SELECT article_id,state,revision,note,created_at,updated_at FROM bilibili_submissions WHERE outbox_id=?",(row["id"],)),"review_digest":self.review_digest(row),"x_sandbox_estimate":estimate,"x_sandbox_attempt":attempt,"send_text":PREFIX+row["content"],"current_channel_revision":self.channel(row["channel_id"])["revision"],"qq_reply_preview":qq.reply(meta,PREFIX+row["content"]) if meta else None,"qq_expires_at":meta["expires_at"] if meta else None}
 
     def create(self,oid,cid,title,content,source_id):
         c=self.channel(cid)
         self.check_text(c,title,content)
         self.validate_source(c,source_id)
         with self.db.tx():
+            if self.db.one("SELECT id FROM channel_model_attempts WHERE id=?",(oid,)):raise Problem("IDEMPOTENCY_CONFLICT","生成ID已使用",409)
             existing=self.db.one("SELECT * FROM outbox WHERE id=?",(oid,))
             if existing:
                 if any(existing[k]!=v for k,v in {"channel_id":cid,"title":title,"content":content,"source_id":source_id}.items()):

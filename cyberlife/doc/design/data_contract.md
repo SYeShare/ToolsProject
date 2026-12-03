@@ -236,3 +236,6 @@ bilibili_article_params(outbox_id PK,category,summary,tags,original,close_reply)
 
 ## v0.8.0-alpha.5 schema35
 channel_draft_policy(account_id PK,enabled,daily_limit,revision)，默认无策略/关闭/0，账户共享UTC日次数0–20。channel_draft_generations(outbox_id PK,account_id,character_id,character_revision,model_id,model_revision,policy_revision,input_digest,created_at)，与Outbox pending草稿同事务保存，按请求UUID和摘要幂等。仅确定性Mock模板，不使用真实模型、私聊、记忆、工具、附件。记录角色和模型版本，旧生成策略或版本不匹配禁止批准/复制/发送。策略修改撤销关联生成草稿的批准，恢复停用策略及账户渠道并保留历史账本，不重放。
+
+## v0.8.0-alpha.6 schema36
+channel_model_policy(account_id PK,enabled,daily_calls,daily_tokens,monthly_tokens,currency,daily_nanos,monthly_nanos,revision)，默认关闭且零预算，仅本地渠道。channel_model_attempts(id PK,channel_id,account_id,character_id,character_revision,model_id,model_revision,policy_revision,price_revision,input_digest,currency,tokens,nanos,input_tokens,output_tokens,actual_nanos,state,created_at)，reserved/completed/unknown；预留按UTC日/月累加，与普通聊天全局预算双向计入。模型返回超预留用量时上调记录并拒绝生成；成功不退回预留，未知不重试。完成状态必须对应Outbox草稿，非完成状态不得关联草稿；不保存请求正文或真实凭据，保存摘要及版本。恢复停用策略、保留尝试及草稿，reserved转unknown；schema35备份保留。

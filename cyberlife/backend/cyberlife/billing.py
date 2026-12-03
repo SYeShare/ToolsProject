@@ -103,7 +103,8 @@ class Billing:
                 if limit is None:
                     continue
                 values=self.db.all("SELECT COALESCE(b.cost_nanos,b.reserved_nanos) AS n FROM billing_entries b JOIN usage u ON u.id=b.usage_id WHERE b.currency=? AND u.created_at LIKE ?",(currency,prefix+"%"))
-                if sum(v["n"] or 0 for v in values)+reserve>limit:
+                channel_reserved=self.db.one("SELECT COALESCE(SUM(nanos),0) n FROM channel_model_attempts WHERE currency=? AND created_at LIKE ?",(currency,prefix+"%"))["n"]
+                if sum(v["n"] or 0 for v in values)+channel_reserved+reserve>limit:
                     raise Problem("MONEY_BUDGET_EXCEEDED","本地预估金额预算不足",429)
         self.db.execute("INSERT INTO billing_entries VALUES(?,?,?,?,?,?,?)",(usage_id,encode(rate),currency,reserve,None,None,"live"))
 

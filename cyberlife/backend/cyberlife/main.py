@@ -295,6 +295,26 @@ class OutboxPatch(StrictModel):
     title: str=Field(default="",max_length=80)
     content: str=Field(min_length=1,max_length=40000)
 
+class ArticleParams(StrictModel):
+    expected_revision: int=Field(ge=1,strict=True)
+    category: int=Field(ge=1,le=2147483647,strict=True)
+    summary: str=Field(min_length=200,max_length=2000)
+    tags: list[str]=Field(max_length=10)
+    original: bool=Field(strict=True)
+    close_reply: bool=Field(strict=True)
+
+class ArticleSubmit(StrictModel):
+    expected_revision: int=Field(ge=1,strict=True)
+    confirm: Literal[True]
+    article_id: str=Field(pattern=r"^[1-9][0-9]{0,23}$")
+    note: str=Field(min_length=1,max_length=500)
+
+class ArticleStatus(StrictModel):
+    expected_revision: int=Field(ge=1,strict=True)
+    confirm: Literal[True]
+    state: Literal["reviewing","published","rejected"]
+    note: str=Field(min_length=1,max_length=500)
+
 class OutboxReview(StrictModel):
     expected_revision: int=Field(ge=1)
     decision: Literal["approve","reject"]
@@ -669,7 +689,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/health")
     async def health(request:Request):
-        return {"version":__version__,"readiness":"ready","db_schema":33,"x_protocol_sandbox":True,"qq_protocol_sandbox":True,"channel_accounts":True,"local_file_assets":True,"image_resource_policy":True,"comfyui_image_generation":True,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
+        return {"version":__version__,"readiness":"ready","db_schema":34,"bilibili_article_workflow":True,"x_protocol_sandbox":True,"qq_protocol_sandbox":True,"channel_accounts":True,"local_file_assets":True,"image_resource_policy":True,"comfyui_image_generation":True,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
 
     @app.get(prefix+"/session")
     async def session(request:Request):
@@ -818,6 +838,22 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     @app.patch(prefix+"/outbox/{oid}")
     async def edit_outbox(oid:UUID,body:OutboxPatch,request:Request,svc:Auth):
         return request.app.state.channels.edit(str(oid),body.expected_revision,body.title,body.content)
+
+    @app.patch(prefix+"/outbox/{oid}/article")
+    async def edit_article(oid:UUID,body:ArticleParams,request:Request,svc:Auth):
+        return request.app.state.channels.save_article(str(oid),body)
+
+    @app.get(prefix+"/outbox/{oid}/approved-copy")
+    async def approved_copy(oid:UUID,revision:int,request:Request,svc:Auth):
+        return request.app.state.channels.approved_article(str(oid),revision)
+
+    @app.post(prefix+"/outbox/{oid}/article-submission")
+    async def submit_article(oid:UUID,body:ArticleSubmit,request:Request,svc:Auth):
+        return request.app.state.channels.submit_article(str(oid),body)
+
+    @app.patch(prefix+"/outbox/{oid}/article-submission")
+    async def article_status(oid:UUID,body:ArticleStatus,request:Request,svc:Auth):
+        return request.app.state.channels.article_status(str(oid),body)
 
     @app.post(prefix+"/outbox/{oid}/review")
     async def review_outbox(oid:UUID,body:OutboxReview,request:Request,svc:Auth):

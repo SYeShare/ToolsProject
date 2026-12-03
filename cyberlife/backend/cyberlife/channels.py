@@ -431,6 +431,72 @@ class Channels:
         if require_fresh and c["platform"]=="qq" and datetime.fromisoformat(source["received_at"])+timedelta(minutes=5)<=datetime.now(timezone.utc):
             raise Problem("SOURCE_EXPIRED","QQ回复来源已过期",409)
 
+    def article_params(self,oid):
+        return self.db.one("SELECT category,summary,tags,original,close_reply FROM bilibili_article_params WHERE outbox_id=?",(oid,))
+
+    def review_digest(self,r):
+        p=self.article_params(r["id"])
+        return hashlib.sha256(encode([digest(r),p]).encode()).hexdigest() if p else digest(r)
+
+    def article_payload(self,r,p):
+        # A preview only, not an HTTP request or evidence of platform admission.
+        if len(r["title"].strip())>40 or len(r["content"].strip())<200 or len(PREFIX+r["content"])>40000:
+            raise Problem("INVALID_ARGUMENT","结构化文章标题最多40字，正文至少200字且含AI标识不超过40000字")
+        return {"title":r["title"],"category":p["category"],"template_id":5,"summary":p["summary"],"content":PREFIX+r["content"],"tags":p["tags"],"original":p["original"],"up_closed_reply":p["close_reply"]}
+
+    def save_article(self,oid,body):
+        self.check()
+        with self.db.tx():
+            r=self.outbox(oid)
+            if r["platform"]!="bilibili" or r["mode"]!="manual":raise Problem("CHANNEL_SCOPE","仅B站手工文章支持投稿参数",403)
+            if r["revision"]!=body.expected_revision or r["status"] not in ("pending","approved","rejected") or self.channel(r["channel_id"])["revision"]!=r["channel_revision"]:
+                raise Problem("REVISION_CONFLICT","草稿或渠道版本已变化",409)
+            tags=[x.strip() for x in body.tags]
+            if len(set(tags))!=len(tags) or any(not t or len(t)>20 or "," in t or any(ord(ch)<32 for ch in t) for t in tags):
+                raise Problem("INVALID_ARGUMENT","标签须唯一、非空、最多20字且无逗号/控制字符")
+            p={"category":body.category,"summary":body.summary.strip(),"tags":",".join(tags),"original":int(body.original),"close_reply":int(body.close_reply)}
+            if len(p["summary"])<200:raise Problem("INVALID_ARGUMENT","简介至少200字")
+            self.article_payload(r,p)
+            self.db.execute("INSERT INTO bilibili_article_params VALUES(?,?,?,?,?,?) ON CONFLICT(outbox_id) DO UPDATE SET category=excluded.category,summary=excluded.summary,tags=excluded.tags,original=excluded.original,close_reply=excluded.close_reply",(oid,*p.values()))
+            self.db.execute("UPDATE outbox SET status='pending',approved_digest=NULL,approved_until=NULL,revision=revision+1,updated_at=? WHERE id=?",(now(),oid))
+        return self.view(self.outbox(oid))
+
+    def approved_article(self,oid,revision):
+        r=self.outbox(oid)
+        if r["status"]!="approved" or r["mode"]!="manual":raise Problem("APPROVAL_REQUIRED","只允许复制已批准手工草稿",409)
+        self.validate_send(r,revision)
+        p=self.article_params(oid)
+        return {"text":(r["title"]+"\n\n" if r["title"] else "")+PREFIX+r["content"],"payload":self.article_payload(r,p) if p else None,"manual":True}
+
+    def submit_article(self,oid,body):
+        with self.db.tx():
+            r=self.outbox(oid)
+            if r["status"]!="approved" or r["platform"]!="bilibili" or r["mode"]!="manual":raise Problem("APPROVAL_REQUIRED","仅已批准结构化文章可登记人工提交",409)
+            c=self.validate_send(r,body.expected_revision)
+            p=self.article_params(oid)
+            if not p:raise Problem("INVALID_ARGUMENT","请先配置文章投稿参数")
+            self.article_payload(r,p)
+            a=self.account_for(c)
+            if self.db.one("SELECT outbox_id FROM bilibili_submissions WHERE account_id=? AND article_id=?",(a["id"],body.article_id)):
+                raise Problem("IDEMPOTENCY_CONFLICT","该账号文章ID已登记",409)
+            if not body.note.strip():raise Problem("INVALID_ARGUMENT","请填写人工核实说明")
+            self.reserve(c,"manual",oid)
+            stamp=now()
+            self.db.execute("INSERT INTO bilibili_submissions VALUES(?,?,?,?,'submitted',1,?,?,?)",(oid,a["id"],body.article_id,r["approved_digest"],body.note.strip(),stamp,stamp))
+            self.db.execute("UPDATE outbox SET status='manual_done',resolution_note=?,revision=revision+1,updated_at=? WHERE id=?",(body.note.strip(),stamp,oid))
+        return self.view(self.outbox(oid))
+
+    def article_status(self,oid,body):
+        self.outbox(oid)
+        with self.db.tx():
+            s=require(self.db.one("SELECT * FROM bilibili_submissions WHERE outbox_id=?",(oid,)))
+            allowed={"submitted":("reviewing","published","rejected"),"reviewing":("published","rejected")}
+            if s["revision"]!=body.expected_revision or body.state not in allowed.get(s["state"],()):
+                raise Problem("REVISION_CONFLICT","投稿记录状态或版本已变化",409)
+            if not body.note.strip():raise Problem("INVALID_ARGUMENT","请填写人工核实说明")
+            self.db.execute("UPDATE bilibili_submissions SET state=?,note=?,revision=revision+1,updated_at=? WHERE outbox_id=?",(body.state,body.note.strip(),now(),oid))
+        return self.view(self.outbox(oid))
+
     def check_text(self,c,title,content):
         if not content.strip():
             raise Problem("INVALID_ARGUMENT","草稿不能为空")
@@ -451,7 +517,8 @@ class Channels:
         c=self.channel(row["channel_id"])
         policy=self.x_policy(self.account_for(c)["id"]) if c["platform"]=="x" and c["mode"]=="mock" and c["revision"]==row["channel_revision"] else None
         estimate=policy["identity_micros"]+policy["write_micros"] if policy and policy["enabled"] else None
-        return {**row,"x_sandbox_estimate":estimate,"x_sandbox_attempt":attempt,"review_digest":digest(row),"send_text":PREFIX+row["content"],"current_channel_revision":self.channel(row["channel_id"])["revision"],"qq_reply_preview":qq.reply(meta,PREFIX+row["content"]) if meta else None,"qq_expires_at":meta["expires_at"] if meta else None}
+        p=self.article_params(row["id"])
+        return {**row,"bilibili_params":p,"bilibili_submission":self.db.one("SELECT article_id,state,revision,note,created_at,updated_at FROM bilibili_submissions WHERE outbox_id=?",(row["id"],)),"review_digest":self.review_digest(row),"x_sandbox_estimate":estimate,"x_sandbox_attempt":attempt,"send_text":PREFIX+row["content"],"current_channel_revision":self.channel(row["channel_id"])["revision"],"qq_reply_preview":qq.reply(meta,PREFIX+row["content"]) if meta else None,"qq_expires_at":meta["expires_at"] if meta else None}
 
     def create(self,oid,cid,title,content,source_id):
         c=self.channel(cid)
@@ -483,7 +550,7 @@ class Channels:
     def review(self,oid,revision,decision,review_digest):
         with self.db.tx():
             r=self.outbox(oid)
-            if r["revision"]!=revision or r["status"] not in ("pending","approved","rejected") or review_digest!=digest(r):
+            if r["revision"]!=revision or r["status"] not in ("pending","approved","rejected") or review_digest!=self.review_digest(r):
                 raise Problem("REVISION_CONFLICT","草稿内容或审核版本已变化",409)
             if decision=="approve":
                 self.check()
@@ -496,6 +563,7 @@ class Channels:
                     if c["destination"]!="public":raise Problem("CHANNEL_SCOPE","X沙箱发布目标必须为public",409)
                 if c["platform"]=="bilibili" and len(r["content"].strip())<200:
                     raise Problem("INVALID_ARGUMENT","B站纯文本文章正文至少200字符")
+            if decision=="approve" and self.article_params(oid):self.article_payload(r,self.article_params(oid))
             until=stamp_after(10)
             meta=self.qq_source(r["source_id"])
             if meta:until=min(until,meta["expires_at"])
@@ -507,7 +575,7 @@ class Channels:
         c=self.live(r["channel_id"],True)
         if revision is not None and r["revision"]!=revision:
             raise Problem("REVISION_CONFLICT","草稿版本变化",409)
-        if c["revision"]!=r["channel_revision"] or r["approved_digest"]!=digest(r) or not r["approved_until"] or r["approved_until"]<=now():
+        if c["revision"]!=r["channel_revision"] or r["approved_digest"]!=self.review_digest(r) or not r["approved_until"] or r["approved_until"]<=now():
             raise Problem("APPROVAL_REQUIRED","授权已变化或过期",409)
         self.validate_source(c,r["source_id"],True)
         return c
@@ -573,6 +641,7 @@ class Channels:
             if r["status"]=="unknown" and decision in ("confirmed_sent","confirmed_failed"):
                 target=decision
             elif r["mode"]=="manual" and r["status"]=="approved" and decision=="manual_done":
+                if self.article_params(oid):raise Problem("INVALID_ARGUMENT","结构化文章须登记文章ID及人工提交状态",409)
                 c=self.validate_send(r,revision)
                 self.reserve(c,"manual",oid)
                 target="manual_done"

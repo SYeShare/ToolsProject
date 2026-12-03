@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from .storage import Store, uid, now
 
-SCHEMA=33
+SCHEMA=34
 from .file_assets import records,check_files,asset_path,verify,publish,inventory,MAX_TOTAL,MAX_OBJECTS,require_space
 from .file_backup import create_bundle,extract_bundle
 
@@ -23,6 +23,8 @@ def check(db):
     if db.execute("PRAGMA user_version").fetchone()[0]!=SCHEMA:
         raise RuntimeError("Backup schema does not match this release")
     records(db)
+    if db.execute("SELECT 1 FROM bilibili_article_params p JOIN outbox o ON o.id=p.outbox_id WHERE o.platform<>'bilibili' OR o.mode<>'manual' LIMIT 1").fetchone() or db.execute("SELECT 1 FROM bilibili_submissions s JOIN outbox o ON o.id=s.outbox_id JOIN channel_accounts a ON a.id=s.account_id WHERE o.status<>'manual_done' OR a.platform<>'bilibili' OR a.mode<>'manual' OR a.external_account_id<>o.account_id OR s.approved_digest<>o.approved_digest LIMIT 1").fetchone():
+        raise RuntimeError("Invalid Bilibili article submission reference")
     if db.execute("SELECT 1 FROM x_sandbox_policy p JOIN channel_accounts a ON a.id=p.account_id WHERE a.platform<>'x' OR a.mode<>'mock' LIMIT 1").fetchone() or db.execute("SELECT 1 FROM x_sandbox_attempts l JOIN channel_accounts a ON a.id=l.account_id JOIN channels c ON c.id=l.channel_id WHERE a.platform<>'x' OR a.mode<>'mock' OR a.owner_id<>c.owner_id LIMIT 1").fetchone():
         raise RuntimeError("Invalid X sandbox policy or attempt owner")
     if db.execute("""SELECT 1 FROM qq_sandbox_events q JOIN inbound_events e ON e.id=q.inbound_id JOIN channels c ON c.id=e.channel_id JOIN channel_accounts a ON a.id=q.account_id WHERE e.source<>'qq_sandbox' OR a.owner_id<>c.owner_id OR a.platform<>'qq' OR a.mode<>'mock' LIMIT 1""").fetchone() or db.execute("SELECT 1 FROM inbound_events e LEFT JOIN qq_sandbox_events q ON q.inbound_id=e.id WHERE e.source='qq_sandbox' AND q.inbound_id IS NULL LIMIT 1").fetchone():

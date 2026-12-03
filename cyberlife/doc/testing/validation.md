@@ -417,3 +417,6 @@ v0.8.0-alpha.2 / P8-qq-sandbox，schema32，dist-v32-qq-sandbox。渠道专项12
 
 ## v0.8.0-alpha.3 CL-801C X协议沙箱验证
 v0.8.0-alpha.3 / P8-x-sandbox，schema33，dist-v33-x-sandbox。渠道专项15/15通过（8aea8279-c07d-428b-b5f1-37f3bf791fd3，8.64秒）；后端209/209通过（0148b351-7138-4faa-aece-c9b7da95db99，131.75秒，既有AnyIO弃用警告1条）；TypeScript/Vite 1614模块构建通过（da927098-75e5-4485-a4f8-cc8d1ac51d90）；隔离Edge 315项检查通过（d335a783-5225-4b94-bc40-830b18835a8b，exit0，无未捕获异常），新增7项X账户、默认关闭、预算保存、读取预留、幂等及超限检查。截图frontend/logs/ui-smoke/x-sandbox-alpha3-1280x800.png。新增3项后端集成测试覆盖模拟身份/scope、读取及预留、未知发布、共享月预算、撤权及恢复。仅固定MockTransport，未连接真实平台或读取真实凭据；真实OAuth/PKCE、可信scope、实际费率与真实读写仍阻塞。未安装依赖、操作正式库或打包。旧v0.7.0/v0.7.1 RC1候选指纹保持。人工0/188。
+
+## v0.8.0-alpha.4 CL-801D B站结构化文章验证
+v0.8.0-alpha.4 / P8-bilibili-article，schema34，dist-v34-bilibili-article。渠道专项18/18通过（3e3728b7-74b5-495a-8322-3705a62ad0d0，10.92秒）；后端212/212通过（7e677837-cec0-40e2-ae90-8a194d7890d7，141.23秒，既有AnyIO弃用警告1条）；TypeScript/Vite 1614模块构建通过；隔离Edge 323项检查通过（cf6e6c6c-ccc7-46c3-9ba1-913c6f9fa069，exit0，无未捕获异常），新增8项B站账户、草稿、参数、审核及人工投稿状态。首轮浏览器群聊mention控件未就绪，补齐等待断言后全量复验通过。截图frontend/logs/ui-smoke/bilibili-article-alpha4-1280x800.png及bilibili-record-alpha4-1280x800.png。新增3项集成测试覆盖文章参数与摘要/批准复制、登记去重及额度、人工状态/恢复及输入边界。仅本地手工记录，真实ATC_BASE授权、官方签名、分类/状态查询及投稿未实现；无真实平台请求、凭据读取、依赖安装、正式库操作或打包。旧v0.7.0/v0.7.1候选包指纹保持。人工0/192。

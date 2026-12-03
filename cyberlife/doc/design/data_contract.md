@@ -230,3 +230,6 @@ qq_sandbox_events(inbound_id PK,account_id,message_id,event_type,event_at,expire
 
 ## v0.8.0-alpha.3 schema33
 x_sandbox_policy(account_id PK,enabled,fixture_identity,users_read,tweet_read,tweet_write,identity_micros,read_micros,write_micros,daily_micros,monthly_micros,revision)；仅X Mock账户，默认无策略/关闭/零费用及预算。x_sandbox_attempts(id,account_id,channel_id,op,reference_id,estimated_micros,state,created_at)，UNIQUE(channel_id,op,reference_id)，op=read|write，state=reserved|completed|failed|unknown；预留计入UTC日/月共享额度，失败或未知不退款。读来源x_sandbox，external_id=xsim:帖子ID，普通Mock不能使用保留前缀；读取成功的同渠道同版本ID幂等。写关联原Outbox ID，回执mock-x-，模拟策略变更撤销关联批准。恢复停用策略及账户/渠道，reserved转unknown，保留费用账本；schema32迁移备份保留。无真实OAuth令牌字段或真实费率。
+
+## v0.8.0-alpha.4 schema34
+bilibili_article_params(outbox_id PK,category,summary,tags,original,close_reply)，仅B站手工文章，纯文本模板5；保守本地长度及标签限制，分类为人工输入。bilibili_submissions(outbox_id PK,account_id,article_id,approved_digest,state,revision,note,created_at,updated_at)，UNIQUE(account_id,article_id)，状态submitted/reviewing/published/rejected，仅人工核实；登记时与原Outbox manual_done及账户写次数同事务提交，后续状态更新不扣次数、不外发。完整投稿参数纳入审核摘要，修改撤销批准；后端复核批准后提供复制文本/JSON。保留旧手工草稿兼容；恢复保留人工记录、关闭账户/渠道、撤销未使用批准。仅当前状态及最近说明，非逐次状态审计流水。

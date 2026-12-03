@@ -3,7 +3,7 @@ setlocal
 cd /d "%~dp0"
 title CyberLife
 if not exist ".venv\Scripts\python.exe" goto prepare
-if not exist "frontend\dist-v33-x-sandbox\index.html" goto prepare
+if not exist "frontend\dist-v34-bilibili-article\index.html" goto prepare
 ".venv\Scripts\python.exe" -m cyberlife --ui --open-browser
 set "RC=%ERRORLEVEL%"
 if not "%RC%"=="0" (

@@ -242,3 +242,6 @@ channel_model_policy(account_id PK,enabled,daily_calls,daily_tokens,monthly_toke
 
 ## v0.8.0-alpha.7 schema37
 channel_schedules(id PK,channel_id,title,topic,frequency,clock,offset_minutes,local_date,enabled,next_due_at,expires_at,guard_digest,updated_at,created_at,revision)，单次/每日固定UTC偏移，默认关闭；启用绑定账户、渠道、Mock策略、角色及模型revision，7天有效。channel_schedule_occurrences(job_id,scheduled_at PK组合,recorded_at,status,reason,outbox_id UNIQUE REFERENCES channel_draft_generations)，generated/skipped；生成、记录、推进同事务，确定性UUID5，跳过无草稿。UTC全局每日5次、每任务1次，复用账户Mock次数；最多20项任务含停用，最近50条历史展示，保留历史。恢复关闭并清除授权、保留草稿与历史，schema36迁移备份保留。
+
+## v0.8.0-alpha.8 schema38
+channel_redactions(event_id PK REFERENCES inbound_events,redacted_at)；逻辑脱敏清空content/actor_id，保留目标、事件标识及去重、预算记录。仅未被任何Outbox引用且早于UTC保留截止日的收件，最多100条，确认时重算签名候选。channel_audit(id INTEGER PK,channel_id,record_id,action,state,created_at)；事务触发器记录草稿创建/revision、B站投稿状态、渠道/账户revision及脱敏，不含正文或外部标识。渠道revision变化立即关闭关联定时任务并清除授权；恢复保留审计及脱敏标识，原权限停用机制维持。旧备份不修改，逻辑脱敏非物理擦除。

@@ -102,3 +102,5 @@ instance.lock
 /frontend/dist-v36-channel-models/
 
 /frontend/dist-v37-channel-schedules/
+
+/frontend/dist-v38-channel-governance/

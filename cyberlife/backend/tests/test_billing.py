@@ -125,7 +125,7 @@ def test_v11_migration_backup(tmp_path):
     target=tmp_path/"restored"/"data";target.mkdir(parents=True)
     shutil.copyfile(old,target/"cyberlife.sqlite3")
     store=Store(target)
-    assert store.one("PRAGMA user_version")["user_version"]==37
+    assert store.one("PRAGMA user_version")["user_version"]==38
     assert store.one("SELECT revision,urls_json FROM lan_settings")=={"revision":0,"urls_json":None}
     assert not store.all("PRAGMA foreign_key_check")
     store.close()

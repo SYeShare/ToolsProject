@@ -311,6 +311,13 @@ class ChannelModelGenerate(StrictModel):
     topic: str=Field(default="",max_length=500)
     approval_token: str | None=Field(default=None,pattern=r"^[0-9]{10}\.[0-9a-f]{64}$")
 
+class ChannelRedactionPreview(StrictModel):
+    retention_days: int=Field(ge=1,le=365,strict=True)
+
+class ChannelRedactionConfirm(ChannelRedactionPreview):
+    confirm: Literal[True]
+    approval_token: str=Field(pattern=r"^[0-9]{10}\.[0-9a-f]{64}$")
+
 class ChannelScheduleSave(StrictModel):
     channel_id: UUID
     expected_revision: int=Field(ge=0,strict=True)
@@ -740,7 +747,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/health")
     async def health(request:Request):
-        return {"version":__version__,"readiness":"ready","db_schema":37,"channel_scheduled_drafts":True,"channel_model_drafts":True,"channel_mock_drafts":True,"bilibili_article_workflow":True,"x_protocol_sandbox":True,"qq_protocol_sandbox":True,"channel_accounts":True,"local_file_assets":True,"image_resource_policy":True,"comfyui_image_generation":True,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
+        return {"version":__version__,"readiness":"ready","db_schema":38,"channel_governance":True,"channel_scheduled_drafts":True,"channel_model_drafts":True,"channel_mock_drafts":True,"bilibili_article_workflow":True,"x_protocol_sandbox":True,"qq_protocol_sandbox":True,"channel_accounts":True,"local_file_assets":True,"image_resource_policy":True,"comfyui_image_generation":True,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
 
     @app.get(prefix+"/session")
     async def session(request:Request):
@@ -897,6 +904,18 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     @app.post(prefix+"/channels/{cid}/model-draft-generate")
     async def channel_model_generate(cid:UUID,body:ChannelModelGenerate,request:Request,svc:Auth):
         return await request.app.state.channels.models.generate(str(cid),body)
+
+    @app.get(prefix+"/channels/{cid}/governance")
+    async def channel_governance(cid:UUID,request:Request,svc:Auth,kind:Literal["events","drafts","audit"]="audit",status:str=Query(default="",max_length=40),limit:int=Query(default=50,ge=1,le=100),offset:int=Query(default=0,ge=0,le=100000)):
+        return request.app.state.channels.governance.records(str(cid),kind,status,limit,offset)
+
+    @app.post(prefix+"/channels/{cid}/redaction-preview")
+    async def channel_redaction_preview(cid:UUID,body:ChannelRedactionPreview,request:Request,svc:Auth):
+        return request.app.state.channels.governance.preview(str(cid),body.retention_days)
+
+    @app.post(prefix+"/channels/{cid}/redact")
+    async def channel_redact(cid:UUID,body:ChannelRedactionConfirm,request:Request,svc:Auth):
+        return request.app.state.channels.governance.redact(str(cid),body)
 
     @app.get(prefix+"/channel-schedules")
     async def channel_schedule_list(request:Request,svc:Auth):

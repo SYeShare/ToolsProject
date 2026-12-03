@@ -85,6 +85,8 @@ class Channels:
         self.qq_simulation_key=secrets.token_bytes(32)
         from .channel_models import ChannelModels
         self.models=ChannelModels(self)
+        from .channel_governance import ChannelGovernance
+        self.governance=ChannelGovernance(self)
 
     def channel(self,cid):
         return require(self.db.one("SELECT * FROM channels WHERE id=? AND owner_id=?",(cid,OWNER)))
@@ -228,7 +230,7 @@ class Channels:
 
     def inbox(self,cid):
         self.channel(cid)
-        return {"items":self.db.all("SELECT e.*,q.event_type AS qq_event_type,q.message_id AS qq_message_id,q.event_at AS qq_event_at,q.expires_at AS qq_expires_at FROM inbound_events e LEFT JOIN qq_sandbox_events q ON q.inbound_id=e.id WHERE e.channel_id=? ORDER BY e.received_at DESC,e.id LIMIT 100",(cid,))}
+        return {"items":self.db.all("SELECT e.*,x.redacted_at,q.event_type AS qq_event_type,q.message_id AS qq_message_id,q.event_at AS qq_event_at,q.expires_at AS qq_expires_at FROM inbound_events e LEFT JOIN qq_sandbox_events q ON q.inbound_id=e.id LEFT JOIN channel_redactions x ON x.event_id=e.id WHERE e.channel_id=? ORDER BY e.received_at DESC,e.id LIMIT 100",(cid,))}
 
     def qq_sandbox(self,cid,body):
         self.check()
@@ -251,6 +253,7 @@ class Channels:
         with self.db.tx():
             existing=self.db.one("SELECT e.*,q.payload_digest FROM qq_sandbox_events q JOIN inbound_events e ON e.id=q.inbound_id WHERE q.account_id=? AND q.message_id=?",(a["id"],event["message_id"]))
             if existing:
+                self.reject_redacted(existing["id"])
                 if existing["channel_id"]!=cid or existing["channel_revision"]!=c["revision"] or existing["payload_digest"]!=event["payload_digest"]:
                     raise Problem("IDEMPOTENCY_CONFLICT","账号内消息ID已使用或事件内容变化",409)
                 return {"id":existing["id"],"duplicate":True,"simulation":True,"expires_at":event["expires_at"]}
@@ -260,6 +263,10 @@ class Channels:
             self.db.execute("INSERT INTO inbound_events VALUES(?,?,?,?,?,?,?,?,?)",(mid,cid,ext,event["actor"],event["destination"],event["content"],"qq_sandbox",now(),c["revision"]))
             self.db.execute("INSERT INTO qq_sandbox_events VALUES(?,?,?,?,?,?,?)",(mid,a["id"],event["message_id"],event["event_type"],event["event_at"],event["expires_at"],event["payload_digest"]))
         return {"id":mid,"duplicate":False,"simulation":True,"expires_at":event["expires_at"]}
+
+    def reject_redacted(self,eid):
+        if self.db.one("SELECT event_id FROM channel_redactions WHERE event_id=?",(eid,)):
+            raise Problem("SOURCE_REDACTED","收件已脱敏，不允许恢复正文或再次生成回复",409)
 
     def qq_source(self,source_id):
         if not source_id:return None
@@ -274,6 +281,7 @@ class Channels:
         with self.db.tx():
             old=self.db.one("SELECT * FROM inbound_events WHERE channel_id=? AND external_id=?",(cid,event_id))
             if old:
+                self.reject_redacted(old["id"])
                 if old["channel_revision"]!=c["revision"] or old["actor_id"]!=actor or old["destination"]!=destination or old["content"]!=text or old["source"]!=source:
                     raise Problem("IDEMPOTENCY_CONFLICT","重复事件正文不同",409)
                 return old
@@ -366,6 +374,7 @@ class Channels:
         with self.db.tx():
             old=self.db.one("SELECT * FROM inbound_events WHERE channel_id=? AND external_id=?",(cid,ext))
             if old:
+                self.reject_redacted(old["id"])
                 if old["source"]!="x_sandbox" or old["channel_revision"]!=revision:raise Problem("REVISION_CONFLICT","旧来源绑定变化",409)
                 return old
             attempt,p=self.sandbox_reserve(c,"read",post_id)
@@ -395,6 +404,7 @@ class Channels:
             raise Problem("REVISION_CONFLICT","X渠道配置已变化",409)
         old=self.db.one("SELECT * FROM inbound_events WHERE channel_id=? AND external_id=?",(cid,post_id))
         if old:
+            self.reject_redacted(old["id"])
             if old["channel_revision"]!=revision:
                 raise Problem("REVISION_CONFLICT","旧来源绑定已变化，请创建新渠道",409)
             return old
@@ -422,6 +432,7 @@ class Channels:
         if not source_id:
             return
         source=require(self.db.one("SELECT * FROM inbound_events WHERE id=? AND channel_id=?",(source_id,c["id"])))
+        self.reject_redacted(source["id"])
         if source["channel_revision"]!=c["revision"] or source["destination"]!=c["destination"]:
             raise Problem("REVISION_CONFLICT","来源绑定已变化",409)
         meta=self.qq_source(source_id)

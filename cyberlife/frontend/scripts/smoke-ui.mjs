@@ -16,7 +16,7 @@ const edge=process.env.CYBERLIFE_EDGE || [
   join(process.env.ProgramFiles||'C:/Program Files','Microsoft/Edge/Application/msedge.exe')
 ].find(existsSync)
 assert(edge&&existsSync(edge),'Microsoft Edge executable not found')
-assert(existsSync(join(root,'dist-v37-channel-schedules/index.html')),'Run npm run build first')
+assert(existsSync(join(root,'dist-v38-channel-governance/index.html')),'Run npm run build first')
 const profile=await mkdtemp(join(tmpdir(),'cyberlife-ui-'))
 const testHome=local?await mkdtemp(join(tmpdir(),'cyberlife-backend-')):null
 const evidence=join(root,'logs','ui-smoke')
@@ -101,7 +101,7 @@ try{
   await screenshot('desktop-1280x800.png')
   const buildStamp=await evaluate('document.querySelector(".version-date time")?.dateTime')
   assert(buildStamp&&Number.isFinite(Date.parse(buildStamp)))
-  await check('document.querySelector(".version-number")?.textContent==="CyberLife v0.8.0-alpha.7"&&document.querySelector(".version-date")?.textContent.includes("构建时间")','sidebar build version and time')
+  await check('document.querySelector(".version-number")?.textContent==="CyberLife v0.8.0-alpha.8"&&document.querySelector(".version-date")?.textContent.includes("构建时间")','sidebar build version and time')
   await evaluate('(()=>{const e=document.querySelector(".turn-setting select");e.value="1";e.dispatchEvent(new Event("change",{bubbles:true}));return true})()')
   await click('document.querySelector(".mention-button")')
   await click('Array.from(document.querySelectorAll(".mention-menu button")).find(e=>e.textContent==="晚星")')
@@ -754,6 +754,24 @@ try{
     await screenshot('channel-schedules-alpha7-1280x800.png')
     await click(button('停用定时草稿'))
     await check('document.querySelector(".channel-schedule-job")?.textContent.includes("已停用")&&document.querySelector(".channel-schedules")?.textContent.includes("最近执行记录（0）")&&!'+button('停用定时草稿'),'scheduled draft disabled without execution')
+    await click(button('渠道治理'))
+    await check('document.querySelector(".channel-governance")?.textContent.includes("迁移前操作不补造审计")&&document.querySelector("[aria-label=收件保留天数]")?.value==="30"','governance default privacy controls')
+    await click(button('查询元数据'))
+    await check('document.querySelector(".governance-records")?.textContent.includes("article_status")&&!!'+button('导出当前页JSON')+'&&!'+button('导出当前页JSON')+'?.disabled','governance article history query')
+    await evaluate('(()=>{window.__govURL=URL.createObjectURL;window.__govClick=HTMLAnchorElement.prototype.click;URL.createObjectURL=b=>{b.text().then(t=>window.__govExport=JSON.parse(t));return "blob:governance-fixture"};HTMLAnchorElement.prototype.click=function(){if(this.download.startsWith("channel-metadata-"))return;return window.__govClick.call(this)};window.confirm=()=>true;return true})()')
+    await click(button('导出当前页JSON'))
+    await check('window.__govExport?.metadata_only===true&&window.__govExport.items.every(x=>Object.keys(x).sort().join(",")==="action,created_at,entry_id,record_id,state")','governance metadata export excludes content')
+    await evaluate('(()=>{URL.createObjectURL=window.__govURL;HTMLAnchorElement.prototype.click=window.__govClick;return true})()')
+    await evaluate('(()=>{const e=document.querySelector("[aria-label=治理记录类型]");e.value="events";e.dispatchEvent(new Event("change",{bubbles:true}));return true})()')
+    await click(button('查询元数据'))
+    await check('document.querySelector(".channel-governance")?.textContent.includes("本页 0 条")&&!'+button('查询元数据')+'?.disabled','governance record filter')
+    await click(button('预览收件脱敏'))
+    await check('document.querySelector(".redaction-preview")?.textContent.includes("候选 0 条")&&'+button('确认脱敏')+'?.disabled','governance empty redaction plan blocks confirmation')
+    await screenshot('channel-governance-alpha8-1280x800.png')
+    await click(button('取消预览'))
+    await check('!document.querySelector(".redaction-preview")','governance cancellation does not redact')
+    await click(button('关闭治理'))
+
 
 
 

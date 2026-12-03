@@ -72,7 +72,7 @@ class Store:
                           (MOCK,OWNER,"本地 Mock","mock","mock-v1",32768,0.7,2048,1,1))
                 c.execute("PRAGMA user_version=1")
             version = 1
-        elif version not in (1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
+        elif version not in (1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
             raise RuntimeError("Unsupported or changed database schema; migration required")
         migration = """CREATE TABLE model_profiles_v2(id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES owners(id), label TEXT NOT NULL, provider TEXT NOT NULL CHECK(provider IN ('mock','openai_compatible')), model_name TEXT NOT NULL, context_tokens INTEGER NOT NULL, temperature REAL NOT NULL, max_output_tokens INTEGER NOT NULL, enabled INTEGER NOT NULL, revision INTEGER NOT NULL, base_url TEXT NOT NULL DEFAULT '', secret_ref TEXT NOT NULL DEFAULT '')"""
         checksum2 = hashlib.sha256(migration.encode()).hexdigest()
@@ -684,17 +684,43 @@ class Store:
             "CREATE INDEX channel_schedule_history ON channel_schedule_occurrences(recorded_at)"
         )
         checksum37=hashlib.sha256(";".join(migration37).encode()).hexdigest()
-        if version==37:
+        if version>=37:
             if self.one("SELECT checksum FROM schema_migrations WHERE version=37") != {"checksum":checksum37}:
                 raise RuntimeError("Unsupported schema v37 checksum")
+        else:
+            self.backup(36)
+            with self.tx():
+                for sql in migration37:c.execute(sql)
+                if c.execute("PRAGMA foreign_key_check").fetchone():
+                    raise RuntimeError("Migration foreign key check failed")
+                c.execute("INSERT INTO schema_migrations VALUES(37,?,?)",(now(),checksum37))
+                c.execute("PRAGMA user_version=37")
+        migration38=(
+            "CREATE TABLE channel_redactions(event_id TEXT PRIMARY KEY REFERENCES inbound_events(id),redacted_at TEXT NOT NULL)",
+            "CREATE TABLE channel_audit(id INTEGER PRIMARY KEY,channel_id TEXT NOT NULL REFERENCES channels(id),record_id TEXT NOT NULL,action TEXT NOT NULL,state TEXT NOT NULL,created_at TEXT NOT NULL)",
+            "CREATE INDEX channel_audit_channel ON channel_audit(channel_id,created_at,id)",
+            "CREATE INDEX inbound_channel_time ON inbound_events(channel_id,received_at,id)",
+            "CREATE INDEX outbox_source ON outbox(source_id)",
+            "CREATE TRIGGER channel_audit_draft_create AFTER INSERT ON outbox BEGIN INSERT INTO channel_audit(channel_id,record_id,action,state,created_at) VALUES(NEW.channel_id,NEW.id,'draft_created',NEW.status,NEW.created_at); END",
+            "CREATE TRIGGER channel_audit_draft_change AFTER UPDATE ON outbox WHEN OLD.revision<>NEW.revision BEGIN INSERT INTO channel_audit(channel_id,record_id,action,state,created_at) VALUES(NEW.channel_id,NEW.id,'draft_changed',NEW.status,NEW.updated_at); END",
+            "CREATE TRIGGER channel_audit_article_create AFTER INSERT ON bilibili_submissions BEGIN INSERT INTO channel_audit(channel_id,record_id,action,state,created_at) SELECT channel_id,NEW.outbox_id,'article_status',NEW.state,NEW.updated_at FROM outbox WHERE id=NEW.outbox_id; END",
+            "CREATE TRIGGER channel_audit_article_change AFTER UPDATE ON bilibili_submissions WHEN OLD.state<>NEW.state BEGIN INSERT INTO channel_audit(channel_id,record_id,action,state,created_at) SELECT channel_id,NEW.outbox_id,'article_status',NEW.state,NEW.updated_at FROM outbox WHERE id=NEW.outbox_id; END",
+            "CREATE TRIGGER channel_audit_config AFTER UPDATE ON channels WHEN OLD.revision<>NEW.revision BEGIN INSERT INTO channel_audit(channel_id,record_id,action,state,created_at) VALUES(NEW.id,NEW.id,'channel_changed',CASE WHEN NEW.enabled=1 THEN 'enabled' ELSE 'disabled' END,NEW.updated_at); UPDATE channel_schedules SET enabled=0,next_due_at=NULL,expires_at=NULL,guard_digest=NULL,revision=revision+1,updated_at=NEW.updated_at WHERE channel_id=NEW.id AND enabled=1; END",
+            "CREATE TRIGGER channel_audit_account AFTER UPDATE ON channel_accounts WHEN OLD.revision<>NEW.revision BEGIN INSERT INTO channel_audit(channel_id,record_id,action,state,created_at) SELECT id,NEW.id,'account_changed',CASE WHEN NEW.enabled=0 THEN 'disabled' WHEN NEW.allow_write=0 THEN 'write_disabled' ELSE 'enabled' END,strftime('%Y-%m-%dT%H:%M:%f+00:00','now') FROM channels WHERE owner_id=NEW.owner_id AND platform=NEW.platform AND mode=NEW.mode AND account_id=NEW.external_account_id; END",
+            "CREATE TRIGGER channel_audit_redact AFTER INSERT ON channel_redactions BEGIN INSERT INTO channel_audit(channel_id,record_id,action,state,created_at) SELECT channel_id,NEW.event_id,'event_redacted','redacted',NEW.redacted_at FROM inbound_events WHERE id=NEW.event_id; END"
+        )
+        checksum38=hashlib.sha256(";".join(migration38).encode()).hexdigest()
+        if version==38:
+            if self.one("SELECT checksum FROM schema_migrations WHERE version=38") != {"checksum":checksum38}:
+                raise RuntimeError("Unsupported schema v38 checksum")
             return
-        self.backup(36)
+        self.backup(37)
         with self.tx():
-            for sql in migration37:c.execute(sql)
+            for sql in migration38:c.execute(sql)
             if c.execute("PRAGMA foreign_key_check").fetchone():
                 raise RuntimeError("Migration foreign key check failed")
-            c.execute("INSERT INTO schema_migrations VALUES(37,?,?)",(now(),checksum37))
-            c.execute("PRAGMA user_version=37")
+            c.execute("INSERT INTO schema_migrations VALUES(38,?,?)",(now(),checksum38))
+            c.execute("PRAGMA user_version=38")
 
     def migrate_v6(self,migration6,checksum6):
         c=self.conn

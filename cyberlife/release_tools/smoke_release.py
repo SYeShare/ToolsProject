@@ -72,7 +72,7 @@ def main(archive):
                     raise RuntimeError("Packaged server exited")
                 try:
                     health=request("/api/v1/health")
-                    if health["version"]=="0.8.0-alpha.7" and health["db_schema"]==37:
+                    if health["version"]=="0.8.0-alpha.8" and health["db_schema"]==38:
                         token=request("/api/v1/session")["token"]
                         return
                 except (OSError,ValueError,KeyError):

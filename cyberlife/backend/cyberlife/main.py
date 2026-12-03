@@ -283,6 +283,21 @@ class XLookup(StrictModel):
     expected_revision: int=Field(ge=1)
     confirm: Literal[True]
 
+class ChannelDraftPolicy(StrictModel):
+    expected_revision: int=Field(ge=0,strict=True)
+    expected_account_revision: int=Field(ge=1,strict=True)
+    confirm: Literal[True]
+    enabled: bool=Field(strict=True)
+    daily_limit: int=Field(ge=0,le=20,strict=True)
+
+class ChannelDraftGenerate(StrictModel):
+    id: UUID
+    expected_revision: int=Field(ge=1,strict=True)
+    expected_policy_revision: int=Field(ge=1,strict=True)
+    confirm: Literal[True]
+    source_id: UUID | None=None
+    topic: str=Field(default="",max_length=500)
+
 class OutboxCreate(StrictModel):
     id: UUID
     channel_id: UUID
@@ -689,7 +704,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/health")
     async def health(request:Request):
-        return {"version":__version__,"readiness":"ready","db_schema":34,"bilibili_article_workflow":True,"x_protocol_sandbox":True,"qq_protocol_sandbox":True,"channel_accounts":True,"local_file_assets":True,"image_resource_policy":True,"comfyui_image_generation":True,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
+        return {"version":__version__,"readiness":"ready","db_schema":35,"channel_mock_drafts":True,"bilibili_article_workflow":True,"x_protocol_sandbox":True,"qq_protocol_sandbox":True,"channel_accounts":True,"local_file_assets":True,"image_resource_policy":True,"comfyui_image_generation":True,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
 
     @app.get(prefix+"/session")
     async def session(request:Request):
@@ -826,6 +841,14 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     @app.post(prefix+"/channels/{cid}/read-x")
     async def read_x(cid:UUID,body:XLookup,request:Request,svc:Auth):
         return await request.app.state.channels.read_x(str(cid),body.post_id,body.expected_revision)
+
+    @app.patch(prefix+"/channel-accounts/{aid}/draft-policy")
+    async def channel_draft_policy(aid:UUID,body:ChannelDraftPolicy,request:Request,svc:Auth):
+        return request.app.state.channels.save_draft_policy(str(aid),body)
+
+    @app.post(prefix+"/channels/{cid}/generate-draft")
+    async def channel_generate_draft(cid:UUID,body:ChannelDraftGenerate,request:Request,svc:Auth):
+        return request.app.state.channels.generate_draft(str(cid),body)
 
     @app.get(prefix+"/outbox")
     async def outbox(request:Request,svc:Auth):

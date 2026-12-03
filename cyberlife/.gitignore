@@ -96,3 +96,5 @@ instance.lock
 /frontend/dist-v33-x-sandbox/
 
 /frontend/dist-v34-bilibili-article/
+
+/frontend/dist-v35-channel-drafts/

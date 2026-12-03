@@ -420,3 +420,6 @@ v0.8.0-alpha.3 / P8-x-sandbox，schema33，dist-v33-x-sandbox。渠道专项15/1
 
 ## v0.8.0-alpha.4 CL-801D B站结构化文章验证
 v0.8.0-alpha.4 / P8-bilibili-article，schema34，dist-v34-bilibili-article。渠道专项18/18通过（3e3728b7-74b5-495a-8322-3705a62ad0d0，10.92秒）；后端212/212通过（7e677837-cec0-40e2-ae90-8a194d7890d7，141.23秒，既有AnyIO弃用警告1条）；TypeScript/Vite 1614模块构建通过；隔离Edge 323项检查通过（cf6e6c6c-ccc7-46c3-9ba1-913c6f9fa069，exit0，无未捕获异常），新增8项B站账户、草稿、参数、审核及人工投稿状态。首轮浏览器群聊mention控件未就绪，补齐等待断言后全量复验通过。截图frontend/logs/ui-smoke/bilibili-article-alpha4-1280x800.png及bilibili-record-alpha4-1280x800.png。新增3项集成测试覆盖文章参数与摘要/批准复制、登记去重及额度、人工状态/恢复及输入边界。仅本地手工记录，真实ATC_BASE授权、官方签名、分类/状态查询及投稿未实现；无真实平台请求、凭据读取、依赖安装、正式库操作或打包。旧v0.7.0/v0.7.1候选包指纹保持。人工0/192。
+
+## v0.8.0-alpha.5 CL-801E 角色渠道Mock草稿验证
+v0.8.0-alpha.5 / P8-channel-drafts，schema35，dist-v35-channel-drafts。渠道专项21/21通过（d5d43a02-212c-4f2b-86c6-71edd2b17f9e，12.43秒）；后端215/215通过（4be3a775-adfa-4921-a7ea-06b153a00806，139.47秒，既有AnyIO弃用警告1条）；TypeScript/Vite 1614模块构建通过；隔离Edge 329项检查通过（bfd764d1-6c27-45a8-b225-f63ca6ae570c，exit0，无未捕获异常），新增6项默认关闭、策略配置、角色绑定、生成入口、额度及待审核状态。首轮浏览器新增生成测试超时，调整明确选择群聊Mock角色夹具并保留错误诊断后复验通过。截图frontend/logs/ui-smoke/channel-drafts-alpha5-1280x800.png。新增3项后端集成测试覆盖QQ来源隔离/幂等/共享次数、X策略撤销/恢复、B站主题/模型版本/暂停。确定性离线模板不是实际AI推理；真实模型隔离授权、token/金额预算及定时生成仍待。未真实调用、安装依赖、操作正式库或打包。旧v0.7.0/v0.7.1候选包指纹保持。人工0/196。

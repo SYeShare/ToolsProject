@@ -233,3 +233,6 @@ x_sandbox_policy(account_id PK,enabled,fixture_identity,users_read,tweet_read,tw
 
 ## v0.8.0-alpha.4 schema34
 bilibili_article_params(outbox_id PK,category,summary,tags,original,close_reply)，仅B站手工文章，纯文本模板5；保守本地长度及标签限制，分类为人工输入。bilibili_submissions(outbox_id PK,account_id,article_id,approved_digest,state,revision,note,created_at,updated_at)，UNIQUE(account_id,article_id)，状态submitted/reviewing/published/rejected，仅人工核实；登记时与原Outbox manual_done及账户写次数同事务提交，后续状态更新不扣次数、不外发。完整投稿参数纳入审核摘要，修改撤销批准；后端复核批准后提供复制文本/JSON。保留旧手工草稿兼容；恢复保留人工记录、关闭账户/渠道、撤销未使用批准。仅当前状态及最近说明，非逐次状态审计流水。
+
+## v0.8.0-alpha.5 schema35
+channel_draft_policy(account_id PK,enabled,daily_limit,revision)，默认无策略/关闭/0，账户共享UTC日次数0–20。channel_draft_generations(outbox_id PK,account_id,character_id,character_revision,model_id,model_revision,policy_revision,input_digest,created_at)，与Outbox pending草稿同事务保存，按请求UUID和摘要幂等。仅确定性Mock模板，不使用真实模型、私聊、记忆、工具、附件。记录角色和模型版本，旧生成策略或版本不匹配禁止批准/复制/发送。策略修改撤销关联生成草稿的批准，恢复停用策略及账户渠道并保留历史账本，不重放。

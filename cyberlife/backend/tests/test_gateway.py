@@ -143,7 +143,7 @@ def test_v1_backup_and_migrate(tmp_path):
         db.commit()
     upgraded=Store(target)
     assert upgraded.one("SELECT name FROM characters WHERE id='old-role'")=={"name":"历史角色"}
-    assert upgraded.one("PRAGMA user_version")["user_version"]==34
+    assert upgraded.one("PRAGMA user_version")["user_version"]==35
     assert not upgraded.all("PRAGMA foreign_key_check")
     upgraded.close()
     with closing(sqlite3.connect(next((target.parent/"backups").glob("schema-v1-*.sqlite3")))) as db:

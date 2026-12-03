@@ -16,7 +16,7 @@ const edge=process.env.CYBERLIFE_EDGE || [
   join(process.env.ProgramFiles||'C:/Program Files','Microsoft/Edge/Application/msedge.exe')
 ].find(existsSync)
 assert(edge&&existsSync(edge),'Microsoft Edge executable not found')
-assert(existsSync(join(root,'dist-v34-bilibili-article/index.html')),'Run npm run build first')
+assert(existsSync(join(root,'dist-v35-channel-drafts/index.html')),'Run npm run build first')
 const profile=await mkdtemp(join(tmpdir(),'cyberlife-ui-'))
 const testHome=local?await mkdtemp(join(tmpdir(),'cyberlife-backend-')):null
 const evidence=join(root,'logs','ui-smoke')
@@ -101,7 +101,7 @@ try{
   await screenshot('desktop-1280x800.png')
   const buildStamp=await evaluate('document.querySelector(".version-date time")?.dateTime')
   assert(buildStamp&&Number.isFinite(Date.parse(buildStamp)))
-  await check('document.querySelector(".version-number")?.textContent==="CyberLife v0.8.0-alpha.4"&&document.querySelector(".version-date")?.textContent.includes("构建时间")','sidebar build version and time')
+  await check('document.querySelector(".version-number")?.textContent==="CyberLife v0.8.0-alpha.5"&&document.querySelector(".version-date")?.textContent.includes("构建时间")','sidebar build version and time')
   await evaluate('(()=>{const e=document.querySelector(".turn-setting select");e.value="1";e.dispatchEvent(new Event("change",{bubbles:true}));return true})()')
   await click('document.querySelector(".mention-button")')
   await click('Array.from(document.querySelectorAll(".mention-menu button")).find(e=>e.textContent==="晚星")')
@@ -690,6 +690,30 @@ try{
     await click(button('保存投稿记录'))
     await check('document.querySelector(".bilibili-record")?.textContent.includes("人工确认已发布")&&!'+button('更新投稿状态'),'Bilibili terminal manual publication state')
     await screenshot('bilibili-record-alpha4-1280x800.png')
+    await click(button('渠道'))
+    await check('!!Array.from(document.querySelectorAll(".channel-accounts article")).find(e=>e.textContent.includes("B站 · mock-bot"))?.textContent.includes("Mock草稿 今日 0/0")','channel draft generation disabled by default')
+    await click('Array.from(document.querySelectorAll(".channel-accounts article")).find(e=>e.textContent.includes("B站 · mock-bot")).querySelector("button:nth-of-type(2)")')
+    await click('document.querySelector("[aria-label=Mock草稿启用]")')
+    await evaluate('(()=>{const e=document.querySelector("[aria-label=每日草稿生成次数]");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(e,"1");e.dispatchEvent(new Event("input",{bubbles:true}));return true})()')
+    await evaluate('window.confirm=()=>true')
+    await click(button('保存草稿生成策略'))
+    await check('Array.from(document.querySelectorAll(".channel-accounts article")).find(e=>e.textContent.includes("B站 · mock-bot"))?.textContent.includes("Mock草稿 今日 0/1")&&!document.querySelector(".modal")','channel draft generation policy saved')
+    await click('Array.from(document.querySelectorAll(".channel-card")).find(e=>e.textContent.includes("B站 · 手工草稿")).querySelector(".role-actions button:nth-child(4)")')
+    await evaluate('(()=>{const e=document.querySelector("[aria-label=渠道绑定角色]");e.value=Array.from(e.options).find(o=>o.textContent==="群聊角色A").value;e.dispatchEvent(new Event("change",{bubbles:true}));return true})()')
+    await click(button('保存角色绑定'))
+    await check('Array.from(document.querySelectorAll(".channel-card")).find(e=>e.textContent.includes("B站 · 手工草稿"))?.textContent.includes("角色绑定：")&&!Array.from(document.querySelectorAll(".channel-card")).find(e=>e.textContent.includes("B站 · 手工草稿"))?.textContent.includes("未绑定（仅手工）")&&!document.querySelector(".modal")','channel draft role bound')
+    await click('Array.from(document.querySelectorAll(".channel-card")).find(e=>e.textContent.includes("B站 · 手工草稿")).querySelector(".role-actions button:first-child")')
+    await check('!!'+button('生成Mock内容草稿')+'&&!'+button('生成Mock内容草稿')+'?.disabled','channel draft generation ready')
+    await click(button('生成Mock内容草稿'))
+    await evaluate('(()=>{const e=document.querySelector("[aria-label=Mock草稿主题]");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(e,"隔离生成主题");e.dispatchEvent(new Event("input",{bubbles:true}));return true})()')
+    await click(button('确认生成Mock草稿'))
+    try{
+    await check('document.querySelector("[role=status]")?.textContent.includes("本地Mock草稿已生成")&&Array.from(document.querySelectorAll(".channel-accounts article")).find(e=>e.textContent.includes("B站 · mock-bot"))?.textContent.includes("Mock草稿 今日 1/1")&&!'+button('打开审核中心')+'?.disabled','channel draft generated with independent quota')
+    }catch(e){console.error("Mock draft fixture result",await evaluate('Array.from(document.querySelectorAll(".modal .chat-error,.channel-page [role=alert],.channel-page [role=status]")).map(x=>x.textContent)'));throw e}
+    await click(button('打开审核中心'))
+    await check('Array.from(document.querySelectorAll(".outbox-card")).some(e=>e.textContent.includes("隔离生成主题")&&e.textContent.includes("本地Mock生成")&&e.textContent.includes("待审核"))','generated draft remains pending')
+    await screenshot('channel-drafts-alpha5-1280x800.png')
+
 
 
 

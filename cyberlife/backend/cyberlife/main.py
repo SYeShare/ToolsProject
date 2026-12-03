@@ -18,6 +18,7 @@ from .storage import Store, OWNER, TERMINAL, uid, encode, now
 from .service import ChatService, Problem
 from .scheduler import Scheduler
 from .channels import Channels
+from .channel_schedules import ChannelSchedules
 from .media import Media
 from .stt import STT, MAX_BYTES
 from .tts import TTS
@@ -309,6 +310,19 @@ class ChannelModelGenerate(StrictModel):
     source_id: UUID | None=None
     topic: str=Field(default="",max_length=500)
     approval_token: str | None=Field(default=None,pattern=r"^[0-9]{10}\.[0-9a-f]{64}$")
+
+class ChannelScheduleSave(StrictModel):
+    channel_id: UUID
+    expected_revision: int=Field(ge=0,strict=True)
+    expected_channel_revision: int=Field(ge=1,strict=True)
+    confirm: Literal[True]
+    title: str=Field(min_length=1,max_length=80)
+    topic: str=Field(min_length=1,max_length=500)
+    frequency: Literal["once","daily"]="daily"
+    clock: str=Field(pattern="^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
+    offset_minutes: int=Field(ge=-720,le=840,strict=True)
+    local_date: date | None=None
+    enabled: bool=Field(default=False,strict=True)
 
 class ChannelDraftGenerate(StrictModel):
     id: UUID
@@ -639,6 +653,8 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
                 app.state.tts_active=False
                 app.state.scheduler=Scheduler(app.state.chat,scheduler_clock)
                 app.state.channels=Channels(app.state.chat,channel_adapter)
+                app.state.channel_schedules=ChannelSchedules(app.state.channels,app.state.scheduler.clock)
+                app.state.scheduler.channel_schedules=app.state.channel_schedules
                 app.state.token=secrets.token_urlsafe(32)
                 app.state.settings=cfg
                 app.state.instance_key=secrets.token_bytes(32) if stop_callback else None
@@ -724,7 +740,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/health")
     async def health(request:Request):
-        return {"version":__version__,"readiness":"ready","db_schema":36,"channel_model_drafts":True,"channel_mock_drafts":True,"bilibili_article_workflow":True,"x_protocol_sandbox":True,"qq_protocol_sandbox":True,"channel_accounts":True,"local_file_assets":True,"image_resource_policy":True,"comfyui_image_generation":True,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
+        return {"version":__version__,"readiness":"ready","db_schema":37,"channel_scheduled_drafts":True,"channel_model_drafts":True,"channel_mock_drafts":True,"bilibili_article_workflow":True,"x_protocol_sandbox":True,"qq_protocol_sandbox":True,"channel_accounts":True,"local_file_assets":True,"image_resource_policy":True,"comfyui_image_generation":True,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
 
     @app.get(prefix+"/session")
     async def session(request:Request):
@@ -881,6 +897,14 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     @app.post(prefix+"/channels/{cid}/model-draft-generate")
     async def channel_model_generate(cid:UUID,body:ChannelModelGenerate,request:Request,svc:Auth):
         return await request.app.state.channels.models.generate(str(cid),body)
+
+    @app.get(prefix+"/channel-schedules")
+    async def channel_schedule_list(request:Request,svc:Auth):
+        return request.app.state.channel_schedules.list()
+
+    @app.put(prefix+"/channel-schedules/{jid}")
+    async def channel_schedule_save(jid:UUID,body:ChannelScheduleSave,request:Request,svc:Auth):
+        return request.app.state.channel_schedules.save(str(jid),body)
 
     @app.get(prefix+"/outbox")
     async def outbox(request:Request,svc:Auth):

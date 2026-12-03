@@ -426,3 +426,6 @@ v0.8.0-alpha.5 / P8-channel-drafts，schema35，dist-v35-channel-drafts。渠道
 
 ## v0.8.0-alpha.6 CL-801E 独立模型草稿验证
 v0.8.0-alpha.6 / P8-channel-models，schema36，dist-v36-channel-models。模型草稿/Mock草稿/计费专项11/11通过（b29fc1c0-9b6f-40c0-8971-a59b9493771e，7.27秒）；后端218/218通过（62b1c8bc-801e-4642-95c7-2483bcf3b00b，143.46秒，既有AnyIO弃用警告1条）；TypeScript/Vite 1614模块构建通过；隔离Edge 335项检查通过（6d7c1d98-5f23-491f-be02-33c4310a7ddb，exit0，无未捕获异常），新增6项模型策略默认关闭、配置、预览及取消保护；截图frontend/logs/ui-smoke/channel-model-preview-alpha6-1280x800.png。新增3项后端集成测试覆盖实际网关隔离请求/预览一致性/幂等、未知预留及全局金额预算、价格版本及恢复。首轮后端测试因币种类型定义顺序导入失败，修复后专项与全量复验通过。仅MockTransport及浏览器取消确认，无真实供应商调用；费用估算不代表账单，渠道只支持公网HTTPS兼容模型，普通聊天报表维持原维度，真实供应商、LAN及定时生成仍待。无依赖安装、正式库操作或打包，历史候选包指纹保持。人工0/200。
+
+## v0.8.0-alpha.7 CL-801E 定时Mock主题草稿验证
+v0.8.0-alpha.7 / P8-channel-schedules，schema37，dist-v37-channel-schedules。定时/Mock草稿/原调度专项11/11通过（dcd55e5d-d296-44ee-b558-62c7c6b1e6c1，9.65秒），之后补充全局上限及B站/停用集成测试；最终后端222/222通过（803dd529-d1c5-4aa4-91b2-e6f4f105495a，158.01秒，既有AnyIO弃用警告1条）；TypeScript/Vite 1614模块构建通过；隔离Edge 341项检查通过（6d51d569-771d-413c-8987-f42240eec451，exit0，无未捕获异常），新增6项任务空态、默认停用、保存、取消授权、启用及停用。截图frontend/logs/ui-smoke/channel-schedules-alpha7-1280x800.png。新增4项后端集成测试覆盖单次幂等/重启、暂停错过/过期、策略撤权/账户额度/恢复及全局上限/B站/停用。实际到期由注入时钟验证；仅本地Mock主题，不调用真实模型或平台，不启动正式服务，不安装依赖、不操作正式库、不打包。固定UTC偏移，退出后不运行，最近50条记录需刷新，跳过原因显示机器码。历史v0.7.0/v0.7.1候选指纹保持。人工0/204。

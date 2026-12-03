@@ -541,47 +541,50 @@ class Channels:
             raise Problem("REVISION_CONFLICT","生成授权或角色模型版本已变化，请新建草稿",409)
 
     def generate_draft(self,cid,body):
+        with self.db.tx():
+            return self._generate_draft(cid,body)
+
+    def _generate_draft(self,cid,body):
         oid=str(body.id)
         source_id=str(body.source_id) if body.source_id else None
         topic=body.topic.strip()
         request_hash=hashlib.sha256(encode([cid,body.expected_revision,body.expected_policy_revision,source_id,topic]).encode()).hexdigest()
-        with self.db.tx():
-            c=self.channel(cid)
-            a,p,role,m=self.generation_guard(c)
-            if c["revision"]!=body.expected_revision or p["revision"]!=body.expected_policy_revision:
-                raise Problem("REVISION_CONFLICT","渠道或生成策略已变化",409)
-            old=self.db.one("SELECT * FROM channel_draft_generations WHERE outbox_id=?",(oid,))
-            if old:
-                if old["input_digest"]!=request_hash:raise Problem("IDEMPOTENCY_CONFLICT","生成ID已使用",409)
-                row=self.outbox(oid)
-                self.generation_current(c,row)
-                return self.view(row)
-            if self.db.one("SELECT id FROM outbox WHERE id=?",(oid,)) or self.db.one("SELECT id FROM channel_model_attempts WHERE id=?",(oid,)):raise Problem("IDEMPOTENCY_CONFLICT","草稿ID已使用",409)
-            if p["used"]>=p["daily_limit"]:raise Problem("CHANNEL_LIMIT","账户每日草稿生成额度已用完",429)
-            if bool(source_id)==bool(topic) or (c["platform"]=="qq" and not source_id) or (c["platform"]=="bilibili" and source_id):
-                raise Problem("INVALID_ARGUMENT","请选择单一有效消息或主题")
-            self.validate_source(c,source_id,True)
-            if c["platform"]=="qq" and self.db.one("SELECT id FROM outbox WHERE channel_id=? AND source_id=?",(cid,source_id)):
-                raise Problem("DUPLICATE_DRAFT","此QQ来源已有草稿",409)
-            value=self.db.one("SELECT content FROM inbound_events WHERE id=? AND channel_id=?",(source_id,cid))["content"] if source_id else topic
-            # Deterministic local fixture, never a real model or prompt execution.
-            excerpt=" ".join(value.split())[:40]
-            name=" ".join(role["name"].split())[:24]
-            friendly=any(x in role["style"] for x in ("活泼","温柔","轻松","亲切"))
-            lead="你好呀，" if friendly else "你好，"
-            title=""
-            if c["platform"]=="bilibili":
-                title="Mock文章："+excerpt[:30]
-                content=f"【Mock / {name}】关于「{excerpt}」的本地文章草稿。"+("这是离线示例段落，用于验证文章组织、人工修改、投稿参数和审核流程。实际观点、事实、引用及正文请由用户补充核实。本段不是实际模型生成的文章，也未发布。"*4)
-            elif source_id:content=f"【Mock / {name}】{lead}收到「{excerpt}」。这是一条本地模拟回复，请审核后修改。"
-            else:content=f"【Mock / {name}】{lead}关于「{excerpt}」的本地模拟帖子，请补充实际内容后审核。"
-            if c["platform"]=="x":
-                while sum(1 if ord(x)<128 else 2 for x in PREFIX+content)>280:content=content[:-1]
-            self.check_text(c,title,content)
-            stamp=now()
-            self.db.execute("INSERT INTO outbox(id,channel_id,channel_revision,platform,mode,account_id,destination,title,content,source_id,status,revision,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,'pending',1,?,?)",(oid,cid,c["revision"],c["platform"],c["mode"],c["account_id"],c["destination"],title,content,source_id,stamp,stamp))
-            self.db.execute("INSERT INTO channel_draft_generations VALUES(?,?,?,?,?,?,?,?,?)",(oid,a["id"],role["id"],role["revision"],m["id"],m["revision"],p["revision"],request_hash,stamp))
-            return self.view(self.outbox(oid))
+        c=self.channel(cid)
+        a,p,role,m=self.generation_guard(c)
+        if c["revision"]!=body.expected_revision or p["revision"]!=body.expected_policy_revision:
+            raise Problem("REVISION_CONFLICT","渠道或生成策略已变化",409)
+        old=self.db.one("SELECT * FROM channel_draft_generations WHERE outbox_id=?",(oid,))
+        if old:
+            if old["input_digest"]!=request_hash:raise Problem("IDEMPOTENCY_CONFLICT","生成ID已使用",409)
+            row=self.outbox(oid)
+            self.generation_current(c,row)
+            return self.view(row)
+        if self.db.one("SELECT id FROM outbox WHERE id=?",(oid,)) or self.db.one("SELECT id FROM channel_model_attempts WHERE id=?",(oid,)):raise Problem("IDEMPOTENCY_CONFLICT","草稿ID已使用",409)
+        if p["used"]>=p["daily_limit"]:raise Problem("CHANNEL_LIMIT","账户每日草稿生成额度已用完",429)
+        if bool(source_id)==bool(topic) or (c["platform"]=="qq" and not source_id) or (c["platform"]=="bilibili" and source_id):
+            raise Problem("INVALID_ARGUMENT","请选择单一有效消息或主题")
+        self.validate_source(c,source_id,True)
+        if c["platform"]=="qq" and self.db.one("SELECT id FROM outbox WHERE channel_id=? AND source_id=?",(cid,source_id)):
+            raise Problem("DUPLICATE_DRAFT","此QQ来源已有草稿",409)
+        value=self.db.one("SELECT content FROM inbound_events WHERE id=? AND channel_id=?",(source_id,cid))["content"] if source_id else topic
+        # Deterministic local fixture, never a real model or prompt execution.
+        excerpt=" ".join(value.split())[:40]
+        name=" ".join(role["name"].split())[:24]
+        friendly=any(x in role["style"] for x in ("活泼","温柔","轻松","亲切"))
+        lead="你好呀，" if friendly else "你好，"
+        title=""
+        if c["platform"]=="bilibili":
+            title="Mock文章："+excerpt[:30]
+            content=f"【Mock / {name}】关于「{excerpt}」的本地文章草稿。"+("这是离线示例段落，用于验证文章组织、人工修改、投稿参数和审核流程。实际观点、事实、引用及正文请由用户补充核实。本段不是实际模型生成的文章，也未发布。"*4)
+        elif source_id:content=f"【Mock / {name}】{lead}收到「{excerpt}」。这是一条本地模拟回复，请审核后修改。"
+        else:content=f"【Mock / {name}】{lead}关于「{excerpt}」的本地模拟帖子，请补充实际内容后审核。"
+        if c["platform"]=="x":
+            while sum(1 if ord(x)<128 else 2 for x in PREFIX+content)>280:content=content[:-1]
+        self.check_text(c,title,content)
+        stamp=now()
+        self.db.execute("INSERT INTO outbox(id,channel_id,channel_revision,platform,mode,account_id,destination,title,content,source_id,status,revision,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,'pending',1,?,?)",(oid,cid,c["revision"],c["platform"],c["mode"],c["account_id"],c["destination"],title,content,source_id,stamp,stamp))
+        self.db.execute("INSERT INTO channel_draft_generations VALUES(?,?,?,?,?,?,?,?,?)",(oid,a["id"],role["id"],role["revision"],m["id"],m["revision"],p["revision"],request_hash,stamp))
+        return self.view(self.outbox(oid))
 
     def check_text(self,c,title,content):
         if not content.strip():
@@ -604,7 +607,7 @@ class Channels:
         policy=self.x_policy(self.account_for(c)["id"]) if c["platform"]=="x" and c["mode"]=="mock" and c["revision"]==row["channel_revision"] else None
         estimate=policy["identity_micros"]+policy["write_micros"] if policy and policy["enabled"] else None
         p=self.article_params(row["id"])
-        return {**row,"model_generation":self.db.one("SELECT character_id,model_id,model_revision,currency,tokens,nanos,input_tokens,output_tokens,actual_nanos,state FROM channel_model_attempts WHERE id=?",(row["id"],)),"mock_generation":self.db.one("SELECT character_id,character_revision,model_id,model_revision,created_at FROM channel_draft_generations WHERE outbox_id=?",(row["id"],)),"bilibili_params":p,"bilibili_submission":self.db.one("SELECT article_id,state,revision,note,created_at,updated_at FROM bilibili_submissions WHERE outbox_id=?",(row["id"],)),"review_digest":self.review_digest(row),"x_sandbox_estimate":estimate,"x_sandbox_attempt":attempt,"send_text":PREFIX+row["content"],"current_channel_revision":self.channel(row["channel_id"])["revision"],"qq_reply_preview":qq.reply(meta,PREFIX+row["content"]) if meta else None,"qq_expires_at":meta["expires_at"] if meta else None}
+        return {**row,"scheduled_generation":self.db.one("SELECT job_id,scheduled_at,recorded_at FROM channel_schedule_occurrences WHERE outbox_id=?",(row["id"],)),"model_generation":self.db.one("SELECT character_id,model_id,model_revision,currency,tokens,nanos,input_tokens,output_tokens,actual_nanos,state FROM channel_model_attempts WHERE id=?",(row["id"],)),"mock_generation":self.db.one("SELECT character_id,character_revision,model_id,model_revision,created_at FROM channel_draft_generations WHERE outbox_id=?",(row["id"],)),"bilibili_params":p,"bilibili_submission":self.db.one("SELECT article_id,state,revision,note,created_at,updated_at FROM bilibili_submissions WHERE outbox_id=?",(row["id"],)),"review_digest":self.review_digest(row),"x_sandbox_estimate":estimate,"x_sandbox_attempt":attempt,"send_text":PREFIX+row["content"],"current_channel_revision":self.channel(row["channel_id"])["revision"],"qq_reply_preview":qq.reply(meta,PREFIX+row["content"]) if meta else None,"qq_expires_at":meta["expires_at"] if meta else None}
 
     def create(self,oid,cid,title,content,source_id):
         c=self.channel(cid)

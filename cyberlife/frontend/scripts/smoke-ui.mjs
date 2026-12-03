@@ -16,7 +16,7 @@ const edge=process.env.CYBERLIFE_EDGE || [
   join(process.env.ProgramFiles||'C:/Program Files','Microsoft/Edge/Application/msedge.exe')
 ].find(existsSync)
 assert(edge&&existsSync(edge),'Microsoft Edge executable not found')
-assert(existsSync(join(root,'dist-v36-channel-models/index.html')),'Run npm run build first')
+assert(existsSync(join(root,'dist-v37-channel-schedules/index.html')),'Run npm run build first')
 const profile=await mkdtemp(join(tmpdir(),'cyberlife-ui-'))
 const testHome=local?await mkdtemp(join(tmpdir(),'cyberlife-backend-')):null
 const evidence=join(root,'logs','ui-smoke')
@@ -101,7 +101,7 @@ try{
   await screenshot('desktop-1280x800.png')
   const buildStamp=await evaluate('document.querySelector(".version-date time")?.dateTime')
   assert(buildStamp&&Number.isFinite(Date.parse(buildStamp)))
-  await check('document.querySelector(".version-number")?.textContent==="CyberLife v0.8.0-alpha.6"&&document.querySelector(".version-date")?.textContent.includes("构建时间")','sidebar build version and time')
+  await check('document.querySelector(".version-number")?.textContent==="CyberLife v0.8.0-alpha.7"&&document.querySelector(".version-date")?.textContent.includes("构建时间")','sidebar build version and time')
   await evaluate('(()=>{const e=document.querySelector(".turn-setting select");e.value="1";e.dispatchEvent(new Event("change",{bubbles:true}));return true})()')
   await click('document.querySelector(".mention-button")')
   await click('Array.from(document.querySelectorAll(".mention-menu button")).find(e=>e.textContent==="晚星")')
@@ -736,6 +736,25 @@ try{
     await click('Array.from(document.querySelectorAll(".modal button")).find(e=>e.textContent.trim()==="取消")')
     await check('!document.querySelector(".modal")&&Array.from(document.querySelectorAll(".channel-accounts article")).find(e=>e.textContent.includes("X · 12345678"))?.textContent.includes("今日 0/2次")','channel model preview cancellation uses no budget')
     await evaluate('(()=>{window.fetch=window.__channelModelFetch;window.confirm=()=>true;return true})()')
+    await click('Array.from(document.querySelectorAll(".channel-card")).find(e=>e.textContent.includes("B站 · 手工草稿")).querySelector(".role-actions button:first-child")')
+    await check('document.querySelector(".channel-schedules")?.textContent.includes("暂无定时草稿任务")&&!!'+button('新建定时草稿')+'&&!'+button('新建定时草稿')+'?.disabled','scheduled draft empty state')
+    await click(button('新建定时草稿'))
+    await check('document.querySelector("[aria-label=启用定时草稿]")?.checked===false&&document.querySelector("[aria-label=定时草稿频率]")?.value==="daily"','scheduled draft defaults disabled')
+    await evaluate('(()=>{const e=document.querySelector("[aria-label=定时草稿主题]");Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(e,"定时草稿隔离测试");e.dispatchEvent(new Event("input",{bubbles:true}));const t=document.querySelector("[aria-label=定时草稿时间]");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(t,new Date(Date.now()+7200000).toTimeString().slice(0,5));t.dispatchEvent(new Event("input",{bubbles:true}));return true})()')
+    await click(button('保存定时草稿'))
+    await check('document.querySelector(".channel-schedule-job")?.textContent.includes("定时草稿隔离测试")&&document.querySelector(".channel-schedule-job")?.textContent.includes("已停用")&&!'+button('编辑定时草稿')+'?.disabled','scheduled draft saved disabled')
+    await click(button('编辑定时草稿'))
+    await click('document.querySelector("[aria-label=启用定时草稿]")')
+    await evaluate('window.confirm=()=>false')
+    await click(button('保存定时草稿'))
+    await check('!!document.querySelector(".modal")&&document.querySelector(".channel-schedule-job")?.textContent.includes("已停用")','scheduled draft authorization cancellation')
+    await evaluate('window.confirm=()=>true')
+    await click(button('保存定时草稿'))
+    await check('document.querySelector(".channel-schedule-job")?.textContent.includes("已启用")&&!!'+button('停用定时草稿')+'&&!'+button('停用定时草稿')+'?.disabled','scheduled draft enabled with future due and grant')
+    await screenshot('channel-schedules-alpha7-1280x800.png')
+    await click(button('停用定时草稿'))
+    await check('document.querySelector(".channel-schedule-job")?.textContent.includes("已停用")&&document.querySelector(".channel-schedules")?.textContent.includes("最近执行记录（0）")&&!'+button('停用定时草稿'),'scheduled draft disabled without execution')
+
 
 
 

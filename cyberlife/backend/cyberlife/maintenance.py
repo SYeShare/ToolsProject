@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from .storage import Store, uid, now
 
-SCHEMA=36
+SCHEMA=37
 from .file_assets import records,check_files,asset_path,verify,publish,inventory,MAX_TOTAL,MAX_OBJECTS,require_space
 from .file_backup import create_bundle,extract_bundle
 
@@ -23,6 +23,8 @@ def check(db):
     if db.execute("PRAGMA user_version").fetchone()[0]!=SCHEMA:
         raise RuntimeError("Backup schema does not match this release")
     records(db)
+    if db.execute("SELECT 1 FROM channel_schedule_occurrences h JOIN channel_schedules j ON j.id=h.job_id JOIN outbox o ON o.id=h.outbox_id WHERE o.channel_id<>j.channel_id OR o.source_id IS NOT NULL LIMIT 1").fetchone():
+        raise RuntimeError("Invalid channel schedule reference")
     if db.execute("SELECT 1 FROM channel_model_policy p JOIN channel_accounts a ON a.id=p.account_id WHERE a.mode NOT IN ('mock','manual') LIMIT 1").fetchone() or db.execute("SELECT 1 FROM channel_model_attempts g JOIN channels c ON c.id=g.channel_id JOIN channel_accounts a ON a.id=g.account_id JOIN characters r ON r.id=g.character_id JOIN model_profiles m ON m.id=g.model_id LEFT JOIN outbox o ON o.id=g.id WHERE a.owner_id<>c.owner_id OR r.owner_id<>c.owner_id OR m.owner_id<>c.owner_id OR (g.state='completed' AND (o.id IS NULL OR o.channel_id<>g.channel_id OR o.account_id<>a.external_account_id OR o.platform<>a.platform OR o.mode<>a.mode)) OR (g.state<>'completed' AND o.id IS NOT NULL) LIMIT 1").fetchone():
         raise RuntimeError("Invalid channel model attempt reference")
     if db.execute("SELECT 1 FROM channel_draft_generations g JOIN outbox o ON o.id=g.outbox_id JOIN channels c ON c.id=o.channel_id JOIN channel_accounts a ON a.id=g.account_id JOIN characters r ON r.id=g.character_id JOIN model_profiles m ON m.id=g.model_id WHERE a.owner_id<>c.owner_id OR r.owner_id<>c.owner_id OR m.owner_id<>c.owner_id OR a.platform<>o.platform OR a.mode<>o.mode OR a.external_account_id<>o.account_id LIMIT 1").fetchone():
@@ -177,6 +179,7 @@ def restore_database(root,source):
                 db.execute("UPDATE channel_accounts SET enabled=0,revision=revision+1")
                 db.execute("UPDATE channel_draft_policy SET enabled=0,revision=revision+1")
                 db.execute("UPDATE channel_model_policy SET enabled=0,revision=revision+1")
+                db.execute("UPDATE channel_schedules SET enabled=0,next_due_at=NULL,expires_at=NULL,guard_digest=NULL,revision=revision+1")
                 db.execute("UPDATE channel_model_attempts SET state='unknown' WHERE state='reserved'")
                 db.execute("UPDATE x_sandbox_policy SET enabled=0,revision=revision+1")
                 db.execute("UPDATE x_sandbox_attempts SET state='unknown' WHERE state='reserved'")

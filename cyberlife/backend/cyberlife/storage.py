@@ -72,7 +72,7 @@ class Store:
                           (MOCK,OWNER,"本地 Mock","mock","mock-v1",32768,0.7,2048,1,1))
                 c.execute("PRAGMA user_version=1")
             version = 1
-        elif version not in (1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
+        elif version not in (1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
             raise RuntimeError("Unsupported or changed database schema; migration required")
         migration = """CREATE TABLE model_profiles_v2(id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES owners(id), label TEXT NOT NULL, provider TEXT NOT NULL CHECK(provider IN ('mock','openai_compatible')), model_name TEXT NOT NULL, context_tokens INTEGER NOT NULL, temperature REAL NOT NULL, max_output_tokens INTEGER NOT NULL, enabled INTEGER NOT NULL, revision INTEGER NOT NULL, base_url TEXT NOT NULL DEFAULT '', secret_ref TEXT NOT NULL DEFAULT '')"""
         checksum2 = hashlib.sha256(migration.encode()).hexdigest()
@@ -666,17 +666,35 @@ class Store:
             "CREATE INDEX channel_model_attempts_time ON channel_model_attempts(created_at)"
         )
         checksum36=hashlib.sha256(";".join(migration36).encode()).hexdigest()
-        if version==36:
+        if version>=36:
             if self.one("SELECT checksum FROM schema_migrations WHERE version=36") != {"checksum":checksum36}:
                 raise RuntimeError("Unsupported schema v36 checksum")
+        else:
+            self.backup(35)
+            with self.tx():
+                for sql in migration36:c.execute(sql)
+                if c.execute("PRAGMA foreign_key_check").fetchone():
+                    raise RuntimeError("Migration foreign key check failed")
+                c.execute("INSERT INTO schema_migrations VALUES(36,?,?)",(now(),checksum36))
+                c.execute("PRAGMA user_version=36")
+        migration37=(
+            "CREATE TABLE channel_schedules(id TEXT PRIMARY KEY,channel_id TEXT NOT NULL REFERENCES channels(id),title TEXT NOT NULL CHECK(length(title) BETWEEN 1 AND 80),topic TEXT NOT NULL CHECK(length(topic) BETWEEN 1 AND 500),frequency TEXT NOT NULL CHECK(frequency IN ('once','daily')),clock TEXT NOT NULL CHECK(length(clock)=5),offset_minutes INTEGER NOT NULL CHECK(offset_minutes BETWEEN -720 AND 840),local_date TEXT,enabled INTEGER NOT NULL CHECK(enabled IN(0,1)),next_due_at TEXT,expires_at TEXT,guard_digest TEXT,updated_at TEXT NOT NULL,created_at TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>=1),CHECK((frequency='once' AND local_date IS NOT NULL) OR (frequency='daily' AND local_date IS NULL)),CHECK((enabled=1 AND next_due_at IS NOT NULL AND expires_at IS NOT NULL AND length(guard_digest)=64 AND guard_digest IS NOT NULL) OR (enabled=0 AND next_due_at IS NULL AND expires_at IS NULL AND guard_digest IS NULL)))",
+            "CREATE TABLE channel_schedule_occurrences(job_id TEXT NOT NULL REFERENCES channel_schedules(id),scheduled_at TEXT NOT NULL,recorded_at TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('generated','skipped')),reason TEXT,outbox_id TEXT UNIQUE REFERENCES channel_draft_generations(outbox_id),PRIMARY KEY(job_id,scheduled_at),CHECK((status='generated' AND reason IS NULL AND outbox_id IS NOT NULL) OR (status='skipped' AND reason IS NOT NULL AND outbox_id IS NULL)))",
+            "CREATE INDEX channel_schedule_due ON channel_schedules(enabled,next_due_at)",
+            "CREATE INDEX channel_schedule_history ON channel_schedule_occurrences(recorded_at)"
+        )
+        checksum37=hashlib.sha256(";".join(migration37).encode()).hexdigest()
+        if version==37:
+            if self.one("SELECT checksum FROM schema_migrations WHERE version=37") != {"checksum":checksum37}:
+                raise RuntimeError("Unsupported schema v37 checksum")
             return
-        self.backup(35)
+        self.backup(36)
         with self.tx():
-            for sql in migration36:c.execute(sql)
+            for sql in migration37:c.execute(sql)
             if c.execute("PRAGMA foreign_key_check").fetchone():
                 raise RuntimeError("Migration foreign key check failed")
-            c.execute("INSERT INTO schema_migrations VALUES(36,?,?)",(now(),checksum36))
-            c.execute("PRAGMA user_version=36")
+            c.execute("INSERT INTO schema_migrations VALUES(37,?,?)",(now(),checksum37))
+            c.execute("PRAGMA user_version=37")
 
     def migrate_v6(self,migration6,checksum6):
         c=self.conn

@@ -190,6 +190,7 @@ class Scheduler:
 
     def tick(self,startup=False):
         if getattr(self,"channel_schedules",None):self.channel_schedules.tick(startup)
+        if not startup and getattr(self,"channel_governance",None):self.channel_governance.tick(self.clock())
         when=self.clock()
         current=stamp(when)
         due=self.db.all("SELECT id FROM scheduled_jobs WHERE owner_id=? AND enabled=1 AND archived_at IS NULL AND next_due_at<=? ORDER BY next_due_at,id",(OWNER,current))

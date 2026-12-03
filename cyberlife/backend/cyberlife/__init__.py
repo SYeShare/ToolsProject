@@ -1,2 +1,2 @@
 """CyberLife local-first conversation backend."""
-__version__ = "0.8.0-alpha.8"
+__version__ = "0.8.0-alpha.9"

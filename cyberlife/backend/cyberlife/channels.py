@@ -444,6 +444,10 @@ class Channels:
         if require_fresh and c["platform"]=="qq" and datetime.fromisoformat(source["received_at"])+timedelta(minutes=5)<=datetime.now(timezone.utc):
             raise Problem("SOURCE_EXPIRED","QQ回复来源已过期",409)
 
+    def reject_redacted_draft(self,oid):
+        if self.db.one("SELECT outbox_id FROM channel_draft_redactions WHERE outbox_id=?",(oid,)):
+            raise Problem("SOURCE_REDACTED","草稿已脱敏，不允许再次编辑或审核",409)
+
     def article_params(self,oid):
         return self.db.one("SELECT category,summary,tags,original,close_reply FROM bilibili_article_params WHERE outbox_id=?",(oid,))
 
@@ -458,6 +462,7 @@ class Channels:
         return {"title":r["title"],"category":p["category"],"template_id":5,"summary":p["summary"],"content":PREFIX+r["content"],"tags":p["tags"],"original":p["original"],"up_closed_reply":p["close_reply"]}
 
     def save_article(self,oid,body):
+        self.reject_redacted_draft(oid)
         self.check()
         with self.db.tx():
             r=self.outbox(oid)
@@ -482,6 +487,7 @@ class Channels:
         return {"text":(r["title"]+"\n\n" if r["title"] else "")+PREFIX+r["content"],"payload":self.article_payload(r,p) if p else None,"manual":True}
 
     def submit_article(self,oid,body):
+        self.reject_redacted_draft(oid)
         with self.db.tx():
             r=self.outbox(oid)
             if r["status"]!="approved" or r["platform"]!="bilibili" or r["mode"]!="manual":raise Problem("APPROVAL_REQUIRED","仅已批准结构化文章可登记人工提交",409)
@@ -500,6 +506,7 @@ class Channels:
         return self.view(self.outbox(oid))
 
     def article_status(self,oid,body):
+        self.reject_redacted_draft(oid)
         self.outbox(oid)
         with self.db.tx():
             s=require(self.db.one("SELECT * FROM bilibili_submissions WHERE outbox_id=?",(oid,)))
@@ -617,8 +624,9 @@ class Channels:
         c=self.channel(row["channel_id"])
         policy=self.x_policy(self.account_for(c)["id"]) if c["platform"]=="x" and c["mode"]=="mock" and c["revision"]==row["channel_revision"] else None
         estimate=policy["identity_micros"]+policy["write_micros"] if policy and policy["enabled"] else None
-        p=self.article_params(row["id"])
-        return {**row,"scheduled_generation":self.db.one("SELECT job_id,scheduled_at,recorded_at FROM channel_schedule_occurrences WHERE outbox_id=?",(row["id"],)),"model_generation":self.db.one("SELECT character_id,model_id,model_revision,currency,tokens,nanos,input_tokens,output_tokens,actual_nanos,state FROM channel_model_attempts WHERE id=?",(row["id"],)),"mock_generation":self.db.one("SELECT character_id,character_revision,model_id,model_revision,created_at FROM channel_draft_generations WHERE outbox_id=?",(row["id"],)),"bilibili_params":p,"bilibili_submission":self.db.one("SELECT article_id,state,revision,note,created_at,updated_at FROM bilibili_submissions WHERE outbox_id=?",(row["id"],)),"review_digest":self.review_digest(row),"x_sandbox_estimate":estimate,"x_sandbox_attempt":attempt,"send_text":PREFIX+row["content"],"current_channel_revision":self.channel(row["channel_id"])["revision"],"qq_reply_preview":qq.reply(meta,PREFIX+row["content"]) if meta else None,"qq_expires_at":meta["expires_at"] if meta else None}
+        redaction=self.db.one("SELECT redacted_at FROM channel_draft_redactions WHERE outbox_id=?",(row["id"],))
+        p=None if redaction else self.article_params(row["id"])
+        return {**row,"redacted_at":redaction["redacted_at"] if redaction else None,"scheduled_generation":self.db.one("SELECT job_id,scheduled_at,recorded_at FROM channel_schedule_occurrences WHERE outbox_id=?",(row["id"],)),"model_generation":self.db.one("SELECT character_id,model_id,model_revision,currency,tokens,nanos,input_tokens,output_tokens,actual_nanos,state FROM channel_model_attempts WHERE id=?",(row["id"],)),"mock_generation":self.db.one("SELECT character_id,character_revision,model_id,model_revision,created_at FROM channel_draft_generations WHERE outbox_id=?",(row["id"],)),"bilibili_params":p,"bilibili_submission":self.db.one("SELECT article_id,state,revision,note,created_at,updated_at FROM bilibili_submissions WHERE outbox_id=?",(row["id"],)),"review_digest":self.review_digest(row),"x_sandbox_estimate":estimate,"x_sandbox_attempt":attempt,"send_text":"[正文已逻辑脱敏]" if redaction else PREFIX+row["content"],"current_channel_revision":self.channel(row["channel_id"])["revision"],"qq_reply_preview":qq.reply(meta,PREFIX+row["content"]) if meta and not redaction else None,"qq_expires_at":meta["expires_at"] if meta else None}
 
     def create(self,oid,cid,title,content,source_id):
         c=self.channel(cid)
@@ -628,6 +636,7 @@ class Channels:
             if self.db.one("SELECT id FROM channel_model_attempts WHERE id=?",(oid,)):raise Problem("IDEMPOTENCY_CONFLICT","生成ID已使用",409)
             existing=self.db.one("SELECT * FROM outbox WHERE id=?",(oid,))
             if existing:
+                self.reject_redacted_draft(oid)
                 if any(existing[k]!=v for k,v in {"channel_id":cid,"title":title,"content":content,"source_id":source_id}.items()):
                     raise Problem("IDEMPOTENCY_CONFLICT","草稿ID已使用",409)
                 return self.view(existing)
@@ -637,6 +646,7 @@ class Channels:
             return self.view(self.outbox(oid))
 
     def edit(self,oid,revision,title,content):
+        self.reject_redacted_draft(oid)
         with self.db.tx():
             r=self.outbox(oid)
             if r["revision"]!=revision or r["status"] not in ("pending","approved","rejected"):
@@ -649,6 +659,7 @@ class Channels:
         return self.view(self.outbox(oid))
 
     def review(self,oid,revision,decision,review_digest):
+        self.reject_redacted_draft(oid)
         with self.db.tx():
             r=self.outbox(oid)
             if r["revision"]!=revision or r["status"] not in ("pending","approved","rejected") or review_digest!=self.review_digest(r):
@@ -673,6 +684,7 @@ class Channels:
         return self.view(self.outbox(oid))
 
     def validate_send(self,r,revision=None):
+        self.reject_redacted_draft(r["id"])
         self.check()
         c=self.live(r["channel_id"],True)
         if revision is not None and r["revision"]!=revision:
@@ -737,6 +749,7 @@ class Channels:
         return self.view(self.outbox(oid))
 
     def resolve(self,oid,revision,decision,note):
+        self.reject_redacted_draft(oid)
         with self.db.tx():
             r=self.outbox(oid)
             if r["revision"]!=revision:

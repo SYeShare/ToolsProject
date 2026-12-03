@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from .storage import Store, uid, now
 
-SCHEMA=38
+SCHEMA=39
 from .file_assets import records,check_files,asset_path,verify,publish,inventory,MAX_TOTAL,MAX_OBJECTS,require_space
 from .file_backup import create_bundle,extract_bundle
 
@@ -23,7 +23,9 @@ def check(db):
     if db.execute("PRAGMA user_version").fetchone()[0]!=SCHEMA:
         raise RuntimeError("Backup schema does not match this release")
     records(db)
-    if db.execute("SELECT 1 FROM channel_redactions x JOIN inbound_events e ON e.id=x.event_id WHERE e.content<>'' OR e.actor_id<>'' OR EXISTS(SELECT 1 FROM outbox o WHERE o.source_id=e.id) LIMIT 1").fetchone():
+    if db.execute("SELECT 1 FROM channel_draft_redactions x JOIN outbox o ON o.id=x.outbox_id LEFT JOIN bilibili_submissions s ON s.outbox_id=o.id LEFT JOIN bilibili_article_params p ON p.outbox_id=o.id WHERE o.title<>'' OR o.content<>'' OR o.resolution_note IS NOT NULL OR o.approved_until IS NOT NULL OR o.status NOT IN ('rejected','sent','failed','confirmed_sent','confirmed_failed','manual_done') OR (s.outbox_id IS NOT NULL AND (s.state NOT IN ('published','rejected') OR s.note<>'[已脱敏]')) OR (p.outbox_id IS NOT NULL AND (p.summary<>? OR p.tags<>'')) LIMIT 1",("■"*200,)).fetchone():
+        raise RuntimeError("Invalid redacted draft")
+    if db.execute("SELECT 1 FROM channel_redactions x JOIN inbound_events e ON e.id=x.event_id WHERE e.content<>'' OR e.actor_id<>'' OR EXISTS(SELECT 1 FROM outbox o WHERE o.source_id=e.id AND NOT EXISTS(SELECT 1 FROM channel_draft_redactions d WHERE d.outbox_id=o.id)) LIMIT 1").fetchone():
         raise RuntimeError("Invalid channel redaction reference")
     if db.execute("SELECT 1 FROM channel_schedule_occurrences h JOIN channel_schedules j ON j.id=h.job_id JOIN outbox o ON o.id=h.outbox_id WHERE o.channel_id<>j.channel_id OR o.source_id IS NOT NULL LIMIT 1").fetchone():
         raise RuntimeError("Invalid channel schedule reference")
@@ -182,6 +184,7 @@ def restore_database(root,source):
                 db.execute("UPDATE channel_draft_policy SET enabled=0,revision=revision+1")
                 db.execute("UPDATE channel_model_policy SET enabled=0,revision=revision+1")
                 db.execute("UPDATE channel_schedules SET enabled=0,next_due_at=NULL,expires_at=NULL,guard_digest=NULL,revision=revision+1")
+                db.execute("UPDATE channel_retention SET enabled=0,expires_at=NULL,revision=revision+1")
                 db.execute("UPDATE channel_model_attempts SET state='unknown' WHERE state='reserved'")
                 db.execute("UPDATE x_sandbox_policy SET enabled=0,revision=revision+1")
                 db.execute("UPDATE x_sandbox_attempts SET state='unknown' WHERE state='reserved'")

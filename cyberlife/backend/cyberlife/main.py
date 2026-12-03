@@ -311,6 +311,12 @@ class ChannelModelGenerate(StrictModel):
     topic: str=Field(default="",max_length=500)
     approval_token: str | None=Field(default=None,pattern=r"^[0-9]{10}\.[0-9a-f]{64}$")
 
+class ChannelRetentionSave(StrictModel):
+    expected_revision: int=Field(ge=0,strict=True)
+    days: int=Field(ge=1,le=365,strict=True)
+    enabled: bool=Field(strict=True)
+    confirm: Literal[True]
+
 class ChannelRedactionPreview(StrictModel):
     retention_days: int=Field(ge=1,le=365,strict=True)
 
@@ -662,6 +668,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
                 app.state.channels=Channels(app.state.chat,channel_adapter)
                 app.state.channel_schedules=ChannelSchedules(app.state.channels,app.state.scheduler.clock)
                 app.state.scheduler.channel_schedules=app.state.channel_schedules
+                app.state.scheduler.channel_governance=app.state.channels.governance
                 app.state.token=secrets.token_urlsafe(32)
                 app.state.settings=cfg
                 app.state.instance_key=secrets.token_bytes(32) if stop_callback else None
@@ -747,7 +754,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/health")
     async def health(request:Request):
-        return {"version":__version__,"readiness":"ready","db_schema":38,"channel_governance":True,"channel_scheduled_drafts":True,"channel_model_drafts":True,"channel_mock_drafts":True,"bilibili_article_workflow":True,"x_protocol_sandbox":True,"qq_protocol_sandbox":True,"channel_accounts":True,"local_file_assets":True,"image_resource_policy":True,"comfyui_image_generation":True,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
+        return {"version":__version__,"readiness":"ready","db_schema":39,"channel_retention":True,"channel_governance":True,"channel_scheduled_drafts":True,"channel_model_drafts":True,"channel_mock_drafts":True,"bilibili_article_workflow":True,"x_protocol_sandbox":True,"qq_protocol_sandbox":True,"channel_accounts":True,"local_file_assets":True,"image_resource_policy":True,"comfyui_image_generation":True,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
 
     @app.get(prefix+"/session")
     async def session(request:Request):
@@ -916,6 +923,22 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     @app.post(prefix+"/channels/{cid}/redact")
     async def channel_redact(cid:UUID,body:ChannelRedactionConfirm,request:Request,svc:Auth):
         return request.app.state.channels.governance.redact(str(cid),body)
+
+    @app.get(prefix+"/channels/{cid}/retention")
+    async def channel_retention(cid:UUID,request:Request,svc:Auth):
+        return request.app.state.channels.governance.retention(str(cid))
+
+    @app.put(prefix+"/channels/{cid}/retention")
+    async def channel_retention_save(cid:UUID,body:ChannelRetentionSave,request:Request,svc:Auth):
+        return request.app.state.channels.governance.save_retention(str(cid),body)
+
+    @app.post(prefix+"/channels/{cid}/draft-redaction-preview")
+    async def channel_draft_redaction_preview(cid:UUID,body:ChannelRedactionPreview,request:Request,svc:Auth):
+        return request.app.state.channels.governance.draft_preview(str(cid),body.retention_days)
+
+    @app.post(prefix+"/channels/{cid}/redact-drafts")
+    async def channel_redact_drafts(cid:UUID,body:ChannelRedactionConfirm,request:Request,svc:Auth):
+        return request.app.state.channels.governance.redact_drafts(str(cid),body)
 
     @app.get(prefix+"/channel-schedules")
     async def channel_schedule_list(request:Request,svc:Auth):

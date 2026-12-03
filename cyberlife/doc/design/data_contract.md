@@ -245,3 +245,6 @@ channel_schedules(id PK,channel_id,title,topic,frequency,clock,offset_minutes,lo
 
 ## v0.8.0-alpha.8 schema38
 channel_redactions(event_id PK REFERENCES inbound_events,redacted_at)；逻辑脱敏清空content/actor_id，保留目标、事件标识及去重、预算记录。仅未被任何Outbox引用且早于UTC保留截止日的收件，最多100条，确认时重算签名候选。channel_audit(id INTEGER PK,channel_id,record_id,action,state,created_at)；事务触发器记录草稿创建/revision、B站投稿状态、渠道/账户revision及脱敏，不含正文或外部标识。渠道revision变化立即关闭关联定时任务并清除授权；恢复保留审计及脱敏标识，原权限停用机制维持。旧备份不修改，逻辑脱敏非物理擦除。
+
+## v0.8.0-alpha.9 schema39
+channel_draft_redactions(outbox_id PK REFERENCES outbox,redacted_at)，保留Outbox原状态、引用、ID及历史账本；标题、正文和核实说明清空；B站简介固定200字符占位满足旧CHECK，标签清空，投稿说明替换为脱敏标记，历史审核摘要及文章ID保留。脱敏草稿不可再次修改，数据库触发器保护；关联收件仅在无未脱敏草稿引用时可清理。channel_retention(channel_id PK,days,enabled,expires_at,last_run_day,revision)，默认关闭30天，启用自动至少30天，7天授权，UTC每渠道每日最多100草稿及100收件，单tick一渠道；渠道revision变更及恢复停用。扩展审计覆盖草稿脱敏、保留策略、模型尝试、定时发生结果。不改变旧备份，不保证物理擦除。

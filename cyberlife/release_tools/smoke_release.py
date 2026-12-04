@@ -72,7 +72,7 @@ def main(archive):
                     raise RuntimeError("Packaged server exited")
                 try:
                     health=request("/api/v1/health")
-                    if health["version"]=="0.8.0-alpha.9" and health["db_schema"]==39:
+                    if health["version"]=="0.8.0-rc.1" and health["db_schema"]==39:
                         token=request("/api/v1/session")["token"]
                         return
                 except (OSError,ValueError,KeyError):
@@ -224,6 +224,34 @@ def main(archive):
                 assert not request(generation+"/"+name)["enabled"]
             assert not request(media+"tts-settings")["enabled"]
             print("PASS packaged file import/download/delete, ZIP manifest and complete media restore",flush=True)
+            # Independent local channel smoke; no official adapter call.
+            request("/api/v1/runtime/pause",{"paused":False})
+            ch=request("/api/v1/channels",{"id":str(uuid4()),"config":{"platform":"qq","mode":"mock","label":"Portable QQ fixture","account_id":"fixture","destination":"target","enabled":True,"allow_read":True,"allow_write":True}})
+            caps=request("/api/v1/channels/capabilities")["items"]
+            assert len([x for x in caps if x["state"]=="blocked" and not x["read"] and not x["write"]])==3
+            cp="/api/v1/channels/"+ch["id"]
+            event={"event_id":"fixture-event","actor_id":"fixture-actor","destination":"target","content":"offline fixture"}
+            e=request(cp+"/mock-event",event)
+            assert request(cp+"/mock-event",event)["id"]==e["id"]
+            d=request("/api/v1/outbox",{"id":str(uuid4()),"channel_id":ch["id"],"source_id":e["id"],"title":"","content":"offline reply"})
+            dp="/api/v1/outbox/"+d["id"]
+            d=request(dp+"/review",{"expected_revision":d["revision"],"decision":"approve","review_digest":d["review_digest"]})
+            d=request(dp+"/send",{"expected_revision":d["revision"],"confirm":True})
+            assert d["status"]=="sent"
+            assert request(cp+"/governance?kind=audit")["metadata_only"]
+            assert not request(cp+"/retention")["enabled"]
+            assert request(cp+"/draft-redaction-preview",{"retention_days":30})["count"]==0
+            request(cp+"/retention",{"expected_revision":0,"days":30,"enabled":True,"confirm":True},"PUT")
+            stop()
+            cli("--backup-db")
+            latest=max((home/"backups").glob("manual-*.zip"),key=lambda p:p.stat().st_mtime_ns)
+            cli("--restore-db",str(latest),"--confirm-restore")
+            start()
+            assert request("/api/v1/runtime")["paused"]
+            assert not request(cp+"/retention")["enabled"]
+            assert request("/api/v1/outbox")["items"][0]["status"]=="sent"
+            assert not request("/api/v1/channel-accounts")["items"][0]["enabled"]
+            print("PASS packaged local channel review, dedup, metadata and restore revocation",flush=True)
             stop()
             print("PASS portable release smoke",flush=True)
         finally:

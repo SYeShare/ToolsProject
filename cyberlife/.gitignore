@@ -106,3 +106,5 @@ instance.lock
 /frontend/dist-v38-channel-governance/
 
 /frontend/dist-v39-channel-retention/
+
+/frontend/dist-v39-channel-rc1/

@@ -14,7 +14,7 @@ from uuid import uuid4
 import zipfile
 
 ROOT=Path(__file__).resolve().parents[1]
-DIST="dist-v39-channel-retention"
+DIST="dist-v39-channel-rc1"
 RUNTIME={
     "fastapi":"0.115.12","uvicorn":"0.34.2","httpx":"0.28.1",
     "anyio":"4.16.0","annotated-types":"0.8.0","certifi":"2026.11.20",
@@ -98,6 +98,8 @@ def build():
         shutil.copy2(ROOT/"doc"/"deployment"/"rc1_quickcheck.md",package/"rc1_quickcheck.md")
     if version["version"]=="0.7.1-rc.1":
         shutil.copy2(ROOT/"doc"/"deployment"/"v071_rc1_quickcheck.md",package/"v071_rc1_quickcheck.md")
+    if version["version"]=="0.8.0-rc.1":
+        shutil.copy2(ROOT/"doc"/"deployment"/"v080_rc1_quickcheck.md",package/"v080_rc1_quickcheck.md")
     shutil.copy2(dist/"build-info.json",package/"build-info.json")
     licenses=package/"licenses"
     licenses.mkdir()

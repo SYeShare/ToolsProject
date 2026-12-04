@@ -93,3 +93,20 @@ def test_automatic_retention_pause_daily_revoke_and_restore(tmp_path):
     b=backup_database(tmp_path);restore_database(tmp_path,b)
     with clock_client(tmp_path,clock) as c:
         auth(c);assert c.get(path(ch,"retention")).json()["enabled"]==0
+
+def test_retention_expiry_clock_rollback_and_paused_revoke(tmp_path):
+    from test_scheduler import Clock,client as clock_client,tick
+    clock=Clock()
+    with clock_client(tmp_path,clock) as c:
+        auth(c);ch,_=channel(c,platform="x",account_id="123",destination="public")
+        p=retention(c,ch).json()
+        assert datetime.fromisoformat(p["expires_at"])==clock.value+timedelta(days=7)
+        clock.move(-1);tick(c)
+        assert not c.get(path(ch,"retention")).json()["enabled"]
+        p=retention(c,ch,expected_revision=2).json()
+        c.post("/api/v1/runtime/pause",json={"paused":True})
+        assert retention(c,ch,expected_revision=p["revision"],enabled=False).status_code==200
+        c.post("/api/v1/runtime/pause",json={"paused":False})
+        p=retention(c,ch,expected_revision=p["revision"]+1).json()
+        clock.move(7*1440);tick(c)
+        assert not c.get(path(ch,"retention")).json()["enabled"]

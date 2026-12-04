@@ -10,6 +10,7 @@ class ChannelGovernance:
     def __init__(self,channels):
         self.c=channels
         self.db=channels.db
+        self.clock=lambda:datetime.now(timezone.utc)
 
     def records(self,cid,kind,status,limit,offset):
         self.c.channel(cid)
@@ -60,12 +61,13 @@ class ChannelGovernance:
         return self.db.one("SELECT * FROM channel_retention WHERE channel_id=?",(cid,)) or {"channel_id":cid,"days":30,"enabled":0,"expires_at":None,"last_run_day":None,"revision":0}
 
     def save_retention(self,cid,b):
-        self.c.check()
+        if self.c.svc.closing or self.c.svc.storage_fault:raise Problem("STORAGE_ERROR","渠道不可用",503)
+        if b.enabled:self.c.check()
         with self.db.tx():
             p=self.retention(cid)
             if p["revision"]!=b.expected_revision:raise Problem("REVISION_CONFLICT","保留策略已变化",409)
             if b.enabled and b.days<30:raise Problem("INVALID_ARGUMENT","自动脱敏至少保留30天")
-            expiry=(datetime.now(timezone.utc)+timedelta(days=7)).isoformat() if b.enabled else None
+            expiry=(self.clock()+timedelta(days=7)).isoformat() if b.enabled else None
             self.db.execute("INSERT INTO channel_retention VALUES(?,?,?,?,NULL,1) ON CONFLICT(channel_id) DO UPDATE SET days=excluded.days,enabled=excluded.enabled,expires_at=excluded.expires_at,revision=channel_retention.revision+1",(cid,b.days,int(b.enabled),expiry))
         return self.retention(cid)
 
@@ -104,12 +106,14 @@ class ChannelGovernance:
 
     def tick(self,when):
         if self.c.svc.paused or self.c.svc.closing or self.c.svc.storage_fault or self.c.models.active:return
+        when=when.astimezone(timezone.utc)
         current=when.isoformat();day=current[:10]
-        p=self.db.one("SELECT * FROM channel_retention WHERE enabled=1 AND (expires_at<=? OR last_run_day IS NULL OR last_run_day<>?) ORDER BY channel_id LIMIT 1",(current,day))
+        latest=(when+timedelta(days=7)).isoformat()
+        p=self.db.one("SELECT * FROM channel_retention WHERE enabled=1 AND (expires_at<=? OR expires_at>? OR last_run_day IS NULL OR last_run_day<?) ORDER BY channel_id LIMIT 1",(current,latest,day))
         if not p:return
         cid=p["channel_id"]
         with self.db.tx():
-            if p["expires_at"]<=current:
+            if p["expires_at"]<=current or p["expires_at"]>latest:
                 self.db.execute("UPDATE channel_retention SET enabled=0,expires_at=NULL,revision=revision+1 WHERE channel_id=?",(cid,))
                 return
             self.apply_drafts(self.draft_candidates(cid,p["days"],when))

@@ -1,4 +1,4 @@
-CyberLife v0.8.0-alpha.9 Windows x64 开发版说明（尚未独立打包）
+CyberLife v0.8.0-rc.1 Windows x64 开发版说明（尚未独立打包）
 1. 解压全部文件到独立目录，不要只复制 python.exe 或覆盖旧目录。
 2. 双击 Verify-CyberLife.bat 校验完整性（SHA256，不是数字签名）。
 3. 双击 Start-CyberLife.bat，在默认浏览器聊天；关闭网页不停止后端。

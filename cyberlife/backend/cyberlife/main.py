@@ -668,6 +668,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
                 app.state.channels=Channels(app.state.chat,channel_adapter)
                 app.state.channel_schedules=ChannelSchedules(app.state.channels,app.state.scheduler.clock)
                 app.state.scheduler.channel_schedules=app.state.channel_schedules
+                app.state.channels.governance.clock=app.state.scheduler.clock
                 app.state.scheduler.channel_governance=app.state.channels.governance
                 app.state.token=secrets.token_urlsafe(32)
                 app.state.settings=cfg

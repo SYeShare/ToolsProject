@@ -8,7 +8,7 @@
 |---|---|---|---|
 | v0.7.0 RC1 | CL-603A–G | [128项历史RC1](manual_acceptance_v070.md) | 保留原ZIP、哈希和数据库回退路径；真实设备与正式批准待验 |
 | v0.7.1 | CL-604A→B→C→D→E | [当前候选完整验收](manual_acceptance_v071.md)，保留alpha.10历史清单 | 先资产及引用，再附件外发、独立生成、界面、费用/恢复/发布候选 |
-| v0.8.0 | CL-801A→B→C→D→E→F | [当前渠道隐私生命周期](manual_acceptance_v080_alpha9.md)，候选时生成 manual_acceptance_v080.md | 以官方准入为边界；没有真实资格标阻塞，不把Mock/手工冒充真实接口 |
+| v0.8.0 | CL-801A→B→C→D→E→F | [本地渠道候选](manual_acceptance_v080.md) | 以官方准入为边界；没有真实资格标阻塞，不把Mock/手工冒充真实接口 |
 | v0.9.0 | CL-901A→B→C→D→E→F | 候选时生成 manual_acceptance_v090.md | 人格版本/长期事件/关系/主动策略/多角色/治理，保留权限隔离 |
 | v1.0.0 | CL-1001A→B→C→D→E→F→G | 候选时生成 manual_acceptance_v100.md | 冻结、性能/安全/迁移、部署、全历史集中验收；用户批准后才标正式版 |
 

@@ -117,7 +117,7 @@ def test_v12_backup_migration(tmp_path):
     target=tmp_path/"two"/"data";target.mkdir(parents=True)
     shutil.copyfile(old,target/"cyberlife.sqlite3")
     db=Store(target)
-    assert db.one("PRAGMA user_version")["user_version"]==41
+    assert db.one("PRAGMA user_version")["user_version"]==42
     assert not db.all("PRAGMA foreign_key_check")
     assert db.one("SELECT archived_at FROM model_profiles WHERE id='mock-default'")["archived_at"] is None
     db.close()

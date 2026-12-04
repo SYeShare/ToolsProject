@@ -323,7 +323,7 @@ class ChatService:
 
     def memory_rows(self,cid):
         self.conversation(cid)
-        return self.db.all("SELECT m.*,x.category,x.valid_from,x.valid_until,x.reviewed_at FROM memories m LEFT JOIN memory_metadata x ON x.memory_id=m.id WHERE m.owner_id=? AND m.conversation_id=? ORDER BY m.updated_at DESC,m.id",(OWNER,cid))
+        return self.db.all("SELECT m.*,x.category,x.valid_from,x.valid_until,x.reviewed_at,CASE WHEN q.source_id IS NULL THEN 0 ELSE 1 END AS superseded,q.replacement_id,sh.source_id AS share_source_id,sh.source_conversation_id AS share_source_cid,CASE WHEN sh.target_id IS NOT NULL AND m.status='approved' AND src.id IS NOT NULL AND src.revision=sh.source_revision AND src.status='approved' AND sc.archived_at IS NULL AND sx.memory_id IS NOT NULL AND sq.source_id IS NULL THEN 1 ELSE 0 END AS share_source_valid,sx.valid_from AS share_source_from,sx.valid_until AS share_source_until FROM memories m LEFT JOIN memory_metadata x ON x.memory_id=m.id LEFT JOIN memory_merges q ON q.source_id=m.id LEFT JOIN memory_shares sh ON sh.target_id=m.id LEFT JOIN memories src ON src.id=sh.source_id AND src.conversation_id=sh.source_conversation_id AND src.owner_id=m.owner_id LEFT JOIN conversations sc ON sc.id=src.conversation_id LEFT JOIN memory_metadata sx ON sx.memory_id=src.id LEFT JOIN memory_merges sq ON sq.source_id=src.id WHERE m.owner_id=? AND m.conversation_id=? ORDER BY m.updated_at DESC,m.id",(OWNER,cid))
 
     def social_member(self,cid,rid):
         self.conversation(cid)
@@ -434,7 +434,7 @@ class ChatService:
 
     def memory(self,cid,mid):
         self.conversation(cid)
-        return require(self.db.one("SELECT m.*,x.category,x.valid_from,x.valid_until,x.reviewed_at FROM memories m LEFT JOIN memory_metadata x ON x.memory_id=m.id WHERE m.owner_id=? AND m.conversation_id=? AND m.id=?",(OWNER,cid,mid)))
+        return require(self.db.one("SELECT m.*,x.category,x.valid_from,x.valid_until,x.reviewed_at,CASE WHEN q.source_id IS NULL THEN 0 ELSE 1 END AS superseded,q.replacement_id,sh.source_id AS share_source_id,sh.source_conversation_id AS share_source_cid,CASE WHEN sh.target_id IS NOT NULL AND m.status='approved' AND src.id IS NOT NULL AND src.revision=sh.source_revision AND src.status='approved' AND sc.archived_at IS NULL AND sx.memory_id IS NOT NULL AND sq.source_id IS NULL THEN 1 ELSE 0 END AS share_source_valid,sx.valid_from AS share_source_from,sx.valid_until AS share_source_until FROM memories m LEFT JOIN memory_metadata x ON x.memory_id=m.id LEFT JOIN memory_merges q ON q.source_id=m.id LEFT JOIN memory_shares sh ON sh.target_id=m.id LEFT JOIN memories src ON src.id=sh.source_id AND src.conversation_id=sh.source_conversation_id AND src.owner_id=m.owner_id LEFT JOIN conversations sc ON sc.id=src.conversation_id LEFT JOIN memory_metadata sx ON sx.memory_id=src.id LEFT JOIN memory_merges sq ON sq.source_id=src.id WHERE m.owner_id=? AND m.conversation_id=? AND m.id=?",(OWNER,cid,mid)))
 
     def create_memory(self,cid,content):
         with self.db.tx():
@@ -454,6 +454,7 @@ class ChatService:
     def edit_memory(self,cid,mid,revision,content,status):
         with self.db.tx():
             row=self.memory(cid,mid)
+            self.personal_memory.guard_edit(row)
             if row["revision"]!=revision:
                 raise Problem("REVISION_CONFLICT","记忆已变化，请刷新",409)
             if not content.strip():

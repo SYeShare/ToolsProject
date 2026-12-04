@@ -72,7 +72,7 @@ class Store:
                           (MOCK,OWNER,"本地 Mock","mock","mock-v1",32768,0.7,2048,1,1))
                 c.execute("PRAGMA user_version=1")
             version = 1
-        elif version not in (1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
+        elif version not in (1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
             raise RuntimeError("Unsupported or changed database schema; migration required")
         migration = """CREATE TABLE model_profiles_v2(id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES owners(id), label TEXT NOT NULL, provider TEXT NOT NULL CHECK(provider IN ('mock','openai_compatible')), model_name TEXT NOT NULL, context_tokens INTEGER NOT NULL, temperature REAL NOT NULL, max_output_tokens INTEGER NOT NULL, enabled INTEGER NOT NULL, revision INTEGER NOT NULL, base_url TEXT NOT NULL DEFAULT '', secret_ref TEXT NOT NULL DEFAULT '')"""
         checksum2 = hashlib.sha256(migration.encode()).hexdigest()
@@ -770,17 +770,41 @@ class Store:
             "CREATE INDEX life_events_conversation ON life_events(conversation_id,updated_at,id)"
         )
         checksum41=hashlib.sha256(";".join(migration41).encode()).hexdigest()
-        if version==41:
+        if version>=41:
             if self.one("SELECT checksum FROM schema_migrations WHERE version=41") != {"checksum":checksum41}:
                 raise RuntimeError("Unsupported schema v41 checksum")
+        else:
+            self.backup(40)
+            with self.tx():
+                for sql in migration41:c.execute(sql)
+                if c.execute("PRAGMA foreign_key_check").fetchone():
+                    raise RuntimeError("Migration foreign key check failed")
+                c.execute("INSERT INTO schema_migrations VALUES(41,?,?)",(now(),checksum41))
+                c.execute("PRAGMA user_version=41")
+        migration42=(
+            "CREATE TABLE memory_merges(source_id TEXT PRIMARY KEY,replacement_id TEXT REFERENCES memories(id) ON DELETE SET NULL,conversation_id TEXT NOT NULL REFERENCES conversations(id),source_revision INTEGER NOT NULL CHECK(source_revision>=1),created_at TEXT NOT NULL,reason TEXT NOT NULL CHECK(length(reason) BETWEEN 1 AND 500))",
+            "CREATE INDEX memory_merges_cid ON memory_merges(conversation_id,created_at)",
+            "CREATE TABLE memory_shares(target_id TEXT PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE,source_id TEXT NOT NULL,source_conversation_id TEXT NOT NULL REFERENCES conversations(id),target_conversation_id TEXT NOT NULL REFERENCES conversations(id),source_revision INTEGER NOT NULL CHECK(source_revision>=1),created_at TEXT NOT NULL,CHECK(source_id<>target_id AND source_conversation_id<>target_conversation_id),UNIQUE(source_id,target_conversation_id))",
+            "CREATE INDEX memory_shares_source ON memory_shares(source_id)",
+            "CREATE TABLE memory_audit(id INTEGER PRIMARY KEY AUTOINCREMENT,conversation_id TEXT NOT NULL REFERENCES conversations(id),memory_id TEXT NOT NULL,action TEXT NOT NULL CHECK(action IN ('create','update','delete')),revision INTEGER NOT NULL,created_at TEXT NOT NULL)",
+            "CREATE INDEX memory_audit_cid ON memory_audit(conversation_id,id DESC)",
+            "CREATE TRIGGER memory_audit_create AFTER INSERT ON memories BEGIN INSERT INTO memory_audit(conversation_id,memory_id,action,revision,created_at) VALUES(NEW.conversation_id,NEW.id,'create',NEW.revision,NEW.created_at); END",
+            "CREATE TRIGGER memory_audit_update AFTER UPDATE ON memories WHEN NEW.revision<>OLD.revision BEGIN INSERT INTO memory_audit(conversation_id,memory_id,action,revision,created_at) VALUES(NEW.conversation_id,NEW.id,'update',NEW.revision,NEW.updated_at); END",
+            "CREATE TRIGGER memory_audit_delete AFTER DELETE ON memories BEGIN INSERT INTO memory_audit(conversation_id,memory_id,action,revision,created_at) VALUES(OLD.conversation_id,OLD.id,'delete',OLD.revision,strftime('%Y-%m-%dT%H:%M:%f+00:00','now')); END",
+            "CREATE TRIGGER memory_audit_limit AFTER INSERT ON memory_audit BEGIN DELETE FROM memory_audit WHERE conversation_id=NEW.conversation_id AND id<(SELECT id FROM memory_audit WHERE conversation_id=NEW.conversation_id ORDER BY id DESC LIMIT 1 OFFSET 999); END"
+        )
+        checksum42=hashlib.sha256(";".join(migration42).encode()).hexdigest()
+        if version==42:
+            if self.one("SELECT checksum FROM schema_migrations WHERE version=42") != {"checksum":checksum42}:
+                raise RuntimeError("Unsupported schema v42 checksum")
             return
-        self.backup(40)
+        self.backup(41)
         with self.tx():
-            for sql in migration41:c.execute(sql)
+            for sql in migration42:c.execute(sql)
             if c.execute("PRAGMA foreign_key_check").fetchone():
                 raise RuntimeError("Migration foreign key check failed")
-            c.execute("INSERT INTO schema_migrations VALUES(41,?,?)",(now(),checksum41))
-            c.execute("PRAGMA user_version=41")
+            c.execute("INSERT INTO schema_migrations VALUES(42,?,?)",(now(),checksum42))
+            c.execute("PRAGMA user_version=42")
 
     def migrate_v6(self,migration6,checksum6):
         c=self.conn

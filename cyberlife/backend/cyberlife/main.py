@@ -640,6 +640,29 @@ class CredentialDraft(StrictModel):
 class PauseDraft(StrictModel):
     paused: bool
 
+class MemorySourceRef(StrictModel):
+    memory_id: UUID
+    revision: int=Field(ge=1,strict=True)
+
+class MemoryMergePreview(StrictModel):
+    sources: list[MemorySourceRef]=Field(min_length=2,max_length=2)
+    content: str=Field(min_length=1,max_length=1000)
+    reason: str=Field(min_length=1,max_length=500)
+
+class MemoryMergeConfirm(MemoryMergePreview):
+    approval_token: str=Field(max_length=100)
+    confirm: Literal[True]
+
+class MemorySharePreview(StrictModel):
+    memory_id: UUID
+    expected_revision: int=Field(ge=1,strict=True)
+    target_conversation_id: UUID
+    valid_until: date
+
+class MemoryShareConfirm(MemorySharePreview):
+    approval_token: str=Field(max_length=100)
+    confirm: Literal[True]
+
 class MemoryMetadataPatch(StrictModel):
     expected_revision: int=Field(ge=1,strict=True)
     category: Literal["uncategorized","preference","fact","event","plan","character_lore"]
@@ -801,7 +824,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/health")
     async def health(request:Request):
-        return {"version":__version__,"readiness":"ready","db_schema":41,"structured_memory":True,"life_events":True,"persona_versions":True,"channel_retention":True,"channel_governance":True,"channel_scheduled_drafts":True,"channel_model_drafts":True,"channel_mock_drafts":True,"bilibili_article_workflow":True,"x_protocol_sandbox":True,"qq_protocol_sandbox":True,"channel_accounts":True,"local_file_assets":True,"image_resource_policy":True,"comfyui_image_generation":True,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
+        return {"version":__version__,"readiness":"ready","db_schema":42,"memory_lineage":True,"structured_memory":True,"life_events":True,"persona_versions":True,"channel_retention":True,"channel_governance":True,"channel_scheduled_drafts":True,"channel_model_drafts":True,"channel_mock_drafts":True,"bilibili_article_workflow":True,"x_protocol_sandbox":True,"qq_protocol_sandbox":True,"channel_accounts":True,"local_file_assets":True,"image_resource_policy":True,"comfyui_image_generation":True,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
 
     @app.get(prefix+"/session")
     async def session(request:Request):
@@ -1705,6 +1728,30 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     @app.post(prefix+"/conversations/{cid}/drafts",status_code=202)
     async def start_draft(cid:UUID,body:DraftRequest,svc:Auth):
         return svc.start_draft(str(cid),body.kind,str(body.request_key),body.approval_token,str(body.source_id) if body.source_id else None,[str(x) for x in body.source_ids] if body.source_ids is not None else None)
+
+    @app.get(prefix+"/conversations/{cid}/memory-lineage")
+    async def memory_lineage(cid:UUID,svc:Auth):
+        return svc.personal_memory.lineage(str(cid))
+
+    @app.post(prefix+"/conversations/{cid}/memories/merge-preview")
+    async def memory_merge_preview(cid:UUID,body:MemoryMergePreview,svc:Auth):
+        return svc.personal_memory.merge_preview(str(cid),body)
+
+    @app.post(prefix+"/conversations/{cid}/memories/merge")
+    async def memory_merge(cid:UUID,body:MemoryMergeConfirm,svc:Auth):
+        return svc.personal_memory.merge(str(cid),body)
+
+    @app.post(prefix+"/conversations/{cid}/memories/share-preview")
+    async def memory_share_preview(cid:UUID,body:MemorySharePreview,svc:Auth):
+        return svc.personal_memory.share_preview(str(cid),body)
+
+    @app.post(prefix+"/conversations/{cid}/memories/share")
+    async def memory_share(cid:UUID,body:MemoryShareConfirm,svc:Auth):
+        return svc.personal_memory.share(str(cid),body)
+
+    @app.delete(prefix+"/conversations/{cid}/memory-shares/{mid}")
+    async def revoke_memory_share(cid:UUID,mid:UUID,body:LifeEventDelete,svc:Auth):
+        return svc.personal_memory.revoke_share(str(cid),str(mid),body)
 
     @app.patch(prefix+"/conversations/{cid}/memories/{mid}/metadata")
     async def memory_metadata(cid:UUID,mid:UUID,body:MemoryMetadataPatch,svc:Auth):

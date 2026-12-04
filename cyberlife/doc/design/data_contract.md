@@ -254,3 +254,6 @@ character_versions（角色ID、版本号、父版本、仅文本JSON、原因�
 
 ## v0.9.0-alpha.2 schema41
 memory_metadata(memory_id PK ON DELETE CASCADE,category,valid_from,valid_until,reviewed_at)，日期UTC左闭右开、独立表兼容旧memories，修改增加原记忆revision；life_events(id,cid,kind,title,description,event_date,valid_from,valid_until,source_message_id,status,anchor_seq,created_at,updated_at,owner_id,revision)，同会话可选用户消息来源，默认pending，200条/会话，标题及描述1800字节。结构化资料仅全Mock普通对话检索，外部和旧主动任务均排除。
+
+## v0.9.0-alpha.3 schema42
+memory_merges(source_id PK,replacement_id FK SET NULL,cid,source_revision,created_at,reason)，原记录拒绝且不可编辑；memory_shares(target_id PK FK CASCADE,source_id,source_cid,target_cid,source_revision,created_at)，来源标识可在删除后保留用于失效判断；目标记录为带metadata的精确只读副本，30天内及源有效期，源变化后不检索；恢复拒绝共享副本。memory_audit仅记录ID、操作、revision、时间，滚动1000/会话，查询100。

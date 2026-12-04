@@ -640,6 +640,33 @@ class CredentialDraft(StrictModel):
 class PauseDraft(StrictModel):
     paused: bool
 
+class MemoryMetadataPatch(StrictModel):
+    expected_revision: int=Field(ge=1,strict=True)
+    category: Literal["uncategorized","preference","fact","event","plan","character_lore"]
+    valid_from: date | None=None
+    valid_until: date | None=None
+    confirm: Literal[True]
+
+class LifeEventFields(StrictModel):
+    kind: Literal["plan","occurred","character_lore","anniversary"]
+    title: str=Field(min_length=1,max_length=100)
+    description: str=Field(default="",max_length=1000)
+    event_date: date | None=None
+    valid_from: date | None=None
+    valid_until: date | None=None
+
+class LifeEventCreate(LifeEventFields):
+    source_message_id: UUID | None=None
+
+class LifeEventUpdate(LifeEventFields):
+    expected_revision: int=Field(ge=1,strict=True)
+    status: Literal["pending","approved","rejected"]
+    confirm: Literal[True]
+
+class LifeEventDelete(StrictModel):
+    expected_revision: int=Field(ge=1,strict=True)
+    confirm: Literal[True]
+
 class MemoryDraft(StrictModel):
     content: str=Field(min_length=1,max_length=1000)
 
@@ -774,7 +801,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/health")
     async def health(request:Request):
-        return {"version":__version__,"readiness":"ready","db_schema":40,"persona_versions":True,"channel_retention":True,"channel_governance":True,"channel_scheduled_drafts":True,"channel_model_drafts":True,"channel_mock_drafts":True,"bilibili_article_workflow":True,"x_protocol_sandbox":True,"qq_protocol_sandbox":True,"channel_accounts":True,"local_file_assets":True,"image_resource_policy":True,"comfyui_image_generation":True,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
+        return {"version":__version__,"readiness":"ready","db_schema":41,"structured_memory":True,"life_events":True,"persona_versions":True,"channel_retention":True,"channel_governance":True,"channel_scheduled_drafts":True,"channel_model_drafts":True,"channel_mock_drafts":True,"bilibili_article_workflow":True,"x_protocol_sandbox":True,"qq_protocol_sandbox":True,"channel_accounts":True,"local_file_assets":True,"image_resource_policy":True,"comfyui_image_generation":True,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
 
     @app.get(prefix+"/session")
     async def session(request:Request):
@@ -1678,6 +1705,26 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     @app.post(prefix+"/conversations/{cid}/drafts",status_code=202)
     async def start_draft(cid:UUID,body:DraftRequest,svc:Auth):
         return svc.start_draft(str(cid),body.kind,str(body.request_key),body.approval_token,str(body.source_id) if body.source_id else None,[str(x) for x in body.source_ids] if body.source_ids is not None else None)
+
+    @app.patch(prefix+"/conversations/{cid}/memories/{mid}/metadata")
+    async def memory_metadata(cid:UUID,mid:UUID,body:MemoryMetadataPatch,svc:Auth):
+        return svc.personal_memory.metadata(str(cid),str(mid),body)
+
+    @app.get(prefix+"/conversations/{cid}/life-events")
+    async def life_events(cid:UUID,svc:Auth):
+        return svc.personal_memory.events(str(cid))
+
+    @app.post(prefix+"/conversations/{cid}/life-events",status_code=201)
+    async def create_life_event(cid:UUID,body:LifeEventCreate,svc:Auth):
+        return svc.personal_memory.create(str(cid),body)
+
+    @app.patch(prefix+"/conversations/{cid}/life-events/{eid}")
+    async def update_life_event(cid:UUID,eid:UUID,body:LifeEventUpdate,svc:Auth):
+        return svc.personal_memory.update(str(cid),str(eid),body)
+
+    @app.delete(prefix+"/conversations/{cid}/life-events/{eid}")
+    async def delete_life_event(cid:UUID,eid:UUID,body:LifeEventDelete,svc:Auth):
+        return svc.personal_memory.delete(str(cid),str(eid),body)
 
     @app.get(prefix+"/conversations/{cid}/memories")
     async def memories(cid:UUID,svc:Auth):

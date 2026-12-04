@@ -2,13 +2,18 @@ import {useEffect,useRef,useState} from 'react'
 import {api,errorText} from '../api/client'
 import type {Conversation,Character,ModelProfile} from '../types'
 import {DraftPanel} from './DraftPanel'
-type Memory={id:string;content:string;status:'pending'|'approved'|'rejected';revision:number;character_id:string|null;source_message_id:string|null;anchor_seq:number;updated_at:string}
+import {LifeEvents} from './LifeEvents'
+type Category="uncategorized"|"preference"|"fact"|"event"|"plan"|"character_lore"
+const categories:Record<Category,string>={uncategorized:"未分类",preference:"偏好",fact:"事实",event:"事件",plan:"计划",character_lore:"虚构角色设定"}
+type Memory={category:Category|null;valid_from:string|null;valid_until:string|null;id:string;content:string;status:'pending'|'approved'|'rejected';revision:number;character_id:string|null;source_message_id:string|null;anchor_seq:number;updated_at:string}
 const labels={pending:'待审核',approved:'已启用',rejected:'已拒绝'}
 export function Memories({conversations,roles,models,initial,onUsage}:{conversations:Conversation[];roles:Character[];models:ModelProfile[];initial:string;onUsage:()=>void}){
   const [cid,setCid]=useState(conversations.some(c=>c.id===initial)?initial:conversations[0]?.id??'')
   const [items,setItems]=useState<Memory[]>([])
   const [query,setQuery]=useState('')
   const [filter,setFilter]=useState('all')
+  const [categoryFilter,setCategoryFilter]=useState('all')
+  const [meta,setMeta]=useState<{memory:Memory;category:Category;valid_from:string|null;valid_until:string|null}|null>(null)
   const [editing,setEditing]=useState<Memory|null|undefined>(undefined)
   const [content,setContent]=useState('')
   const [status,setStatus]=useState<Memory['status']>('approved')
@@ -22,7 +27,7 @@ export function Memories({conversations,roles,models,initial,onUsage}:{conversat
   const eligible=!!role?.enabled&&!role.archived_at&&models.some(m=>m.id===role.model_profile_id&&m.enabled&&m.provider==='openai_compatible')
   useEffect(()=>{
     const c=new AbortController()
-    setItems([]);setError('');setNotice('');setEditing(undefined)
+    setItems([]);setError('');setNotice('');setEditing(undefined);setMeta(null)
     if(!cid)return
     setBusy(true);pending.current=true
     void api<{items:Memory[]}>(root,{signal:c.signal}).then(r=>{if(!c.signal.aborted)setItems(r.items)}).catch(e=>{if(!c.signal.aborted)setError(errorText(e))}).finally(()=>{if(!c.signal.aborted){pending.current=false;setBusy(false)}})
@@ -51,19 +56,22 @@ export function Memories({conversations,roles,models,initial,onUsage}:{conversat
     if(!window.confirm('删除记忆？聊天原文和旧备份不会删除；再次提炼可能重新生成。'))return
     void action(async()=>{await api(root+'/'+m.id,{method:'DELETE',body:{expected_revision:m.revision}});setItems(old=>old.filter(x=>x.id!==m.id))})
   }
-  const shown=items.filter(m=>(filter==='all'||m.status===filter)&&m.content.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
+  function saveMeta(){if(!meta||!window.confirm("确认设置记忆分类及有效期？设置后仅全Mock本地检索，不使用旧外部授权。"))return;const x=meta;void action(async()=>{const m=await api<Memory>(root+"/"+x.memory.id+"/metadata",{method:"PATCH",body:{expected_revision:x.memory.revision,category:x.category,valid_from:x.valid_from,valid_until:x.valid_until,confirm:true}});setItems(old=>old.map(v=>v.id===m.id?m:v));setMeta(null);setNotice("记忆分类和有效期已保存")})}
+  const shown=items.filter(m=>(categoryFilter==="all"||(m.category??"uncategorized")===categoryFilter)&&(filter==='all'||m.status===filter)&&m.content.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
   return <section className="page memory-page">
     <div className="page-heading"><div><h1>长期记忆</h1><p>本地存储 · 会话隔离 · 外部模型不自动读取</p></div><button className="primary" disabled={busy||!cid} onClick={()=>edit(null)}>新增记忆</button></div>
     <section className="detail-card memory-controls">
-      <label>会话<select value={cid} disabled={busy||editing!==undefined} onChange={e=>setCid(e.target.value)}>{conversations.map(c=><option key={c.id} value={c.id}>{c.kind==='group'?'群聊':'私聊'} · {c.title}</option>)}</select></label>
+      <label>会话<select value={cid} disabled={busy||editing!==undefined||!!meta} onChange={e=>setCid(e.target.value)}>{conversations.map(c=><option key={c.id} value={c.id}>{c.kind==='group'?'群聊':'私聊'} · {c.title}</option>)}</select></label>
       <p className="muted">{conv?.kind==='group'?'仅本群可用；新成员不直接读取加入前记忆。':conv?'仅此私聊及角色 '+(roles.find(r=>r.id===conv.member_ids[0])?.name??'')+' 可用。':'请先创建会话。'}</p>
-      <div className="memory-filter"><input aria-label="搜索记忆" placeholder="搜索记忆" value={query} onChange={e=>setQuery(e.target.value)}/><select aria-label="记忆状态" value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">全部</option><option value="pending">待审核</option><option value="approved">已启用</option><option value="rejected">已拒绝</option></select><button className="secondary" disabled={busy||!cid} onClick={()=>void action(async()=>{const r=await api<{items:Memory[]}>(root+'/extract',{method:'POST',body:{}});setItems(old=>[...r.items.reverse(),...old]);setNotice('新增 '+r.items.length+' 条待审核候选')})}>从聊天提炼</button></div>
+      <div className="memory-filter"><input aria-label="搜索记忆" placeholder="搜索记忆" value={query} onChange={e=>setQuery(e.target.value)}/><select aria-label="记忆状态" value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">全部</option><option value="pending">待审核</option><option value="approved">已启用</option><option value="rejected">已拒绝</option></select><select aria-label="记忆分类筛选" value={categoryFilter} onChange={e=>setCategoryFilter(e.target.value)}><option value="all">全部分类</option>{Object.entries(categories).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select><button className="secondary" disabled={busy||!cid} onClick={()=>void action(async()=>{const r=await api<{items:Memory[]}>(root+'/extract',{method:'POST',body:{}});setItems(old=>[...r.items.reverse(),...old]);setNotice('新增 '+r.items.length+' 条待审核候选')})}>从聊天提炼</button></div>
       <p className="muted">本地规则从最近50条用户消息摘取偏好、习惯等候选，不调用 AI。批准后才参与检索。外部私聊需在聊天顶部勾选使用长期记忆与关系。爱好、习惯等常见问法支持本地类别匹配；不跨会话读取。</p>
     </section>
     {conv?.kind==='private'&&<DraftPanel key={cid} cid={cid} kind="memory" eligible={eligible} disabled={busy||editing!==undefined} onComplete={()=>{onUsage();void action(async()=>{setItems((await api<{items:Memory[]}>(root)).items)})}}/>}
     {notice&&<p role="status">{notice}</p>}{error&&<p role="alert" className="chat-error">{error}</p>}
-    <div className="memory-cards">{shown.map(m=><article className="detail-card memory-card" key={m.id}><div className="tags"><span>{labels[m.status]}</span><span>{m.source_message_id?'聊天提炼':'手动添加'}</span></div><p className="memory-content">{m.content}</p>{m.source_message_id&&<p className="muted" title={m.source_message_id}>来源：消息 #{m.anchor_seq} · {m.source_message_id}</p>}<p className="muted">更新：{new Date(m.updated_at).toLocaleString('zh-CN')}</p><div className="role-actions">{m.status==='pending'&&<><button disabled={busy} onClick={()=>change(m,'approved')}>批准</button><button disabled={busy} onClick={()=>change(m,'rejected')}>拒绝</button></>}<button disabled={busy} onClick={()=>edit(m)}>编辑</button><button disabled={busy} onClick={()=>remove(m)}>删除</button></div></article>)}</div>
+    <div className="memory-cards">{shown.map(m=><article className="detail-card memory-card" key={m.id}><div className="tags"><span>{labels[m.status]}</span><span>{m.source_message_id?'聊天提炼':'手动添加'}</span>{m.category&&<span>{categories[m.category]} · 仅本地</span>}</div><p className="memory-content">{m.content}</p>{m.category&&<p className="muted">UTC有效期：{m.valid_from??"不限"} 至 {m.valid_until??"不限"}（不含失效日）</p>}{m.source_message_id&&<p className="muted" title={m.source_message_id}>来源：消息 #{m.anchor_seq} · {m.source_message_id}</p>}<p className="muted">更新：{new Date(m.updated_at).toLocaleString('zh-CN')}</p><div className="role-actions">{m.status==='pending'&&<><button disabled={busy} onClick={()=>change(m,'approved')}>批准</button><button disabled={busy} onClick={()=>change(m,'rejected')}>拒绝</button></>}<button disabled={busy} onClick={()=>edit(m)}>编辑</button><button disabled={busy} onClick={()=>setMeta({memory:m,category:m.category??"uncategorized",valid_from:m.valid_from,valid_until:m.valid_until})}>分类与有效期</button><button disabled={busy} onClick={()=>remove(m)}>删除</button></div></article>)}</div>
     {!shown.length&&<p className="muted">暂无符合条件的记忆。</p>}
+    {cid&&<LifeEvents key={cid} cid={cid} disabled={busy||editing!==undefined||!!meta}/>}
+    {meta&&<div className="modal-backdrop"><form className="modal" onSubmit={e=>{e.preventDefault();saveMeta()}}><h2>记忆分类与有效期</h2><p>结构化记忆仅全Mock本地检索，不发送外部模型。UTC日期左闭右开，留空不限。</p><label>分类<select aria-label="记忆分类" value={meta.category} onChange={e=>setMeta({...meta,category:e.target.value as Category})}>{Object.entries(categories).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label><label>生效日<input aria-label="记忆生效日" type="date" value={meta.valid_from??""} onChange={e=>setMeta({...meta,valid_from:e.target.value||null})}/></label><label>失效日<input aria-label="记忆失效日" type="date" value={meta.valid_until??""} onChange={e=>setMeta({...meta,valid_until:e.target.value||null})}/></label>{error&&<p className="chat-error">{error}</p>}<div className="modal-actions"><button type="button" disabled={busy} onClick={()=>setMeta(null)}>取消</button><button disabled={busy||!!(meta.valid_from&&meta.valid_until&&meta.valid_from>=meta.valid_until)} className="primary">保存分类与有效期</button></div></form></div>}
     {editing!==undefined&&<div className="modal-backdrop"><form className="modal" onSubmit={e=>{e.preventDefault();void save()}}><h2>{editing?'编辑记忆':'新增记忆'}</h2><label>记忆内容<textarea aria-label="记忆内容" required maxLength={1000} value={content} onChange={e=>setContent(e.target.value)}/></label>{editing&&<label>状态<select value={status} onChange={e=>setStatus(e.target.value as Memory['status'])}>{Object.entries(labels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>}<p className="muted">记忆是参考资料，不改变角色权限。全 Mock 会话自动检索；外部私聊须主动勾选并确认。</p>{error&&<p className="chat-error">{error}</p>}<div className="modal-actions"><button type="button" disabled={busy} onClick={()=>setEditing(undefined)}>取消</button><button className="primary" disabled={busy||!content.trim()}>保存</button></div></form></div>}
   </section>
 }

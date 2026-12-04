@@ -14,7 +14,7 @@ from uuid import uuid4
 import zipfile
 
 ROOT=Path(__file__).resolve().parents[1]
-DIST="dist-v40-persona-history"
+DIST="dist-v41-life-events"
 RUNTIME={
     "fastapi":"0.115.12","uvicorn":"0.34.2","httpx":"0.28.1",
     "anyio":"4.16.0","annotated-types":"0.8.0","certifi":"2026.11.20",

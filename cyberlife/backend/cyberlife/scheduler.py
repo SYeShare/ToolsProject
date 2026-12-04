@@ -27,7 +27,7 @@ def context_material(svc,config,snap):
     if config.get("include_memory") or config.get("include_relation"):
         member=svc.social_member(cid,ch["id"])
         if config.get("include_memory"):
-            rows=relevant([m for m in svc.memory_rows(cid) if m["status"]=="approved" and
+            rows=relevant([m for m in svc.memory_rows(cid) if svc.personal_memory.valid(m,external=True) and
                 (m["character_id"] is None and (m["anchor_seq"]>=member["history_from_seq"] if m["source_message_id"] else m["created_at"]>=member["joined_at"]) if group else m["character_id"]==ch["id"])],config["content"])
         if config.get("include_relation"):
             relation=svc.db.one("SELECT * FROM relations WHERE owner_id=? AND conversation_id=? AND character_id=? AND target='user' AND member_epoch=? AND enabled=1",(OWNER,cid,ch["id"],member["joined_at"]))

@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from .storage import Store, uid, now
 
-SCHEMA=40
+SCHEMA=41
 from .file_assets import records,check_files,asset_path,verify,publish,inventory,MAX_TOTAL,MAX_OBJECTS,require_space
 from .file_backup import create_bundle,extract_bundle
 
@@ -24,6 +24,8 @@ def check(db):
     if db.execute("PRAGMA user_version").fetchone()[0]!=SCHEMA:
         raise RuntimeError("Backup schema does not match this release")
     records(db)
+    if db.execute("SELECT 1 FROM life_events e JOIN conversations c ON c.id=e.conversation_id LEFT JOIN messages m ON m.id=e.source_message_id WHERE e.owner_id<>c.owner_id OR (e.source_message_id IS NOT NULL AND (m.conversation_id<>e.conversation_id OR m.seq<>e.anchor_seq OR m.sender_kind<>'user' OR m.status<>'committed')) LIMIT 1").fetchone():
+        raise RuntimeError("Invalid life event source")
     if db.execute("SELECT 1 FROM character_versions v LEFT JOIN character_versions p ON p.id=v.parent_id WHERE (v.version_no=1 AND v.parent_id IS NOT NULL) OR (v.version_no>1 AND (p.id IS NULL OR p.character_id<>v.character_id OR p.version_no<>v.version_no-1)) LIMIT 1").fetchone():
         raise RuntimeError("Invalid persona version chain")
     for table,column,fields in (("character_versions","snapshot_json",{"name","persona","style","background","boundaries"}),("character_growth_proposals","patch_json",{"style","background"})):

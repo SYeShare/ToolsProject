@@ -251,3 +251,6 @@ channel_draft_redactions(outbox_id PK REFERENCES outbox,redacted_at)，保留Out
 
 ## v0.9.0-alpha.1 schema40
 character_versions（角色ID、版本号、父版本、仅文本JSON、原因、来源、创建时间），首次修改记录基线；character_growth_proposals（角色、base_revision、style/background patch、原因、审核状态、revision）。审批同事务生效，角色revision变化使其他待审失效，恢复撤权。
+
+## v0.9.0-alpha.2 schema41
+memory_metadata(memory_id PK ON DELETE CASCADE,category,valid_from,valid_until,reviewed_at)，日期UTC左闭右开、独立表兼容旧memories，修改增加原记忆revision；life_events(id,cid,kind,title,description,event_date,valid_from,valid_until,source_message_id,status,anchor_seq,created_at,updated_at,owner_id,revision)，同会话可选用户消息来源，默认pending，200条/会话，标题及描述1800字节。结构化资料仅全Mock普通对话检索，外部和旧主动任务均排除。

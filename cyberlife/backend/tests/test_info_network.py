@@ -130,7 +130,7 @@ def test_v13_migration(tmp_path):
     target=tmp_path/"new"/"data";target.mkdir(parents=True)
     shutil.copyfile(backup,target/"cyberlife.sqlite3")
     db=Store(target)
-    assert db.one("PRAGMA user_version")["user_version"]==40
+    assert db.one("PRAGMA user_version")["user_version"]==41
     assert db.one("SELECT mode,proxy,revision FROM info_network")=={"mode":"direct","proxy":"","revision":0}
     assert not db.all("PRAGMA foreign_key_check")
     db.close()

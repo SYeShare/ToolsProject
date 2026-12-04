@@ -248,3 +248,6 @@ channel_redactions(event_id PK REFERENCES inbound_events,redacted_at)；逻辑�
 
 ## v0.8.0-alpha.9 schema39
 channel_draft_redactions(outbox_id PK REFERENCES outbox,redacted_at)，保留Outbox原状态、引用、ID及历史账本；标题、正文和核实说明清空；B站简介固定200字符占位满足旧CHECK，标签清空，投稿说明替换为脱敏标记，历史审核摘要及文章ID保留。脱敏草稿不可再次修改，数据库触发器保护；关联收件仅在无未脱敏草稿引用时可清理。channel_retention(channel_id PK,days,enabled,expires_at,last_run_day,revision)，默认关闭30天，启用自动至少30天，7天授权，UTC每渠道每日最多100草稿及100收件，单tick一渠道；渠道revision变更及恢复停用。扩展审计覆盖草稿脱敏、保留策略、模型尝试、定时发生结果。不改变旧备份，不保证物理擦除。
+
+## v0.9.0-alpha.1 schema40
+character_versions（角色ID、版本号、父版本、仅文本JSON、原因、来源、创建时间），首次修改记录基线；character_growth_proposals（角色、base_revision、style/background patch、原因、审核状态、revision）。审批同事务生效，角色revision变化使其他待审失效，恢复撤权。

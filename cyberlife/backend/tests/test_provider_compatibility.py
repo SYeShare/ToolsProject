@@ -146,7 +146,7 @@ def test_v5_backup_model_migration(tmp_path):
     db=Store(target)
     row=db.one("SELECT * FROM model_profiles WHERE id='old-profile'")
     assert row["revision"]==3 and row["enabled"]==1 and row["include_usage"]==1 and row["secret_source"]=="env"
-    assert db.one("PRAGMA user_version")["user_version"]==39
+    assert db.one("PRAGMA user_version")["user_version"]==40
     assert not db.all("PRAGMA foreign_key_check")
     db.close()
     with closing(sqlite3.connect(next((target.parent/"backups").glob("schema-v5-*.sqlite3")))) as backup:

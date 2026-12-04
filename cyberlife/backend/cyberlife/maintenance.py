@@ -1,6 +1,7 @@
 """Offline maintenance; all user-facing operations acquire the service's instance lock."""
 import os
 import hashlib
+import json
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
@@ -8,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from .storage import Store, uid, now
 
-SCHEMA=39
+SCHEMA=40
 from .file_assets import records,check_files,asset_path,verify,publish,inventory,MAX_TOTAL,MAX_OBJECTS,require_space
 from .file_backup import create_bundle,extract_bundle
 
@@ -23,6 +24,13 @@ def check(db):
     if db.execute("PRAGMA user_version").fetchone()[0]!=SCHEMA:
         raise RuntimeError("Backup schema does not match this release")
     records(db)
+    if db.execute("SELECT 1 FROM character_versions v LEFT JOIN character_versions p ON p.id=v.parent_id WHERE (v.version_no=1 AND v.parent_id IS NOT NULL) OR (v.version_no>1 AND (p.id IS NULL OR p.character_id<>v.character_id OR p.version_no<>v.version_no-1)) LIMIT 1").fetchone():
+        raise RuntimeError("Invalid persona version chain")
+    for table,column,fields in (("character_versions","snapshot_json",{"name","persona","style","background","boundaries"}),("character_growth_proposals","patch_json",{"style","background"})):
+        for (raw,) in db.execute("SELECT "+column+" FROM "+table):
+            value=json.loads(raw)
+            if not isinstance(value,dict) or not value or not set(value)<=fields or (table=="character_versions" and set(value)!=fields) or any(not isinstance(v,str) or len(v)>12000 for v in value.values()):
+                raise RuntimeError("Invalid persona snapshot")
     if db.execute("SELECT 1 FROM channel_draft_redactions x JOIN outbox o ON o.id=x.outbox_id LEFT JOIN bilibili_submissions s ON s.outbox_id=o.id LEFT JOIN bilibili_article_params p ON p.outbox_id=o.id WHERE o.title<>'' OR o.content<>'' OR o.resolution_note IS NOT NULL OR o.approved_until IS NOT NULL OR o.status NOT IN ('rejected','sent','failed','confirmed_sent','confirmed_failed','manual_done') OR (s.outbox_id IS NOT NULL AND (s.state NOT IN ('published','rejected') OR s.note<>'[已脱敏]')) OR (p.outbox_id IS NOT NULL AND (p.summary<>? OR p.tags<>'')) LIMIT 1",("■"*200,)).fetchone():
         raise RuntimeError("Invalid redacted draft")
     if db.execute("SELECT 1 FROM channel_redactions x JOIN inbound_events e ON e.id=x.event_id WHERE e.content<>'' OR e.actor_id<>'' OR EXISTS(SELECT 1 FROM outbox o WHERE o.source_id=e.id AND NOT EXISTS(SELECT 1 FROM channel_draft_redactions d WHERE d.outbox_id=o.id)) LIMIT 1").fetchone():
@@ -185,6 +193,7 @@ def restore_database(root,source):
                 db.execute("UPDATE channel_model_policy SET enabled=0,revision=revision+1")
                 db.execute("UPDATE channel_schedules SET enabled=0,next_due_at=NULL,expires_at=NULL,guard_digest=NULL,revision=revision+1")
                 db.execute("UPDATE channel_retention SET enabled=0,expires_at=NULL,revision=revision+1")
+                db.execute("UPDATE character_growth_proposals SET status='stale',revision=revision+1 WHERE status='pending'")
                 db.execute("UPDATE channel_model_attempts SET state='unknown' WHERE state='reserved'")
                 db.execute("UPDATE x_sandbox_policy SET enabled=0,revision=revision+1")
                 db.execute("UPDATE x_sandbox_attempts SET state='unknown' WHERE state='reserved'")

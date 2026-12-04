@@ -124,7 +124,7 @@ def test_wav_validation():
 def test_migration_recovery_and_restore(tmp_path):
     data=tmp_path/"data"
     db=Store(data)
-    assert db.one("PRAGMA user_version")["user_version"]==39
+    assert db.one("PRAGMA user_version")["user_version"]==40
     backup17=list((tmp_path/"backups").glob("schema-v17-*.sqlite3"))
     assert len(backup17)==1
     with sqlite3.connect(backup17[0]) as old:
@@ -135,7 +135,7 @@ def test_migration_recovery_and_restore(tmp_path):
     upgraded.mkdir()
     shutil.copyfile(backup17[0],upgraded/"cyberlife.sqlite3")
     migrated=Store(upgraded)
-    assert migrated.one("PRAGMA user_version")["user_version"]==39
+    assert migrated.one("PRAGMA user_version")["user_version"]==40
     assert migrated.one("SELECT id FROM owners WHERE id='local'")["id"]=="local"
     migrated.close()
     jid=str(uuid4());stamp=now()

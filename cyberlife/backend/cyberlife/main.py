@@ -163,6 +163,25 @@ class CharacterDraft(StrictModel):
         return self
 
 
+class GrowthPatch(StrictModel):
+    style: str | None=Field(default=None,max_length=2000)
+    background: str | None=Field(default=None,max_length=2000)
+
+class GrowthProposal(StrictModel):
+    expected_revision: int=Field(ge=1,strict=True)
+    patch: GrowthPatch
+    reason: str=Field(min_length=1,max_length=500)
+
+class GrowthReview(StrictModel):
+    expected_revision: int=Field(ge=1,strict=True)
+    expected_proposal_revision: int=Field(ge=1,strict=True)
+    decision: Literal["approve","reject"]
+    confirm: Literal[True]
+
+class PersonaRollback(StrictModel):
+    expected_revision: int=Field(ge=1,strict=True)
+    confirm: Literal[True]
+
 class CharacterPatch(StrictModel):
     expected_revision: int=Field(ge=1)
     changed_fields: dict
@@ -755,7 +774,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/health")
     async def health(request:Request):
-        return {"version":__version__,"readiness":"ready","db_schema":39,"channel_retention":True,"channel_governance":True,"channel_scheduled_drafts":True,"channel_model_drafts":True,"channel_mock_drafts":True,"bilibili_article_workflow":True,"x_protocol_sandbox":True,"qq_protocol_sandbox":True,"channel_accounts":True,"local_file_assets":True,"image_resource_policy":True,"comfyui_image_generation":True,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
+        return {"version":__version__,"readiness":"ready","db_schema":40,"persona_versions":True,"channel_retention":True,"channel_governance":True,"channel_scheduled_drafts":True,"channel_model_drafts":True,"channel_mock_drafts":True,"bilibili_article_workflow":True,"x_protocol_sandbox":True,"qq_protocol_sandbox":True,"channel_accounts":True,"local_file_assets":True,"image_resource_policy":True,"comfyui_image_generation":True,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
 
     @app.get(prefix+"/session")
     async def session(request:Request):
@@ -1005,6 +1024,22 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
         except ValueError:
             raise Problem("INVALID_ARGUMENT","角色字段无效")
         return svc.update_character(str(cid),body.expected_revision,merged)
+
+    @app.get(prefix+"/characters/{cid}/persona-history")
+    async def persona_history(cid:UUID,svc:Auth):
+        return svc.personas.view(str(cid))
+
+    @app.post(prefix+"/characters/{cid}/growth-proposals")
+    async def growth_propose(cid:UUID,body:GrowthProposal,svc:Auth):
+        return svc.personas.propose(str(cid),body)
+
+    @app.post(prefix+"/characters/{cid}/growth-proposals/{pid}/review")
+    async def growth_review(cid:UUID,pid:UUID,body:GrowthReview,svc:Auth):
+        return svc.personas.review(str(cid),str(pid),body)
+
+    @app.post(prefix+"/characters/{cid}/persona-versions/{vid}/rollback")
+    async def persona_rollback(cid:UUID,vid:UUID,body:PersonaRollback,svc:Auth):
+        return svc.personas.rollback(str(cid),str(vid),body)
 
     @app.delete(prefix+"/characters/{cid}")
     async def archive_character(cid:UUID,body:Archive,svc:Auth):

@@ -41,6 +41,8 @@ class ChatService:
         self.storage_fault = False
         self.executing = set()
         self.approval_key = secrets.token_bytes(32)
+        from .personas import Personas
+        self.personas=Personas(self)
 
     def get_info_tools(self):
         from .info_tools import InfoTools
@@ -256,6 +258,7 @@ class ChatService:
             self.model(merged["model_profile_id"])
             if sum(len(merged[k]) for k in ("persona","style","background","boundaries"))>12000:
                 raise Problem("INVALID_ARGUMENT","角色配置无效")
+            self.personas.record(cid,old,merged,"手工编辑角色设定","manual")
             self.db.execute("UPDATE characters SET name=?,persona=?,style=?,background=?,boundaries=?,model_profile_id=?,enabled=?,revision=revision+1,updated_at=? WHERE id=?",
                 tuple(merged[k] for k in ("name","persona","style","background","boundaries","model_profile_id","enabled"))+(now(),cid))
         return self.character(cid)

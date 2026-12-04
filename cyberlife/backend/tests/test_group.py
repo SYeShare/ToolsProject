@@ -195,7 +195,7 @@ def test_v2_backup_preserves_private_history(tmp_path):
         db.execute("INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?,?,?)",("old-message","old-chat",1,"user",None,"我","旧历史","committed",None,None,"now"))
         db.commit()
     upgraded=Store(target)
-    assert upgraded.one("PRAGMA user_version")["user_version"]==39
+    assert upgraded.one("PRAGMA user_version")["user_version"]==40
     assert upgraded.one("SELECT content FROM messages")["content"]=="旧历史"
     assert upgraded.one("SELECT history_from_seq,position FROM members")=={"history_from_seq":1,"position":0}
     assert not upgraded.all("PRAGMA foreign_key_check")

@@ -45,6 +45,8 @@ class ChatService:
         self.personas=Personas(self)
         from .personal_memory import PersonalMemory
         self.personal_memory=PersonalMemory(self)
+        from .evolution import CharacterEvolution
+        self.evolution=CharacterEvolution(self)
 
     def get_info_tools(self):
         from .info_tools import InfoTools
@@ -1187,6 +1189,9 @@ class ChatService:
                     memories=tuple(m["content"] for m in recalled)
                     base+=sum(size(m)+16 for m in memories)
                     extra_context=""
+                    if model["provider"]=="mock" and "group_guard" not in snap and "vision_guard" not in snap and snap.get("tool_mode","off")=="off" and not (policy and policy["mode"]=="off") and all(self.model(self.character(m["character_id"])["model_profile_id"])["provider"]=="mock" for m in self.members(cid)):
+                        extra_context=self.evolution.context(cid,ch["id"])
+                        base+=size(extra_context)+16 if extra_context else 0
                     if "context_guard" in snap:
                         if live_role["revision"]!=ch["revision"]:
                             raise Problem("REVISION_CONFLICT","角色配置已修改，请重新确认",409)
@@ -1302,7 +1307,7 @@ class ChatService:
                         return
                     mid=uid()
                     self.db.execute("INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?,?,?)",(mid,cid,self.next_seq(cid),"character",ch["id"],ch["name"],"".join(parts),"committed",None,rid,now()))
-                    if "context_guard" in snap or "group_context_guard" in snap or memories:
+                    if "context_guard" in snap or "group_context_guard" in snap or memories or extra_context:
                         snap["used_context"]={"text":extra_context,"local_memories":list(memories)}
                     if tool_summary is not None:snap["tool_summary"]=tool_summary
                     snap["elapsed_ms"]=round((monotonic()-started)*1000)

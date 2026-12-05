@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from .storage import Store, uid, now
 
-SCHEMA=42
+SCHEMA=43
 from .file_assets import records,check_files,asset_path,verify,publish,inventory,MAX_TOTAL,MAX_OBJECTS,require_space
 from .file_backup import create_bundle,extract_bundle
 
@@ -24,6 +24,10 @@ def check(db):
     if db.execute("PRAGMA user_version").fetchone()[0]!=SCHEMA:
         raise RuntimeError("Backup schema does not match this release")
     records(db)
+    if db.execute("SELECT 1 FROM character_states s JOIN conversations c ON c.id=s.conversation_id JOIN characters r ON r.id=s.character_id WHERE c.owner_id<>r.owner_id LIMIT 1").fetchone():
+        raise RuntimeError("Invalid character state scope")
+    if db.execute("SELECT 1 FROM relation_events e JOIN conversations c ON c.id=e.conversation_id JOIN characters r ON r.id=e.character_id LEFT JOIN relations x ON x.id=e.relation_id WHERE c.owner_id<>r.owner_id OR (x.id IS NOT NULL AND (x.conversation_id<>e.conversation_id OR x.character_id<>e.character_id OR x.member_epoch<>e.member_epoch OR x.target<>e.target OR x.target_epoch<>e.target_epoch)) LIMIT 1").fetchone():
+        raise RuntimeError("Invalid relation event scope")
     if db.execute("SELECT 1 FROM memory_merges q LEFT JOIN memories s ON s.id=q.source_id LEFT JOIN memories t ON t.id=q.replacement_id JOIN conversations c ON c.id=q.conversation_id WHERE c.kind<>'private' OR (s.id IS NOT NULL AND (s.conversation_id<>q.conversation_id OR s.status<>'rejected')) OR (t.id IS NOT NULL AND t.conversation_id<>q.conversation_id) LIMIT 1").fetchone():
         raise RuntimeError("Invalid memory merge lineage")
     if db.execute("SELECT 1 FROM memory_shares sh JOIN memories t ON t.id=sh.target_id JOIN conversations a ON a.id=sh.source_conversation_id JOIN conversations b ON b.id=sh.target_conversation_id LEFT JOIN memory_metadata x ON x.memory_id=t.id LEFT JOIN memories s ON s.id=sh.source_id WHERE a.kind<>'private' OR b.kind<>'private' OR a.owner_id<>b.owner_id OR t.conversation_id<>b.id OR t.owner_id<>b.owner_id OR x.memory_id IS NULL OR x.valid_until IS NULL OR (s.id IS NOT NULL AND s.conversation_id<>a.id) LIMIT 1").fetchone():
@@ -201,6 +205,8 @@ def restore_database(root,source):
                 db.execute("UPDATE channel_retention SET enabled=0,expires_at=NULL,revision=revision+1")
                 db.execute("UPDATE character_growth_proposals SET status='stale',revision=revision+1 WHERE status='pending'")
                 db.execute("UPDATE memories SET status='rejected',revision=revision+1,updated_at=strftime('%Y-%m-%dT%H:%M:%f+00:00','now') WHERE status='approved' AND id IN (SELECT target_id FROM memory_shares)")
+                db.execute("UPDATE character_states SET enabled=0,locked=0,expires_at=NULL,revision=revision+1 WHERE enabled=1 OR locked=1")
+                db.execute("UPDATE relation_events SET status='stale',revision=revision+1 WHERE status='pending'")
                 db.execute("UPDATE channel_model_attempts SET state='unknown' WHERE state='reserved'")
                 db.execute("UPDATE x_sandbox_policy SET enabled=0,revision=revision+1")
                 db.execute("UPDATE x_sandbox_attempts SET state='unknown' WHERE state='reserved'")

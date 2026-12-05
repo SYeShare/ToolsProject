@@ -697,6 +697,29 @@ class MemoryPatch(MemoryDraft):
     expected_revision: int=Field(ge=1)
     status: Literal["pending","approved","rejected"]
 
+class CharacterStatePatch(StrictModel):
+    expected_revision: int=Field(ge=0,strict=True)
+    action: Literal["set","clear","unlock"]
+    mood: Literal["neutral","cheerful","quiet","busy"]="neutral"
+    energy: int=Field(default=50,ge=0,le=100,strict=True)
+    activity: str=Field(default="",max_length=200)
+    enabled: bool=False
+    locked: bool=False
+    hours: int=Field(default=24,ge=1,le=24,strict=True)
+    confirm: Literal[True]
+
+class RelationEventProposal(StrictModel):
+    target: str=Field(min_length=1,max_length=64)
+    expected_revision: int=Field(ge=1,strict=True)
+    label: str=Field(min_length=1,max_length=64)
+    affinity: int=Field(ge=0,le=100,strict=True)
+    reason: str=Field(min_length=1,max_length=500)
+
+class RelationEventReview(StrictModel):
+    expected_revision: int=Field(ge=1,strict=True)
+    decision: Literal["approve","reject"]
+    confirm: Literal[True]
+
 class RelationDraft(StrictModel):
     expected_revision: int=Field(ge=0)
     label: str=Field(min_length=1,max_length=64)
@@ -824,7 +847,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/health")
     async def health(request:Request):
-        return {"version":__version__,"readiness":"ready","db_schema":42,"memory_lineage":True,"structured_memory":True,"life_events":True,"persona_versions":True,"channel_retention":True,"channel_governance":True,"channel_scheduled_drafts":True,"channel_model_drafts":True,"channel_mock_drafts":True,"bilibili_article_workflow":True,"x_protocol_sandbox":True,"qq_protocol_sandbox":True,"channel_accounts":True,"local_file_assets":True,"image_resource_policy":True,"comfyui_image_generation":True,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
+        return {"version":__version__,"readiness":"ready","db_schema":43,"character_evolution":True,"memory_lineage":True,"structured_memory":True,"life_events":True,"persona_versions":True,"channel_retention":True,"channel_governance":True,"channel_scheduled_drafts":True,"channel_model_drafts":True,"channel_mock_drafts":True,"bilibili_article_workflow":True,"x_protocol_sandbox":True,"qq_protocol_sandbox":True,"channel_accounts":True,"local_file_assets":True,"image_resource_policy":True,"comfyui_image_generation":True,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
 
     @app.get(prefix+"/session")
     async def session(request:Request):
@@ -1682,6 +1705,26 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
         row=svc.update_members(str(cid),body.expected_revision,[str(x) for x in body.member_ids])
         row["member_ids"]=[m["character_id"] for m in svc.members(str(cid))]
         return row
+
+    @app.get(prefix+"/conversations/{cid}/social/{rid}/state")
+    async def character_state(cid:UUID,rid:UUID,svc:Auth):
+        return svc.evolution.state(str(cid),str(rid))
+
+    @app.patch(prefix+"/conversations/{cid}/social/{rid}/state")
+    async def save_character_state(cid:UUID,rid:UUID,body:CharacterStatePatch,svc:Auth):
+        return svc.evolution.save_state(str(cid),str(rid),body)
+
+    @app.get(prefix+"/conversations/{cid}/social/{rid}/relation-events")
+    async def relation_events(cid:UUID,rid:UUID,svc:Auth):
+        return svc.evolution.events(str(cid),str(rid))
+
+    @app.post(prefix+"/conversations/{cid}/social/{rid}/relation-events")
+    async def propose_relation_event(cid:UUID,rid:UUID,body:RelationEventProposal,svc:Auth):
+        return svc.evolution.propose(str(cid),str(rid),body)
+
+    @app.post(prefix+"/conversations/{cid}/social/{rid}/relation-events/{pid}/review")
+    async def review_relation_event(cid:UUID,rid:UUID,pid:UUID,body:RelationEventReview,svc:Auth):
+        return svc.evolution.review(str(cid),str(rid),str(pid),body)
 
     @app.get(prefix+"/conversations/{cid}/social/{rid}")
     async def social(cid:UUID,rid:UUID,svc:Auth):

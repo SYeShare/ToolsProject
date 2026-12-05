@@ -346,3 +346,9 @@ schema42，dist-v42-memory-lineage。长期记忆→记忆来源与更正：全M
 
 alpha.3 自动化验证
 v0.9.0-alpha.3 / P9-memory-lineage，schema42，dist-v42-memory-lineage；专项13/13（0e5ef76b-451f-460d-823c-ed1e522b5616，9.57秒），全量后端240/240（bc358f62-fed3-4213-9f57-498cd240b9dd，173.70秒，既有AnyIO警告1条）；TypeScript/Vite1617模块，主JS332.36 kB，无体积警告；最终Edge371项（3af0e0d4-f492-4f86-81ac-560f17d59318，372行含截图目录），新增8项合并/共享预览、取消、确认、只读和撤销，截图frontend/logs/ui-smoke/memory-lineage-alpha3-1280x800.png。浏览器首轮UUID选择器错误，修正后发现同级React key重复导致切换会话残留来源面板，改为各组件独立key并验证；测试清理调用不存在的会话删除接口，改为放在原用例之后由隔离测试根统一清理；最终全量通过。三个历史候选包SHA256不变。只支持全Mock私聊合并及共享；自动近似推荐、群聊共享、结构化外部授权和模型成长提炼仍待。未操作正式库、真实调用、安装依赖或重新打包；人工0/225。
+
+## v0.9.0-alpha.4 角色状态及关系变化
+schema43，dist-v43-character-evolution。关系与日记→虚构角色状态，默认关闭，最长24小时、可锁定/清空，明确启用后只供全Mock普通对话参考；关系变化建议基于已有关系，单次±5，批准后生效。历史引用可查、恢复撤权，权限及费用不变。[229项阶段验收](doc/testing/manual_acceptance_v090_alpha4.md)。
+
+alpha.4 自动化验证
+v0.9.0-alpha.4 / P9-character-evolution，schema43，dist-v43-character-evolution；专项12/12（16ad23a0-0c9f-4961-90c1-f1bb96e3ffdd，10.10秒），全量后端243/243（3e2e118b-bf57-410e-a26e-498799a6f825，205.48秒，既有AnyIO警告1条）；TypeScript/Vite1618模块构建通过，主JS339.54 kB，无体积警告；Edge379项（a00e947a-9c8e-4bda-bb13-9489daf359c8，380行含截图目录），新增8项状态默认关闭、取消、启用锁定、解锁、清空、关系建议待审、取消审批、批准更新；截图frontend/logs/ui-smoke/character-evolution-alpha4-1280x800.png。新增3项后端集成测试覆盖会话隔离、状态锁定、到期/回拨、实际引用快照、关系审批/拒绝/重复/±5限制、成员重入、恢复撤权。三个历史候选包SHA256保持。仅虚构状态本地Mock普通对话引用，不自动真实调用或增长关系；AI建议、日记事件来源、外部状态授权及Mock语义效果未验。未操作正式库、安装依赖或重新打包，人工0/229。

@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react'
 import {api,errorText} from '../api/client'
 import type {Character,Conversation,ModelProfile} from '../types'
 import {DraftPanel} from './DraftPanel'
+import {CharacterEvolution} from './CharacterEvolution'
 
 type Relation={id:string;target:string;label:string;affinity:number;note:string;enabled:number;revision:number}
 type Diary={id:string;title:string;content:string;status:'pending'|'approved'|'rejected';source_message_id:string|null;revision:number;updated_at:string}
@@ -87,6 +88,7 @@ function SocialEditor({cid,role,members,privateChat,eligible,onUsage,onLock}:{ci
         <p className="muted">{relRevision?'已保存 · 修订 '+relRevision:'尚未设置'}。亲密度仅为手动设定，不自动增长，也不改变模型权限。外部私聊须确认后才发送关系资料。</p>
       </form>
     </section>
+    <CharacterEvolution root={root} relations={data.relations} targets={targets} busy={busy||!loaded||editing!==undefined} action={action} onRelation={async()=>{const r=await api<Social>(root);setData(r);choose(target,r.relations)}}/>
     <section className="detail-card memory-controls">
       <h2>{role.name} 的日记</h2>
       <p className="muted">手动写作或从该角色最近一次已保存的回复生成摘录候选。本地摘录不调用 AI；外部私聊可单次确认 AI 生成，不自动加入长期记忆。</p>

@@ -88,7 +88,7 @@ def test_v3_migration_backup(tmp_path):
     target=tmp_path/"upgrade"/"data";target.mkdir(parents=True)
     shutil.copyfile(fixture,target/"cyberlife.sqlite3")
     upgraded=Store(target)
-    assert upgraded.one("PRAGMA user_version")["user_version"]==42
+    assert upgraded.one("PRAGMA user_version")["user_version"]==43
     assert upgraded.all("SELECT * FROM memories")==[]
     assert not upgraded.all("PRAGMA foreign_key_check")
     upgraded.close()

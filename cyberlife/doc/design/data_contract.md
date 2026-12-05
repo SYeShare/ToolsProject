@@ -257,3 +257,6 @@ memory_metadata(memory_id PK ON DELETE CASCADE,category,valid_from,valid_until,r
 
 ## v0.9.0-alpha.3 schema42
 memory_merges(source_id PK,replacement_id FK SET NULL,cid,source_revision,created_at,reason)，原记录拒绝且不可编辑；memory_shares(target_id PK FK CASCADE,source_id,source_cid,target_cid,source_revision,created_at)，来源标识可在删除后保留用于失效判断；目标记录为带metadata的精确只读副本，30天内及源有效期，源变化后不检索；恢复拒绝共享副本。memory_audit仅记录ID、操作、revision、时间，滚动1000/会话，查询100。
+
+## v0.9.0-alpha.4 schema43
+character_states(cid,rid,member_epoch PK,mood,energy,activity,enabled,locked,as_of,expires_at,revision)，最多100历史成员epoch/角色会话；状态明确授权1–24小时，仅全Mock普通对话，恢复撤权。relation_events(id,cid,rid,member_epoch,target,target_epoch,relation_id,base_revision,conversation_revision,role_revision,previous_label/affinity,proposed_label/affinity,reason,status,revision,created_at,reviewed_at)，单次±5，最多200条/会话角色；批准同事务改原关系标签及分数，角色/关系/成员修改时待审失效，恢复同样失效。

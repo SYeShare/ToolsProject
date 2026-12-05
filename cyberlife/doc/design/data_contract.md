@@ -260,3 +260,6 @@ memory_merges(source_id PK,replacement_id FK SET NULL,cid,source_revision,create
 
 ## v0.9.0-alpha.4 schema43
 character_states(cid,rid,member_epoch PK,mood,energy,activity,enabled,locked,as_of,expires_at,revision)，最多100历史成员epoch/角色会话；状态明确授权1–24小时，仅全Mock普通对话，恢复撤权。relation_events(id,cid,rid,member_epoch,target,target_epoch,relation_id,base_revision,conversation_revision,role_revision,previous_label/affinity,proposed_label/affinity,reason,status,revision,created_at,reviewed_at)，单次±5，最多200条/会话角色；批准同事务改原关系标签及分数，角色/关系/成员修改时待审失效，恢复同样失效。
+
+## v0.9.0-alpha.5 schema44
+companion_policies(cid PK,enabled,allow_greeting,allow_event,quiet_start/end,offset_minutes,cooldown_minutes,issued_at,expires_at,guard_json,revision)，7天Mock私聊授权，120分钟以上冷却，非空安静时段。companion_jobs(job_id PK FK scheduled_jobs,cid FK policy,policy_revision,event_id,event_revision,created_at)，事件可删除保留来源ID供失效判断，单次固定文本、最多500条/会话。确认同事务写任务和关联；普通编辑禁止、删除允许；执行重新检查策略、来源及额度，恢复关闭全部策略及任务。

@@ -84,6 +84,8 @@ class Scheduler:
         self.clock=clock or (lambda:datetime.now(UTC))
         self.task=None
         svc.scheduler_clock=self.clock
+        from .companion import Companion
+        self.companion=Companion(self)
 
     def ai_plan(self,config):
         cid=config["conversation_id"]
@@ -131,14 +133,22 @@ class Scheduler:
         for j in items:
             approval=json.loads(j.pop("approval_json") or "null")
             j["approval_expires_at"]=approval["expires_at"] if approval else None
+            j["companion"]=bool(self.db.one("SELECT job_id FROM companion_jobs WHERE job_id=?",(j["id"],)))
         history=self.db.all("SELECT o.*,p.run_id,r.status AS run_status,r.error_code FROM scheduled_occurrences o JOIN scheduled_jobs j ON j.id=o.job_id LEFT JOIN proactive_runs p ON p.job_id=o.job_id AND p.scheduled_at=o.scheduled_at LEFT JOIN runs r ON r.id=p.run_id WHERE j.owner_id=? ORDER BY o.recorded_at DESC,o.rowid DESC LIMIT 100",(OWNER,))
         return {"items":items,"history":history,"global_daily_limit":GLOBAL_DAILY,"role_daily_limit":ROLE_DAILY,"ai_daily_calls":AI_DAILY_CALLS,"ai_daily_tokens":AI_DAILY_TOKENS}
 
-    def save(self,jid,config,revision=None,approval=None):
+    def save(self,jid,config,revision=None,approval=None,companion_request=None):
         if self.svc.closing or self.svc.storage_fault:
             raise Problem("STORAGE_ERROR","任务调度不可用",503)
         with self.db.tx():
             existing=self.db.one("SELECT * FROM scheduled_jobs WHERE id=? AND owner_id=?",(jid,OWNER))
+            managed=self.db.one("SELECT job_id FROM companion_jobs WHERE job_id=?",(jid,))
+            if managed:raise Problem("COMPANION_MANAGED","陪伴任务不可普通编辑或重新启用，请重新预览创建",409)
+            companion=None
+            if companion_request is not None:
+                if existing or revision is not None:raise Problem("IDEMPOTENCY_CONFLICT","陪伴任务ID已使用",409)
+                companion=self.companion.confirm(companion_request)
+                config=companion["config"]
             if revision is None and existing:
                 if existing["archived_at"] or any(existing[k]!=v for k,v in config.items()):
                     raise Problem("IDEMPOTENCY_CONFLICT","任务ID已使用",409)
@@ -172,6 +182,8 @@ class Scheduler:
                 self.db.execute("INSERT INTO scheduled_jobs("+",".join(values)+") VALUES("+",".join("?" for _ in values)+")",tuple(values.values()))
             else:
                 self.db.execute("UPDATE scheduled_jobs SET "+",".join(k+"=?" for k in values)+",revision=revision+1 WHERE id=?",(*values.values(),jid))
+            if companion:
+                self.db.execute("INSERT INTO companion_jobs VALUES(?,?,?,?,?,?)",(jid,config["conversation_id"],companion["policy_revision"],companion["event_id"],companion["event_revision"],stamp(self.clock())))
             result=self.get(jid)
         if revision is not None:
             self.cancel_active(jid)
@@ -246,6 +258,8 @@ class Scheduler:
                         per_job=self.db.one("SELECT COUNT(*) n FROM scheduled_occurrences WHERE status='sent' AND job_id=? AND recorded_at LIKE ?",(job["id"],day))["n"]
                         if count>=GLOBAL_DAILY or per_role>=ROLE_DAILY or per_job>=1:
                             reason="daily_limit"
+                if reason is None:
+                    reason=self.companion.reason(job,when)
                 if reason is None and plan:
                     try:
                         self.svc.check_capacity(job["conversation_id"])

@@ -284,3 +284,9 @@ v0.9.0-alpha.3 / P9-memory-lineage，schema42，dist-v42-memory-lineage；专项
 
 alpha.4 最终验证
 v0.9.0-alpha.4 / P9-character-evolution，schema43，dist-v43-character-evolution；专项12/12（16ad23a0-0c9f-4961-90c1-f1bb96e3ffdd，10.10秒），全量后端243/243（3e2e118b-bf57-410e-a26e-498799a6f825，205.48秒，既有AnyIO警告1条）；TypeScript/Vite1618模块构建通过，主JS339.54 kB，无体积警告；Edge379项（a00e947a-9c8e-4bda-bb13-9489daf359c8，380行含截图目录），新增8项状态默认关闭、取消、启用锁定、解锁、清空、关系建议待审、取消审批、批准更新；截图frontend/logs/ui-smoke/character-evolution-alpha4-1280x800.png。新增3项后端集成测试覆盖会话隔离、状态锁定、到期/回拨、实际引用快照、关系审批/拒绝/重复/±5限制、成员重入、恢复撤权。三个历史候选包SHA256保持。仅虚构状态本地Mock普通对话引用，不自动真实调用或增长关系；AI建议、日记事件来源、外部状态授权及Mock语义效果未验。未操作正式库、安装依赖或重新打包，人工0/229。
+
+## v0.9.0-alpha.5 CL-901D
+独立陪伴策略、事件建议、精确预览及固定文本单次任务、原调度限额与冷却/撤权保护，schema44。AI陪伴及群聊陪伴等仍待；下一批CL-901E多角色互动。[233项验收](../testing/manual_acceptance_v090_alpha5.md)。
+
+alpha.5 最终验证
+v0.9.0-alpha.5 / P9-companion-policy，schema44，dist-v44-companion-policy；新增后端专项3/3（76844374-f1f5-4be8-b9c8-106116a7857d，2.75秒），全量后端246/246（2407a8e6-b029-4c11-ac0b-ec98ef6ccfb0，200.24秒，既有AnyIO警告1条）；TypeScript/Vite1619模块最终构建通过，主JS347.66 kB，无体积警告；最终Edge389项（6bd00db3-64fd-4f34-85b6-da99b3f69ea5，390行含截图目录），新增10项含隔离Mock目标、默认关闭、取消、授权不自动建任务、精确预览与费用、取消/刷新预览、创建、撤权、删除；截图frontend/logs/ui-smoke/companion-alpha5-1280x800.png。首轮浏览器所选目标未找到可用Mock私聊，移至独立Mock夹具后修复测试断言引号，最终全量通过，不放宽模型保护。专项覆盖事件来源变更、预览篡改及重放、禁止普通编辑、每日上限、安静时段、暂停撤权、重启不补发、角色版本变化及恢复。三个历史候选包SHA256保持。仅固定文本单次陪伴，不支持AI/群聊陪伴或自动随机触发；已发送提醒属于聊天历史，切换外部模型后需遵循现有聊天授权范围。未操作正式库、真实调用、安装依赖或重新打包；人工0/233。

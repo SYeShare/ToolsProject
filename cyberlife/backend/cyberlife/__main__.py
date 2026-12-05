@@ -49,7 +49,7 @@ def main():
         return maintenance(cfg,args.backup_db,args.restore_db,args.confirm_restore)
     if args.stop:
         return stop(cfg)
-    ui = Path(__file__).resolve().parents[2] / "frontend" / "dist-v43-character-evolution" if args.ui else None
+    ui = Path(__file__).resolve().parents[2] / "frontend" / "dist-v44-companion-policy" if args.ui else None
     app = create_app(cfg, ui_dir=ui, stop_callback=lambda: setattr(server,"should_exit",True))
     url = f"http://127.0.0.1:{cfg.port}/"
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=cfg.port,

@@ -191,6 +191,31 @@ class Archive(StrictModel):
     expected_revision: int=Field(ge=1)
 
 
+class CompanionPolicyPatch(StrictModel):
+    expected_revision: int=Field(ge=0,strict=True)
+    enabled: bool=Field(strict=True)
+    allow_greeting: bool=Field(strict=True)
+    allow_event: bool=Field(strict=True)
+    quiet_start: str=Field(pattern="^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
+    quiet_end: str=Field(pattern="^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
+    offset_minutes: int=Field(ge=-720,le=840,strict=True)
+    cooldown_minutes: int=Field(ge=120,le=10080,strict=True)
+    confirm: Literal[True]
+
+class CompanionPreview(StrictModel):
+    conversation_id: UUID
+    expected_revision: int=Field(ge=1,strict=True)
+    kind: Literal["greeting","event"]
+    event_id: UUID | None=None
+    event_revision: int | None=Field(default=None,ge=1,strict=True)
+    local_date: date
+    clock: str=Field(pattern="^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
+
+class CompanionConfirm(CompanionPreview):
+    id: UUID
+    approval_token: str=Field(max_length=100)
+    confirm: Literal[True]
+
 class JobConfig(StrictModel):
     conversation_id: UUID
     title: str=Field(min_length=1,max_length=80)
@@ -847,7 +872,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/health")
     async def health(request:Request):
-        return {"version":__version__,"readiness":"ready","db_schema":43,"character_evolution":True,"memory_lineage":True,"structured_memory":True,"life_events":True,"persona_versions":True,"channel_retention":True,"channel_governance":True,"channel_scheduled_drafts":True,"channel_model_drafts":True,"channel_mock_drafts":True,"bilibili_article_workflow":True,"x_protocol_sandbox":True,"qq_protocol_sandbox":True,"channel_accounts":True,"local_file_assets":True,"image_resource_policy":True,"comfyui_image_generation":True,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
+        return {"version":__version__,"readiness":"ready","db_schema":44,"companion_policy":True,"character_evolution":True,"memory_lineage":True,"structured_memory":True,"life_events":True,"persona_versions":True,"channel_retention":True,"channel_governance":True,"channel_scheduled_drafts":True,"channel_model_drafts":True,"channel_mock_drafts":True,"bilibili_article_workflow":True,"x_protocol_sandbox":True,"qq_protocol_sandbox":True,"channel_accounts":True,"local_file_assets":True,"image_resource_policy":True,"comfyui_image_generation":True,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
 
     @app.get(prefix+"/session")
     async def session(request:Request):
@@ -894,6 +919,26 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     async def desktop_notifications(svc:Auth):
         from .desktop import notification_count
         return notification_count(svc)
+
+    @app.get(prefix+"/conversations/{cid}/companion-policy")
+    async def companion_policy(cid:UUID,request:Request,svc:Auth):
+        return request.app.state.scheduler.companion.view(str(cid))
+
+    @app.patch(prefix+"/conversations/{cid}/companion-policy")
+    async def companion_policy_save(cid:UUID,body:CompanionPolicyPatch,request:Request,svc:Auth):
+        return request.app.state.scheduler.companion.save(str(cid),body)
+
+    @app.get(prefix+"/conversations/{cid}/companion-suggestions")
+    async def companion_suggestions(cid:UUID,request:Request,svc:Auth):
+        return request.app.state.scheduler.companion.suggestions(str(cid))
+
+    @app.post(prefix+"/companion-jobs/preview")
+    async def companion_preview(body:CompanionPreview,request:Request,svc:Auth):
+        return request.app.state.scheduler.companion.preview(body)
+
+    @app.post(prefix+"/companion-jobs",status_code=201)
+    async def companion_create(body:CompanionConfirm,request:Request,svc:Auth):
+        return request.app.state.scheduler.save(str(body.id),None,companion_request=body)
 
     @app.get(prefix+"/scheduled-jobs")
     async def scheduled_jobs(request:Request,svc:Auth):

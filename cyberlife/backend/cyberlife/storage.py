@@ -72,7 +72,7 @@ class Store:
                           (MOCK,OWNER,"本地 Mock","mock","mock-v1",32768,0.7,2048,1,1))
                 c.execute("PRAGMA user_version=1")
             version = 1
-        elif version not in (1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
+        elif version not in (1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
             raise RuntimeError("Unsupported or changed database schema; migration required")
         migration = """CREATE TABLE model_profiles_v2(id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES owners(id), label TEXT NOT NULL, provider TEXT NOT NULL CHECK(provider IN ('mock','openai_compatible')), model_name TEXT NOT NULL, context_tokens INTEGER NOT NULL, temperature REAL NOT NULL, max_output_tokens INTEGER NOT NULL, enabled INTEGER NOT NULL, revision INTEGER NOT NULL, base_url TEXT NOT NULL DEFAULT '', secret_ref TEXT NOT NULL DEFAULT '')"""
         checksum2 = hashlib.sha256(migration.encode()).hexdigest()
@@ -815,17 +815,34 @@ class Store:
             "CREATE TRIGGER relation_events_role_changed AFTER UPDATE ON characters WHEN NEW.revision<>OLD.revision BEGIN UPDATE relation_events SET status='stale',revision=revision+1 WHERE character_id=NEW.id AND status='pending'; END"
         )
         checksum43=hashlib.sha256(";".join(migration43).encode()).hexdigest()
-        if version==43:
+        if version>=43:
             if self.one("SELECT checksum FROM schema_migrations WHERE version=43") != {"checksum":checksum43}:
                 raise RuntimeError("Unsupported schema v43 checksum")
+        else:
+            self.backup(42)
+            with self.tx():
+                for sql in migration43:c.execute(sql)
+                if c.execute("PRAGMA foreign_key_check").fetchone():
+                    raise RuntimeError("Migration foreign key check failed")
+                c.execute("INSERT INTO schema_migrations VALUES(43,?,?)",(now(),checksum43))
+                c.execute("PRAGMA user_version=43")
+        migration44=(
+            "CREATE TABLE companion_policies(conversation_id TEXT PRIMARY KEY REFERENCES conversations(id),enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),allow_greeting INTEGER NOT NULL CHECK(allow_greeting IN (0,1)),allow_event INTEGER NOT NULL CHECK(allow_event IN (0,1)),quiet_start TEXT NOT NULL,quiet_end TEXT NOT NULL,offset_minutes INTEGER NOT NULL CHECK(offset_minutes BETWEEN -720 AND 840),cooldown_minutes INTEGER NOT NULL CHECK(cooldown_minutes BETWEEN 120 AND 10080),issued_at TEXT,expires_at TEXT,guard_json TEXT CHECK(guard_json IS NULL OR json_valid(guard_json)),revision INTEGER NOT NULL CHECK(revision>=1),CHECK(quiet_start<>quiet_end),CHECK((enabled=0 AND issued_at IS NULL AND expires_at IS NULL AND guard_json IS NULL) OR (enabled=1 AND (allow_greeting=1 OR allow_event=1) AND expires_at>issued_at AND guard_json IS NOT NULL)))",
+            "CREATE TABLE companion_jobs(job_id TEXT PRIMARY KEY REFERENCES scheduled_jobs(id),conversation_id TEXT NOT NULL REFERENCES companion_policies(conversation_id),policy_revision INTEGER NOT NULL CHECK(policy_revision>=1),event_id TEXT,event_revision INTEGER,created_at TEXT NOT NULL,CHECK((event_id IS NULL AND event_revision IS NULL) OR (event_id IS NOT NULL AND event_revision>=1)))",
+            "CREATE INDEX companion_jobs_scope ON companion_jobs(conversation_id,created_at)"
+        )
+        checksum44=hashlib.sha256(";".join(migration44).encode()).hexdigest()
+        if version==44:
+            if self.one("SELECT checksum FROM schema_migrations WHERE version=44") != {"checksum":checksum44}:
+                raise RuntimeError("Unsupported schema v44 checksum")
             return
-        self.backup(42)
+        self.backup(43)
         with self.tx():
-            for sql in migration43:c.execute(sql)
+            for sql in migration44:c.execute(sql)
             if c.execute("PRAGMA foreign_key_check").fetchone():
                 raise RuntimeError("Migration foreign key check failed")
-            c.execute("INSERT INTO schema_migrations VALUES(43,?,?)",(now(),checksum43))
-            c.execute("PRAGMA user_version=43")
+            c.execute("INSERT INTO schema_migrations VALUES(44,?,?)",(now(),checksum44))
+            c.execute("PRAGMA user_version=44")
 
     def migrate_v6(self,migration6,checksum6):
         c=self.conn

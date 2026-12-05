@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from .storage import Store, uid, now
 
-SCHEMA=43
+SCHEMA=44
 from .file_assets import records,check_files,asset_path,verify,publish,inventory,MAX_TOTAL,MAX_OBJECTS,require_space
 from .file_backup import create_bundle,extract_bundle
 
@@ -24,6 +24,8 @@ def check(db):
     if db.execute("PRAGMA user_version").fetchone()[0]!=SCHEMA:
         raise RuntimeError("Backup schema does not match this release")
     records(db)
+    if db.execute("SELECT 1 FROM companion_jobs x JOIN scheduled_jobs j ON j.id=x.job_id JOIN conversations c ON c.id=x.conversation_id LEFT JOIN life_events e ON e.id=x.event_id WHERE c.kind<>'private' OR j.conversation_id<>x.conversation_id OR j.owner_id<>c.owner_id OR j.generation<>'text' OR j.frequency<>'once' OR j.include_memory<>0 OR j.include_relation<>0 OR j.turns<>1 OR j.cooldown_minutes<120 OR (e.id IS NOT NULL AND e.conversation_id<>x.conversation_id) LIMIT 1").fetchone():
+        raise RuntimeError("Invalid companion task scope")
     if db.execute("SELECT 1 FROM character_states s JOIN conversations c ON c.id=s.conversation_id JOIN characters r ON r.id=s.character_id WHERE c.owner_id<>r.owner_id LIMIT 1").fetchone():
         raise RuntimeError("Invalid character state scope")
     if db.execute("SELECT 1 FROM relation_events e JOIN conversations c ON c.id=e.conversation_id JOIN characters r ON r.id=e.character_id LEFT JOIN relations x ON x.id=e.relation_id WHERE c.owner_id<>r.owner_id OR (x.id IS NOT NULL AND (x.conversation_id<>e.conversation_id OR x.character_id<>e.character_id OR x.member_epoch<>e.member_epoch OR x.target<>e.target OR x.target_epoch<>e.target_epoch)) LIMIT 1").fetchone():
@@ -197,6 +199,7 @@ def restore_database(root,source):
                 db.execute("UPDATE model_profiles SET enabled=0,revision=revision+1 WHERE base_url LIKE 'http://%' OR base_url LIKE 'https://10.%' OR base_url LIKE 'https://172.%' OR base_url LIKE 'https://192.168.%'")
                 db.execute("UPDATE lan_settings SET urls_json='[]',revision=revision+1")
                 db.execute("UPDATE scheduled_jobs SET enabled=0,next_due_at=NULL,approval_json=NULL,revision=revision+1")
+                db.execute("UPDATE companion_policies SET enabled=0,issued_at=NULL,expires_at=NULL,guard_json=NULL,revision=revision+1 WHERE enabled=1")
                 db.execute("UPDATE channels SET enabled=0,revision=revision+1,updated_at=?",(now(),))
                 db.execute("UPDATE channel_accounts SET enabled=0,revision=revision+1")
                 db.execute("UPDATE channel_draft_policy SET enabled=0,revision=revision+1")

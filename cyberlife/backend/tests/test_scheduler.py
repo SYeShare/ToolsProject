@@ -135,7 +135,7 @@ def test_v7_migration(tmp_path):
     target=tmp_path/"restored"/"data";target.mkdir(parents=True)
     shutil.copyfile(source,target/"cyberlife.sqlite3")
     db=Store(target)
-    assert db.one("PRAGMA user_version")["user_version"]==45
+    assert db.one("PRAGMA user_version")["user_version"]==46
     assert db.all("SELECT * FROM scheduled_jobs")==[]
     assert db.one("SELECT paused FROM scheduler_state")=={"paused":0}
     assert not db.all("PRAGMA foreign_key_check")

@@ -72,7 +72,7 @@ class Store:
                           (MOCK,OWNER,"本地 Mock","mock","mock-v1",32768,0.7,2048,1,1))
                 c.execute("PRAGMA user_version=1")
             version = 1
-        elif version not in (1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
+        elif version not in (1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46) or self.one("SELECT checksum FROM schema_migrations WHERE version=1") != {"checksum": checksum}:
             raise RuntimeError("Unsupported or changed database schema; migration required")
         migration = """CREATE TABLE model_profiles_v2(id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES owners(id), label TEXT NOT NULL, provider TEXT NOT NULL CHECK(provider IN ('mock','openai_compatible')), model_name TEXT NOT NULL, context_tokens INTEGER NOT NULL, temperature REAL NOT NULL, max_output_tokens INTEGER NOT NULL, enabled INTEGER NOT NULL, revision INTEGER NOT NULL, base_url TEXT NOT NULL DEFAULT '', secret_ref TEXT NOT NULL DEFAULT '')"""
         checksum2 = hashlib.sha256(migration.encode()).hexdigest()
@@ -847,17 +847,33 @@ class Store:
             "CREATE TABLE role_exchanges(run_id TEXT PRIMARY KEY REFERENCES runs(id),conversation_id TEXT NOT NULL REFERENCES conversations(id),request_id TEXT NOT NULL,request_json TEXT NOT NULL CHECK(json_valid(request_json)),material_digest TEXT NOT NULL CHECK(length(material_digest)=64),created_at TEXT NOT NULL,UNIQUE(conversation_id,request_id))",
         )
         checksum45=hashlib.sha256(";".join(migration45).encode()).hexdigest()
-        if version==45:
+        if version>=45:
             if self.one("SELECT checksum FROM schema_migrations WHERE version=45") != {"checksum":checksum45}:
                 raise RuntimeError("Unsupported schema v45 checksum")
+        else:
+            self.backup(44)
+            with self.tx():
+                for sql in migration45:c.execute(sql)
+                if c.execute("PRAGMA foreign_key_check").fetchone():
+                    raise RuntimeError("Migration foreign key check failed")
+                c.execute("INSERT INTO schema_migrations VALUES(45,?,?)",(now(),checksum45))
+                c.execute("PRAGMA user_version=45")
+        migration46=(
+            "CREATE TABLE privacy_audit(id TEXT PRIMARY KEY,conversation_id TEXT NOT NULL REFERENCES conversations(id),action TEXT NOT NULL CHECK(action IN ('delete','revoke','import')),counts_json TEXT NOT NULL CHECK(json_valid(counts_json)),created_at TEXT NOT NULL)",
+            "CREATE INDEX privacy_audit_scope ON privacy_audit(conversation_id,created_at DESC)"
+        )
+        checksum46=hashlib.sha256(";".join(migration46).encode()).hexdigest()
+        if version==46:
+            if self.one("SELECT checksum FROM schema_migrations WHERE version=46") != {"checksum":checksum46}:
+                raise RuntimeError("Unsupported schema v46 checksum")
             return
-        self.backup(44)
+        self.backup(45)
         with self.tx():
-            for sql in migration45:c.execute(sql)
+            for sql in migration46:c.execute(sql)
             if c.execute("PRAGMA foreign_key_check").fetchone():
                 raise RuntimeError("Migration foreign key check failed")
-            c.execute("INSERT INTO schema_migrations VALUES(45,?,?)",(now(),checksum45))
-            c.execute("PRAGMA user_version=45")
+            c.execute("INSERT INTO schema_migrations VALUES(46,?,?)",(now(),checksum46))
+            c.execute("PRAGMA user_version=46")
 
     def migrate_v6(self,migration6,checksum6):
         c=self.conn

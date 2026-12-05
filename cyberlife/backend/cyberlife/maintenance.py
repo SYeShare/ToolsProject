@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from .storage import Store, uid, now
 
-SCHEMA=45
+SCHEMA=46
 from .file_assets import records,check_files,asset_path,verify,publish,inventory,MAX_TOTAL,MAX_OBJECTS,require_space
 from .file_backup import create_bundle,extract_bundle
 
@@ -24,6 +24,8 @@ def check(db):
     if db.execute("PRAGMA user_version").fetchone()[0]!=SCHEMA:
         raise RuntimeError("Backup schema does not match this release")
     records(db)
+    if db.execute("SELECT 1 FROM privacy_audit a WHERE json_type(counts_json)<>'object' OR EXISTS(SELECT 1 FROM json_each(a.counts_json) WHERE key NOT IN ('memories','merges','outgoing_copies','events','relations','diaries','character_states','relation_events') OR type<>'integer' OR value<0) LIMIT 1").fetchone():
+        raise RuntimeError("Invalid privacy audit counts")
     if db.execute("SELECT 1 FROM role_exchanges x JOIN runs r ON r.id=x.run_id JOIN conversations c ON c.id=x.conversation_id JOIN messages m ON m.id=r.trigger_message_id WHERE c.kind<>'group' OR r.conversation_id<>x.conversation_id OR m.conversation_id<>x.conversation_id OR m.sender_kind<>'user' OR r.max_turns NOT BETWEEN 2 AND 10 OR json_extract(x.request_json,'$.request_id')<>x.request_id OR json_extract(x.request_json,'$.turns')<>r.max_turns LIMIT 1").fetchone():
         raise RuntimeError("Invalid role exchange scope")
     if db.execute("SELECT 1 FROM companion_jobs x JOIN scheduled_jobs j ON j.id=x.job_id JOIN conversations c ON c.id=x.conversation_id LEFT JOIN life_events e ON e.id=x.event_id WHERE c.kind<>'private' OR j.conversation_id<>x.conversation_id OR j.owner_id<>c.owner_id OR j.generation<>'text' OR j.frequency<>'once' OR j.include_memory<>0 OR j.include_relation<>0 OR j.turns<>1 OR j.cooldown_minutes<120 OR (e.id IS NOT NULL AND e.conversation_id<>x.conversation_id) LIMIT 1").fetchone():

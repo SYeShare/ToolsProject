@@ -266,3 +266,6 @@ companion_policies(cid PK,enabled,allow_greeting,allow_event,quiet_start/end,off
 
 ## v0.9.0-alpha.6 schema45
 role_exchanges(run_id PK FK runs,cid FK conversations,request_id,request_json,material_digest,created_at)，会话+请求ID唯一；仅全Mock群聊，精确主题/顺序/资料摘要绑定120秒预览，复用原runs/turns/messages；每轮开始及提交前验证完整范围，普通重试禁止；恢复不续跑。
+
+## v0.9.0-alpha.7 schema46
+privacy_audit(id PK,cid FK,action delete/revoke/import,counts_json,created_at)，不存正文或授权，最近100、最多1000/会话。资料治理使用120秒签名预览，确认事务内复验范围及版本；导入记忆/事件新ID待审核，撤权关闭记忆/联网/定时/陪伴/状态/共享及自动朗读，删除选定资料及源共享副本，保留聊天/费用/历史快照/资产/备份。

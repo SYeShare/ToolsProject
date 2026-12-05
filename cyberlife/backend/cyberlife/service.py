@@ -49,6 +49,8 @@ class ChatService:
         self.evolution=CharacterEvolution(self)
         from .role_exchange import RoleExchange
         self.role_exchange=RoleExchange(self)
+        from .privacy import Privacy
+        self.privacy=Privacy(self)
 
     def get_info_tools(self):
         from .info_tools import InfoTools
@@ -608,7 +610,7 @@ class ChatService:
     def private_preview(self,cid,plan,operation,query):
         snap=plan[0]
         text,guard=self.private_context(cid,snap,query)
-        payload=encode({"cid":cid,"tail":self.next_seq(cid)-1,"snapshot":snap,"operation":operation,"guard":guard})
+        payload=encode({"cid":cid,"conversation_revision":self.conversation(cid)["revision"],"tail":self.next_seq(cid)-1,"snapshot":snap,"operation":operation,"guard":guard})
         token=hmac.new(self.approval_key,payload.encode("utf-8"),hashlib.sha256).hexdigest()
         m=snap["model"]
         return {"context_approval":token,"context_text":text,"memory_count":len(guard["memories"]),"relation_included":guard["relation"] is not None,"base_url":m["base_url"],

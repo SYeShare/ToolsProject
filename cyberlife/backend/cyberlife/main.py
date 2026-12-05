@@ -191,6 +191,41 @@ class Archive(StrictModel):
     expected_revision: int=Field(ge=1)
 
 
+class PrivacyExport(StrictModel):
+    sections: list[Literal["memories","events","social"]]=Field(min_length=1,max_length=3)
+
+class PrivacyMutation(StrictModel):
+    expected_revision: int=Field(ge=1,strict=True)
+    action: Literal["delete","revoke"]
+    sections: list[Literal["memories","events","social"]]=Field(max_length=3)
+
+class PrivacyConfirm(PrivacyMutation):
+    approval_token: str=Field(max_length=100)
+    confirm: Literal[True]
+
+class PrivacyImportMemory(StrictModel):
+    content: str=Field(min_length=1,max_length=1000)
+    category: Literal["uncategorized","preference","fact","event","plan","character_lore"]="uncategorized"
+    valid_from: date | None=None
+    valid_until: date | None=None
+
+class PrivacyImportEvent(StrictModel):
+    kind: Literal["plan","occurred","character_lore","anniversary"]
+    title: str=Field(min_length=1,max_length=100)
+    description: str=Field(default="",max_length=1000)
+    event_date: date | None=None
+    valid_from: date | None=None
+    valid_until: date | None=None
+
+class PrivacyImport(StrictModel):
+    expected_revision: int=Field(ge=1,strict=True)
+    memories: list[PrivacyImportMemory]=Field(default_factory=list,max_length=20)
+    events: list[PrivacyImportEvent]=Field(default_factory=list,max_length=20)
+
+class PrivacyImportConfirm(PrivacyImport):
+    approval_token: str=Field(max_length=100)
+    confirm: Literal[True]
+
 class RoleExchangePreview(StrictModel):
     request_id: UUID
     topic: str=Field(min_length=1,max_length=1000)
@@ -883,7 +918,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/health")
     async def health(request:Request):
-        return {"version":__version__,"readiness":"ready","db_schema":45,"role_exchange":True,"companion_policy":True,"character_evolution":True,"memory_lineage":True,"structured_memory":True,"life_events":True,"persona_versions":True,"channel_retention":True,"channel_governance":True,"channel_scheduled_drafts":True,"channel_model_drafts":True,"channel_mock_drafts":True,"bilibili_article_workflow":True,"x_protocol_sandbox":True,"qq_protocol_sandbox":True,"channel_accounts":True,"local_file_assets":True,"image_resource_policy":True,"comfyui_image_generation":True,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
+        return {"version":__version__,"readiness":"ready","db_schema":46,"privacy_governance":True,"role_exchange":True,"companion_policy":True,"character_evolution":True,"memory_lineage":True,"structured_memory":True,"life_events":True,"persona_versions":True,"channel_retention":True,"channel_governance":True,"channel_scheduled_drafts":True,"channel_model_drafts":True,"channel_mock_drafts":True,"bilibili_article_workflow":True,"x_protocol_sandbox":True,"qq_protocol_sandbox":True,"channel_accounts":True,"local_file_assets":True,"image_resource_policy":True,"comfyui_image_generation":True,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
 
     @app.get(prefix+"/session")
     async def session(request:Request):
@@ -930,6 +965,30 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     async def desktop_notifications(svc:Auth):
         from .desktop import notification_count
         return notification_count(svc)
+
+    @app.post(prefix+"/conversations/{cid}/privacy/export")
+    async def privacy_export(cid:UUID,body:PrivacyExport,svc:Auth):
+        return svc.privacy.export(str(cid),body.sections)
+
+    @app.get(prefix+"/conversations/{cid}/privacy/audit")
+    async def privacy_history(cid:UUID,svc:Auth):
+        return svc.privacy.history(str(cid))
+
+    @app.post(prefix+"/conversations/{cid}/privacy/preview")
+    async def privacy_preview(cid:UUID,body:PrivacyMutation,svc:Auth):
+        return svc.privacy.preview(str(cid),body.model_dump(mode="json"))
+
+    @app.post(prefix+"/conversations/{cid}/privacy/apply")
+    async def privacy_apply(cid:UUID,body:PrivacyConfirm,svc:Auth):
+        return svc.privacy.apply(str(cid),body.model_dump(mode="json",exclude={"approval_token","confirm"}),body.approval_token)
+
+    @app.post(prefix+"/conversations/{cid}/privacy/import-preview")
+    async def privacy_import_preview(cid:UUID,body:PrivacyImport,svc:Auth):
+        return svc.privacy.import_preview(str(cid),body.model_dump(mode="json"))
+
+    @app.post(prefix+"/conversations/{cid}/privacy/import")
+    async def privacy_import(cid:UUID,body:PrivacyImportConfirm,svc:Auth):
+        return svc.privacy.import_apply(str(cid),body.model_dump(mode="json",exclude={"approval_token","confirm"}),body.approval_token)
 
     @app.post(prefix+"/conversations/{cid}/role-exchange/preview")
     async def role_exchange_preview(cid:UUID,body:RoleExchangePreview,svc:Auth):

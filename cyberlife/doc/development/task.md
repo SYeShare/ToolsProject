@@ -296,3 +296,9 @@ v0.9.0-alpha.5 / P9-companion-policy，schema44，dist-v44-companion-policy；�
 
 alpha.6 最终验证
 v0.9.0-alpha.6 / P9-role-exchange，schema45，dist-v45-role-exchange；最终专项5/5（7e886e93-4e27-4483-a826-632c7e13ac91，4.03秒），后端全量251/251（f001bb50-1cf1-4786-9cb9-c3a97a44aedb，212.70秒，既有AnyIO警告1条）；TypeScript/Vite1620模块，主JS352.58kB；最终Edge398项（612d2d43-0a62-4a7f-bd8a-589e710be2df，399行含截图目录），新增9项角色交流入口、精确顺序预览、取消、有限轮次及再次明确发起。上一轮浏览器Job无法恢复，重新完整运行通过。截图frontend/logs/ui-smoke/role-exchange-alpha6-1280x800.png。专项覆盖旧群聊/私聊隔离、共同可见记忆、状态关系版本、幂等、停止、预算、恢复及运行期间资料撤销。静态审查补自动朗读排除及精确run_id历史查询。历史三个候选包指纹不变；仅全Mock，不操作正式库、调用真实接口、安装依赖或重新打包；人工0/237。
+
+## v0.9.0-alpha.7 CL-901F
+会话资料范围导出、待审导入、删除及撤权、审计和恢复保护，schema46。下一阶段v0.9.0候选包回归和部署验证；角色/媒体导入导出及全历史清理仍待。[241项验收](../testing/manual_acceptance_v090_alpha7.md)。
+
+alpha.7 最终验证
+v0.9.0-alpha.7 / P9-privacy，schema46，dist-v46-privacy；新增专项3/3（760ed36e-9143-4750-8bd9-6d9c4d05ed26，3.14秒），最终后端全量254/254（793fc306-ccb1-45cc-9099-9d4bb9009b1d，229.71秒，既有AnyIO警告1条）；TypeScript/Vite1621模块，主JS359.61kB；最终Edge410项（1f876029-807f-4f82-bb0b-33c8dfa2039a，411行含截图目录），新增12项导入预览/取消/确认、删除范围/取消/确认及审计、独立撤权与保留资料；截图frontend/logs/ui-smoke/privacy-alpha7-1280x800.png。专项覆盖导出范围、待审导入/重复/字段检查、版本冲突、共享副本处理、原历史保留、陪伴/状态撤权、恢复审计；最终全量含审计恢复校验与会话revision刷新。三个历史候选包SHA256保持。角色/媒体移植及完整历史清理仍待专项，不宣称安全擦除。未操作正式库、真实调用、安装依赖或重新打包；人工0/241。

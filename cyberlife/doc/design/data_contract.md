@@ -269,3 +269,6 @@ role_exchanges(run_id PK FK runs,cid FK conversations,request_id,request_json,ma
 
 ## v0.9.0-alpha.7 schema46
 privacy_audit(id PK,cid FK,action delete/revoke/import,counts_json,created_at)，不存正文或授权，最近100、最多1000/会话。资料治理使用120秒签名预览，确认事务内复验范围及版本；导入记忆/事件新ID待审核，撤权关闭记忆/联网/定时/陪伴/状态/共享及自动朗读，删除选定资料及源共享副本，保留聊天/费用/历史快照/资产/备份。
+
+## v0.9.0-rc.1
+沿用schema46，不新增迁移或授权。旧schema39逐级迁移保留schema-v39至45一致备份；恢复保持原授权撤销，旧版回退使用匹配备份及独立目录。

@@ -1,5 +1,9 @@
 """Validate the extracted release from a clean temporary home, with no model/API traffic."""
 import argparse
+import hashlib
+import shutil
+import sqlite3
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -11,7 +15,7 @@ from urllib.request import build_opener, ProxyHandler, Request
 from uuid import uuid4
 import zipfile
 
-def main(archive):
+def main(archive,previous=None):
     with TemporaryDirectory(prefix="cyberlife-portable-") as tmp:
         root=Path(tmp)
         extracted=root/"portable space"
@@ -62,7 +66,7 @@ def main(archive):
                 raw=response.read()
                 return json.loads(raw) if "application/json" in response.headers.get("Content-Type","") else raw
         process=None
-        def start():
+        def start(expected_version="0.9.0-rc.1",expected_schema=46):
             nonlocal process,token
             token=None
             process=subprocess.Popen(command+["--ui"],cwd=root,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
@@ -72,7 +76,7 @@ def main(archive):
                     raise RuntimeError("Packaged server exited")
                 try:
                     health=request("/api/v1/health")
-                    if health["version"]=="0.9.0-alpha.7" and health["db_schema"]==46:
+                    if health["version"]==expected_version and health["db_schema"]==expected_schema:
                         token=request("/api/v1/session")["token"]
                         return
                 except (OSError,ValueError,KeyError):
@@ -252,7 +256,144 @@ def main(archive):
             assert request("/api/v1/outbox")["items"][0]["status"]=="sent"
             assert not request("/api/v1/channel-accounts")["items"][0]["enabled"]
             print("PASS packaged local channel review, dedup, metadata and restore revocation",flush=True)
+            request("/api/v1/runtime/pause",{"paused":False})
+            # New v0.9 local features, verified against the extracted package.
+            role_path="/api/v1/characters/"+rid
+            current=next(x for x in request("/api/v1/characters")["items"] if x["id"]==rid)
+            h=request(role_path+"/growth-proposals",{"expected_revision":current["revision"],"patch":{"style":"portable growth"},"reason":"manual fixture"})
+            proposal=h["proposals"][0]
+            assert proposal["status"]=="pending"
+            current=request(role_path+"/growth-proposals/"+proposal["id"]+"/review",{"expected_revision":current["revision"],"expected_proposal_revision":proposal["revision"],"decision":"approve","confirm":True})
+            assert current["style"]=="portable growth"
+            assert len(request(role_path+"/persona-history")["versions"])==2
+            base="/api/v1/conversations/"+cid
+            privacy=base+"/privacy"
+            original_history=request(base+"/messages")["items"]
+            body={"expected_revision":request(base)["revision"],"memories":[{"content":"portable personal fixture","category":"preference"}],"events":[{"kind":"plan","title":"portable event","description":"fixture"}]}
+            p=request(privacy+"/import-preview",body)
+            assert p["status"]=="pending" and not request(base+"/memories")["items"]
+            request(privacy+"/import",{**body,"approval_token":p["approval_token"],"confirm":True})
+            assert request(base+"/memories")["items"][0]["status"]=="pending"
+            assert request(base+"/life-events")["items"][0]["status"]=="pending"
+            exported=request(privacy+"/export",{"sections":["memories","events"]})
+            assert exported["format"]=="cyberlife-personal-data-v1" and exported["sections"]["memories"][0]["content"]=="portable personal fixture"
+            assert "guard_json" not in str(exported) and "messages" not in exported["sections"]
+            state=base+"/social/"+rid+"/state"
+            assert not request(state)["active"]
+            assert request(state,{"expected_revision":0,"action":"set","enabled":True,"activity":"portable state","confirm":True},"PATCH")["active"]
+            policy=base+"/companion-policy"
+            assert not request(policy)["enabled"]
+            cfg={"expected_revision":0,"enabled":True,"allow_greeting":True,"allow_event":True,"quiet_start":"22:00","quiet_end":"08:00","offset_minutes":480,"cooldown_minutes":120,"confirm":True}
+            assert request(policy,cfg,"PATCH")["active"]
+            # Revocation retains the imported data and chat history.
+            revoke={"expected_revision":request(base)["revision"],"action":"revoke","sections":[]}
+            p=request(privacy+"/preview",revoke)
+            request(privacy+"/apply",{**revoke,"approval_token":p["approval_token"],"confirm":True})
+            assert not request(policy)["enabled"] and not request(state)["active"]
+            assert request(base+"/memory-policy")["mode"]=="off"
+            assert request(base+"/messages")["items"]==original_history
+            assert request(base+"/memories")["items"][0]["status"]=="pending"
+            print("PASS packaged persona growth, pending personal import/export, state and companion revocation",flush=True)
+            second=request("/api/v1/characters",{"name":"Portable second role"})["id"]
+            group=request("/api/v1/conversations",{"title":"Portable exchange","kind":"group","member_ids":[rid,second]})["id"]
+            gp="/api/v1/conversations/"+group
+            exchange={"request_id":str(uuid4()),"topic":"portable exchange","participant_ids":[rid,second],"turns":2,"include_context":False}
+            p=request(gp+"/role-exchange/preview",exchange)
+            assert p["turn_order"]==[rid,second] and p["external_requests"]==0
+            rr=request(gp+"/role-exchange",{**exchange,"approval_token":p["approval_token"],"confirm":True})["run_id"]
+            deadline=time.monotonic()+20
+            while time.monotonic()<deadline:
+                result=request("/api/v1/runs/"+rr)
+                if result["status"]=="completed":break
+                if result["status"] in ("failed","cancelled","interrupted"):raise RuntimeError("Packaged exchange failed: "+str(result["status"]))
+                time.sleep(.15)
+            else:raise RuntimeError("Packaged exchange timed out")
+            assert result["role_exchange"] and result["completed_turns"]==2
+            assert len(request(gp+"/messages")["items"])==3
+            assert request(gp+"/role-exchange",{**exchange,"approval_token":p["approval_token"],"confirm":True})["run_id"]==rr
+            print("PASS packaged bounded role exchange and idempotency",flush=True)
+            delete={"expected_revision":request(base)["revision"],"action":"delete","sections":["memories","events"]}
+            p=request(privacy+"/preview",delete)
+            assert p["counts"]["memories"]==1 and p["counts"]["events"]==1
+            request(privacy+"/apply",{**delete,"approval_token":p["approval_token"],"confirm":True})
+            assert not request(base+"/memories")["items"] and not request(base+"/life-events")["items"]
+            assert request(base+"/messages")["items"]==original_history
+            assert len(request(privacy+"/audit")["items"])==3
+            # Active personal grants are closed by restore, not resumed.
+            cfg["expected_revision"]=request(policy)["revision"]
+            assert request(policy,cfg,"PATCH")["active"]
+            state_rev=request(state)["revision"]
+            assert request(state,{"expected_revision":state_rev,"action":"set","enabled":True,"activity":"restore fixture","confirm":True},"PATCH")["active"]
             stop()
+            cli("--backup-db")
+            latest=max((home/"backups").glob("manual-*.zip"),key=lambda p:p.stat().st_mtime_ns)
+            cli("--restore-db",str(latest),"--confirm-restore")
+            start()
+            assert request("/api/v1/runtime")["paused"]
+            assert not request(policy)["enabled"] and not request(state)["active"]
+            assert len(request(privacy+"/audit")["items"])==3
+            assert request(base+"/messages")["items"]==original_history
+            assert request("/api/v1/runs/"+rr)["role_exchange"]
+            assert request(fp)==content and request(original_path)==png and request(audio_path)==wav
+            print("PASS packaged privacy deletion, audit, restored personal grants and asset/history integrity",flush=True)
+            stop()
+            if previous:
+                # Prior release runs only against a new isolated temporary root.
+                expected_hash="daad71bebcc98e83f358997c905863b126bbe4919b3148ff0d19200441070854"
+                with previous.open("rb") as f:
+                    assert hashlib.file_digest(f,"sha256").hexdigest()==expected_hash
+                old_dir=root/"previous portable"
+                old_dir.mkdir()
+                with zipfile.ZipFile(previous) as z:
+                    for entry in z.infolist():
+                        if not (old_dir/entry.filename).resolve().is_relative_to(old_dir):
+                            raise RuntimeError("Unsafe previous ZIP path")
+                    z.extractall(old_dir)
+                old_package,=list(old_dir.iterdir())
+                new_command=command
+                old_command=[str(old_package/"runtime"/"python.exe"),"-I","-B","-m","cyberlife"]
+                command=old_command
+                home=root/"upgrade home";home.mkdir()
+                (home/"config.toml").write_text("[server]\nport="+str(port)+"\n",encoding="utf-8")
+                env["CYBERLIFE_HOME"]=str(home)
+                cli("--verify-release")
+                start("0.8.0-rc.1",39)
+                old_role=request("/api/v1/characters",{"name":"Migration fixture"})["id"]
+                old_cid=request("/api/v1/conversations",{"title":"Migration fixture","member_ids":[old_role]})["id"]
+                old_base="/api/v1/conversations/"+old_cid
+                old_memory=request(old_base+"/memories",{"content":"migration sentinel"})
+                stop()
+                cli("--backup-db")
+                prior_backup,=list((home/"backups").glob("manual-*.sqlite3"))
+                with closing(sqlite3.connect(prior_backup)) as db:
+                    assert db.execute("PRAGMA user_version").fetchone()[0]==39
+                command=new_command
+                start()
+                assert request(old_base+"/memories")["items"][0]["id"]==old_memory["id"]
+                assert request(old_base+"/memories")["items"][0]["content"]=="migration sentinel"
+                assert not request(old_base+"/companion-policy")["enabled"]
+                assert not request(old_base+"/privacy/audit")["items"]
+                stop()
+                for version in range(39,46):
+                    migration,=list((home/"backups").glob(f"schema-v{version}-*.sqlite3"))
+                    with closing(sqlite3.connect(migration)) as db:
+                        assert db.execute("PRAGMA user_version").fetchone()[0]==version
+                        assert db.execute("PRAGMA integrity_check").fetchone()[0]=="ok"
+                with closing(sqlite3.connect(home/"data"/"cyberlife.sqlite3")) as db:
+                    assert db.execute("PRAGMA user_version").fetchone()[0]==46
+                    assert not db.execute("PRAGMA foreign_key_check").fetchone()
+                print("PASS actual v0.8.0 package migration schema39 to 46, seven consistent backups",flush=True)
+                # Roll back into a separate root; do not hand the migrated database to old code.
+                rollback=root/"rollback home";rollback.mkdir()
+                (rollback/"data").mkdir()
+                shutil.copy2(prior_backup,rollback/"data"/"cyberlife.sqlite3")
+                (rollback/"config.toml").write_text("[server]\nport="+str(port)+"\n",encoding="utf-8")
+                env["CYBERLIFE_HOME"]=str(rollback)
+                command=old_command
+                start("0.8.0-rc.1",39)
+                assert request(old_base+"/memories")["items"][0]["id"]==old_memory["id"]
+                stop()
+                print("PASS old package rollback with matching stopped backup in separate root",flush=True)
             print("PASS portable release smoke",flush=True)
         finally:
             if process and process.poll() is None:
@@ -267,4 +408,6 @@ def main(archive):
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("archive",type=Path)
-    main(parser.parse_args().archive.resolve())
+    parser.add_argument("--previous",type=Path)
+    args=parser.parse_args()
+    main(args.archive.resolve(),args.previous.resolve() if args.previous else None)

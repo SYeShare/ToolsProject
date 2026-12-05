@@ -290,3 +290,9 @@ v0.9.0-alpha.4 / P9-character-evolution，schema43，dist-v43-character-evolutio
 
 alpha.5 最终验证
 v0.9.0-alpha.5 / P9-companion-policy，schema44，dist-v44-companion-policy；新增后端专项3/3（76844374-f1f5-4be8-b9c8-106116a7857d，2.75秒），全量后端246/246（2407a8e6-b029-4c11-ac0b-ec98ef6ccfb0，200.24秒，既有AnyIO警告1条）；TypeScript/Vite1619模块最终构建通过，主JS347.66 kB，无体积警告；最终Edge389项（6bd00db3-64fd-4f34-85b6-da99b3f69ea5，390行含截图目录），新增10项含隔离Mock目标、默认关闭、取消、授权不自动建任务、精确预览与费用、取消/刷新预览、创建、撤权、删除；截图frontend/logs/ui-smoke/companion-alpha5-1280x800.png。首轮浏览器所选目标未找到可用Mock私聊，移至独立Mock夹具后修复测试断言引号，最终全量通过，不放宽模型保护。专项覆盖事件来源变更、预览篡改及重放、禁止普通编辑、每日上限、安静时段、暂停撤权、重启不补发、角色版本变化及恢复。三个历史候选包SHA256保持。仅固定文本单次陪伴，不支持AI/群聊陪伴或自动随机触发；已发送提醒属于聊天历史，切换外部模型后需遵循现有聊天授权范围。未操作正式库、真实调用、安装依赖或重新打包；人工0/233。
+
+## v0.9.0-alpha.6 CL-901E
+独立多角色交流、精确预览、固定轮次、共同可见上下文及停止保护，schema45。下一批CL-901F数据治理。[237项验收](../testing/manual_acceptance_v090_alpha6.md)。
+
+alpha.6 最终验证
+v0.9.0-alpha.6 / P9-role-exchange，schema45，dist-v45-role-exchange；最终专项5/5（7e886e93-4e27-4483-a826-632c7e13ac91，4.03秒），后端全量251/251（f001bb50-1cf1-4786-9cb9-c3a97a44aedb，212.70秒，既有AnyIO警告1条）；TypeScript/Vite1620模块，主JS352.58kB；最终Edge398项（612d2d43-0a62-4a7f-bd8a-589e710be2df，399行含截图目录），新增9项角色交流入口、精确顺序预览、取消、有限轮次及再次明确发起。上一轮浏览器Job无法恢复，重新完整运行通过。截图frontend/logs/ui-smoke/role-exchange-alpha6-1280x800.png。专项覆盖旧群聊/私聊隔离、共同可见记忆、状态关系版本、幂等、停止、预算、恢复及运行期间资料撤销。静态审查补自动朗读排除及精确run_id历史查询。历史三个候选包指纹不变；仅全Mock，不操作正式库、调用真实接口、安装依赖或重新打包；人工0/237。

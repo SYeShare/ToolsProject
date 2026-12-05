@@ -191,6 +191,17 @@ class Archive(StrictModel):
     expected_revision: int=Field(ge=1)
 
 
+class RoleExchangePreview(StrictModel):
+    request_id: UUID
+    topic: str=Field(min_length=1,max_length=1000)
+    participant_ids: list[UUID]=Field(min_length=2,max_length=10)
+    turns: int=Field(ge=2,le=10,strict=True)
+    include_context: bool=Field(default=False,strict=True)
+
+class RoleExchangeConfirm(RoleExchangePreview):
+    approval_token: str=Field(max_length=100)
+    confirm: Literal[True]
+
 class CompanionPolicyPatch(StrictModel):
     expected_revision: int=Field(ge=0,strict=True)
     enabled: bool=Field(strict=True)
@@ -872,7 +883,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/health")
     async def health(request:Request):
-        return {"version":__version__,"readiness":"ready","db_schema":44,"companion_policy":True,"character_evolution":True,"memory_lineage":True,"structured_memory":True,"life_events":True,"persona_versions":True,"channel_retention":True,"channel_governance":True,"channel_scheduled_drafts":True,"channel_model_drafts":True,"channel_mock_drafts":True,"bilibili_article_workflow":True,"x_protocol_sandbox":True,"qq_protocol_sandbox":True,"channel_accounts":True,"local_file_assets":True,"image_resource_policy":True,"comfyui_image_generation":True,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
+        return {"version":__version__,"readiness":"ready","db_schema":45,"role_exchange":True,"companion_policy":True,"character_evolution":True,"memory_lineage":True,"structured_memory":True,"life_events":True,"persona_versions":True,"channel_retention":True,"channel_governance":True,"channel_scheduled_drafts":True,"channel_model_drafts":True,"channel_mock_drafts":True,"bilibili_article_workflow":True,"x_protocol_sandbox":True,"qq_protocol_sandbox":True,"channel_accounts":True,"local_file_assets":True,"image_resource_policy":True,"comfyui_image_generation":True,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
 
     @app.get(prefix+"/session")
     async def session(request:Request):
@@ -919,6 +930,14 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     async def desktop_notifications(svc:Auth):
         from .desktop import notification_count
         return notification_count(svc)
+
+    @app.post(prefix+"/conversations/{cid}/role-exchange/preview")
+    async def role_exchange_preview(cid:UUID,body:RoleExchangePreview,svc:Auth):
+        return svc.role_exchange.preview(str(cid),body.model_dump(mode="json"))
+
+    @app.post(prefix+"/conversations/{cid}/role-exchange",status_code=202)
+    async def role_exchange_start(cid:UUID,body:RoleExchangeConfirm,svc:Auth):
+        return svc.role_exchange.submit(str(cid),body.model_dump(mode="json",exclude={"approval_token","confirm"}),body.approval_token)
 
     @app.get(prefix+"/conversations/{cid}/companion-policy")
     async def companion_policy(cid:UUID,request:Request,svc:Auth):

@@ -134,6 +134,7 @@ class AutoSpeech:
               AND u.seq>? AND m.seq>? AND m.sender_kind='character'
               AND m.status='committed' AND r.status='completed' AND r.retry_of IS NULL
               AND NOT EXISTS(SELECT 1 FROM proactive_runs p WHERE p.run_id=r.id)
+              AND NOT EXISTS(SELECT 1 FROM role_exchanges x WHERE x.run_id=r.id)
               AND NOT EXISTS(SELECT 1 FROM diagnostic_runs d WHERE d.run_id=r.id)
               AND NOT EXISTS(SELECT 1 FROM tts_requests t WHERE t.message_id=m.id AND t.auto_mode=1)
               AND (SELECT COUNT(*) FROM messages x WHERE x.run_id=m.run_id AND x.sender_kind='character' AND x.status='committed' AND x.seq<=m.seq)<=?

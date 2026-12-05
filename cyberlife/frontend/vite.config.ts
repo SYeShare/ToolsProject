@@ -9,7 +9,7 @@ export default defineConfig(({command})=>{
   return {
   plugins: [react(),{name:'cyberlife-build-info',generateBundle(){this.emitFile({type:'asset',fileName:'build-info.json',source:JSON.stringify(info,null,2)})}}],
   define:{__CYBERLIFE_BUILD__:JSON.stringify(info)},
-  build: { outDir: 'dist-v44-companion-policy', rollupOptions:{output:{manualChunks(id){if(id.includes('/node_modules/react/')||id.includes('/node_modules/react-dom/')||id.includes('/node_modules/scheduler/'))return 'react-runtime'}}} },
+  build: { outDir: 'dist-v45-role-exchange', rollupOptions:{output:{manualChunks(id){if(id.includes('/node_modules/react/')||id.includes('/node_modules/react-dom/')||id.includes('/node_modules/scheduler/'))return 'react-runtime'}}} },
   server: { host: '127.0.0.1', port: 5173, strictPort: true, cors: false, proxy },
   preview: { host: '127.0.0.1', port: 4173, strictPort: true, cors: false, proxy }
   }

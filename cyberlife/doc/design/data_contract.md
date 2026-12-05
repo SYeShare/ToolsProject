@@ -263,3 +263,6 @@ character_states(cid,rid,member_epoch PK,mood,energy,activity,enabled,locked,as_
 
 ## v0.9.0-alpha.5 schema44
 companion_policies(cid PK,enabled,allow_greeting,allow_event,quiet_start/end,offset_minutes,cooldown_minutes,issued_at,expires_at,guard_json,revision)，7天Mock私聊授权，120分钟以上冷却，非空安静时段。companion_jobs(job_id PK FK scheduled_jobs,cid FK policy,policy_revision,event_id,event_revision,created_at)，事件可删除保留来源ID供失效判断，单次固定文本、最多500条/会话。确认同事务写任务和关联；普通编辑禁止、删除允许；执行重新检查策略、来源及额度，恢复关闭全部策略及任务。
+
+## v0.9.0-alpha.6 schema45
+role_exchanges(run_id PK FK runs,cid FK conversations,request_id,request_json,material_digest,created_at)，会话+请求ID唯一；仅全Mock群聊，精确主题/顺序/资料摘要绑定120秒预览，复用原runs/turns/messages；每轮开始及提交前验证完整范围，普通重试禁止；恢复不续跑。

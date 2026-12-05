@@ -47,6 +47,8 @@ class ChatService:
         self.personal_memory=PersonalMemory(self)
         from .evolution import CharacterEvolution
         self.evolution=CharacterEvolution(self)
+        from .role_exchange import RoleExchange
+        self.role_exchange=RoleExchange(self)
 
     def get_info_tools(self):
         from .info_tools import InfoTools
@@ -99,6 +101,8 @@ class ChatService:
         row["turn_metrics"]=[self.turn_metrics(t) for t in self.db.all("SELECT * FROM turns WHERE run_id=? ORDER BY turn_index",(row["id"],))]
         if self.db.one("SELECT run_id FROM proactive_runs WHERE run_id=?",(row["id"],)):
             row["proactive"]=True
+        if self.db.one("SELECT run_id FROM role_exchanges WHERE run_id=?",(row["id"],)):
+            row["role_exchange"]=True
         turn=self.db.one("SELECT character_id FROM turns WHERE run_id=? AND turn_index=?",(row["id"],row["current_turn"]))
         row["current_character_id"]=turn["character_id"] if turn else None
         row["completed_turns"]=self.db.one("SELECT COUNT(*) AS n FROM turns WHERE run_id=? AND status='completed'",(row["id"],))["n"]
@@ -1000,6 +1004,8 @@ class ChatService:
 
     def retry_plan(self,rid):
         old=self.run(rid)
+        if self.db.one("SELECT run_id FROM role_exchanges WHERE run_id=?",(rid,)):
+            raise Problem("INVALID_ARGUMENT","角色交流请重新预览发起，不支持直接重试",409)
         if self.db.one("SELECT message_id FROM message_assets WHERE message_id=?",(old["trigger_message_id"],)):
             raise Problem("INVALID_ARGUMENT","图片消息失败后请重新选图确认，不支持直接重试",409)
         if self.db.one("SELECT run_id FROM diagnostic_runs WHERE run_id=?",(rid,)):
@@ -1171,6 +1177,10 @@ class ChatService:
                     trigger=require(self.db.one("SELECT seq,content FROM messages WHERE id=?",(run["trigger_message_id"],)))
                     group=self.conversation(cid)["kind"]=="group"
                     history=list(reversed(self.db.all("SELECT sender_kind,content,character_id,display_name_snapshot,seq FROM messages WHERE conversation_id=? AND status='committed' AND seq>=? AND seq<=? ORDER BY seq DESC LIMIT 100",(cid,snap.get("history_from_seq",1),self.next_seq(cid)-1 if group else trigger["seq"]))))
+                    exchange=None
+                    if snap.get("role_exchange"):
+                        exchange=self.role_exchange.verify(run)
+                        history=self.db.all("SELECT sender_kind,content,character_id,display_name_snapshot,seq FROM messages WHERE conversation_id=? AND run_id=? AND status='committed' AND seq>=? ORDER BY seq",(cid,rid,trigger["seq"]))
                     if group:
                         for entry in history:
                             if entry["sender_kind"]=="character" and entry["character_id"]!=ch["id"]:
@@ -1192,6 +1202,9 @@ class ChatService:
                     if model["provider"]=="mock" and "group_guard" not in snap and "vision_guard" not in snap and snap.get("tool_mode","off")=="off" and not (policy and policy["mode"]=="off") and all(self.model(self.character(m["character_id"])["model_profile_id"])["provider"]=="mock" for m in self.members(cid)):
                         extra_context=self.evolution.context(cid,ch["id"])
                         base+=size(extra_context)+16 if extra_context else 0
+                    if exchange:
+                        extra_context,memories,limit=self.role_exchange.context(exchange,ch["id"])
+                        base+=size(extra_context)+16+sum(size(m)+16 for m in memories)
                     if "context_guard" in snap:
                         if live_role["revision"]!=ch["revision"]:
                             raise Problem("REVISION_CONFLICT","角色配置已修改，请重新确认",409)
@@ -1305,6 +1318,7 @@ class ChatService:
                     live=self.run(rid)
                     if live["status"]!="running" or live["execution_token"]!=token:
                         return
+                    if exchange:self.role_exchange.verify(run)
                     mid=uid()
                     self.db.execute("INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?,?,?)",(mid,cid,self.next_seq(cid),"character",ch["id"],ch["name"],"".join(parts),"committed",None,rid,now()))
                     if "context_guard" in snap or "group_context_guard" in snap or memories or extra_context:

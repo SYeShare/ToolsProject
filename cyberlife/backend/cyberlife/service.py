@@ -66,6 +66,7 @@ class ChatService:
     def runtime(self):
         active = self.db.one("SELECT COUNT(*) AS n FROM runs WHERE status IN ('queued','running','cancel_requested')")["n"]
         return {"paused":self.paused,"closing":self.closing,"storage_fault":self.storage_fault,
+                "scheduler_clock_blocked":getattr(self,"scheduler_clock_blocked",False),
                 "disk":self.db.disk_status(),
                 "executing":len(self.executing),"queued":max(0,active-len(self.executing)),
                 "max_parallel_runs":self.settings.max_parallel_runs,"queue_capacity":self.settings.queue_capacity,

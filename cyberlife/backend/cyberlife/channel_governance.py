@@ -104,12 +104,13 @@ class ChannelGovernance:
             self.apply_drafts(rows)
         return {"redacted":len(rows),"logical_only":True}
 
-    def tick(self,when):
+    def tick(self,when,revoke_only=False):
         if self.c.svc.paused or self.c.svc.closing or self.c.svc.storage_fault or self.c.models.active:return
         when=when.astimezone(timezone.utc)
         current=when.isoformat();day=current[:10]
         latest=(when+timedelta(days=7)).isoformat()
-        p=self.db.one("SELECT * FROM channel_retention WHERE enabled=1 AND (expires_at<=? OR expires_at>? OR last_run_day IS NULL OR last_run_day<?) ORDER BY channel_id LIMIT 1",(current,latest,day))
+        condition="(expires_at<=? OR expires_at>?)" if revoke_only else "(expires_at<=? OR expires_at>? OR last_run_day IS NULL OR last_run_day<?)"
+        p=self.db.one("SELECT * FROM channel_retention WHERE enabled=1 AND "+condition+" ORDER BY channel_id LIMIT 1",(current,latest) if revoke_only else (current,latest,day))
         if not p:return
         cid=p["channel_id"]
         with self.db.tx():

@@ -97,8 +97,27 @@ npm.cmd --prefix frontend run build -- --outDir logs/ui-smoke/storage-dist
 
 2026-12-08 补跑修正后全量后端回归：274 passed、1条既有AnyIO弃用警告、0 failed，388.36秒，exit0，任务2d1af70d-0244-4107-bbf1-cb85fef3ecdf。上轮联网夹具失败已关闭；CL-1001A与B-01～B-05累计源码达到本地提交门槛。最终RC全量Edge、真实设备/满盘、长时耐久及人工验收仍待。
 
+## B-06 异常退出、恢复及时间变化（2026-12-08）
+- [x] 新增backend/tests/test_crash_recovery.py：独立pytest临时数据根启动真实Python子进程，使用Mock完成一轮聊天、让第二轮模型流等待及另一个会话排队；实际X沙箱发送路径完成数据库占用及预算记录后，注入仅本地模拟的publish，确认outbox=sending/沙箱attempt=reserved，再开启未提交的SQLite历史修改事务并调用os._exit(73)。只终止测试子进程，不退出用户服务。
+- [x] 子进程真实退出后重启隔离实例，验证单实例锁释放、未提交历史修改回滚、已提交历史完整、运行中/排队任务interrupted及单次终态SSE、同client_message_id重放返回原run、已预留额度不释放为可再次消耗、不自动调用模型；实际X沙箱外发unknown、费用60模拟微单位/写次数1保留，重复发送409。历史、用量、外键、integrity_check通过；重复recover不重复写终态事件，新手动聊天可正常执行。
+- [x] 同一隔离子进程额外构造图片生成、TTS/STT、通用媒体及其usage、联网请求/审计、渠道模型费用的进行中记录；重启后unknown或既有审计failed语义，不产生预览或音频。旧会话令牌401、旧图片审批403；未执行真实图片/语音进程的强杀、真实网络或外部平台。费用unknown不代表已知实际账单或远端已停止。
+- [x] Scheduler运行时采样UTC墙钟高水位和单调时钟（生产默认monotonic，可注入测试）。墙钟回拨时暂停自动消息及渠道定时草稿，恢复到高水位后将已到期槽位按过期跳过；两次采样墙钟正向间隔或单调间隔超过60秒，按错过槽位处理，不补发。原有启动/逾期、唯一发生记录、审批和额度规则保持。校时异常期间或恢复采样仅允许撤销无效渠道保留授权，不自动清理；正常采样再执行原规则。主动AI每轮出发与结果提交时检查回拨/发生时间，CLOCK_CHANGED阻止失效结果提交。已发请求仍可能消耗额度。
+- [x] runtime新增向后兼容字段scheduler_clock_blocked，系统设置→调度与服务显示校时警告，普通手动聊天不因该标记禁用。不增加schema或依赖。回拨高水位为进程内状态，不声称防止跨重启恶意调时或涵盖所有手动授权的时钟攻击；重启仍用既有到期及幂等规则。60秒是本次保守阈值，不是系统休眠事件通知；实际Windows睡眠/唤醒、时间调整及页面端到端待最终RC。
+
+专项证据：第一次3项中2通过，真实退出流程已到恢复检查但测试SQL status列名歧义，修正为u.status（ed995c4f-11fe-4055-8718-d903c2ef372f）；扩展回归21通过、1失败暴露时钟恢复窗口未撤销过期渠道保留授权（918ef04a-7485-4bd3-ac4f-d6ae6421b638）。修复恢复窗口revoke_only并补主动AI结果拒绝用例后，崩溃恢复/调度/渠道定时/渠道保留/主动任务23/23通过（c19b0695-ea13-47bc-8aac-388f7f451b73，36.92秒，exit0，既有AnyIO警告1条）。新增4项（含在途主动消息回拨拒绝）；前端TypeScript/Vite隔离构建通过（524ba7d9-f5ed-4268-8760-5caa7d5a917d，1621模块，主JS361.46kB）。
+
+复现（仓库cyberlife目录，已安装开发环境，全部合成数据）：
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest backend/tests/test_crash_recovery.py backend/tests/test_scheduler.py backend/tests/test_channel_schedules.py backend/tests/test_channel_retention.py backend/tests/test_proactive.py -q
+npm.cmd --prefix frontend run build -- --outDir logs/ui-smoke/clock-dist
+```
+
+最终RC人工V100-B01：先使用上述隔离用例验证真实子进程异常退出、历史和额度一致、锁释放、unknown不重复发送、旧授权失效及重启后重新手动聊天。使用独立Mock环境设置定时文字/主动任务和本地渠道草稿，记录计划时间与发生记录；在独立测试机或注入时钟模拟回拨、正向跳变和睡眠，进入系统设置→调度与服务检查回拨警告，确认过期不补发、正常下一时段可执行，旧主动结果不落盘、撤权可用。禁止在生产机改系统时间或强杀正式进程。实际Windows休眠/唤醒、真实外部接口、UI、跨重启校时等仍需分别验证；人工结果不勾选。
+
+全量后端复验：278 passed、0 failed、1条既有AnyIO弃用警告，394.01秒，exit0（任务0ae037cc-cad0-4489-8f79-aac22d738883）。B-06本地开发子批达到独立提交门槛，schema46及两份历史候选ZIP SHA256保持不变；B-07真实24小时耐久及最终RC实际Windows校时/睡眠、UI与人工验收仍未执行。
+
 ## 剩余关卡
-- [ ] B-06 异常退出/恢复、重复外发防护、时钟变化及睡眠唤醒。
 - [ ] B-07 24小时隔离耐久，记录内存、磁盘、异常及完整性；不以短压测代替。
 
 后续保留CL-1001B未完成状态，逐批验证。最终RC全量Edge、独立包、干净机、真实接口及集中人工验收另行执行。

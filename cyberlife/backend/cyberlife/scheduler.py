@@ -78,10 +78,18 @@ def quiet(job,when):
     return start!=end and (start<=local<end if start<end else local>=start or local<end)
 
 class Scheduler:
-    def __init__(self,svc,clock=None):
+    def __init__(self,svc,clock=None,elapsed_clock=None):
         self.svc=svc
         self.db=svc.db
         self.clock=clock or (lambda:datetime.now(UTC))
+        # Injected wall clocks advance explicitly in existing deterministic tests.
+        # Production samples monotonic time as well, to recognize long sleep/stalls.
+        self.elapsed_clock=elapsed_clock or (monotonic if clock is None else None)
+        self.last_wall=None
+        self.last_elapsed=None
+        self.clock_blocked=False
+        svc.scheduler_clock_blocked=False
+        svc.scheduler_clock_high_water=None
         self.task=None
         svc.scheduler_clock=self.clock
         from .companion import Companion
@@ -201,9 +209,29 @@ class Scheduler:
         return {"deleted":True}
 
     def tick(self,startup=False):
-        if getattr(self,"channel_schedules",None):self.channel_schedules.tick(startup)
-        if not startup and getattr(self,"channel_governance",None):self.channel_governance.tick(self.clock())
         when=self.clock()
+        elapsed=self.elapsed_clock() if self.elapsed_clock else None
+        previous=self.last_wall
+        gap=(when-previous).total_seconds() if previous is not None else 0
+        long_gap=elapsed is not None and self.last_elapsed is not None and (
+            elapsed-self.last_elapsed>60 or gap>60)
+        self.last_elapsed=elapsed
+        if previous is not None and when<previous:
+            # Retention can still revoke invalid grants; never create new
+            # scheduled messages/drafts while wall time is behind the high water.
+            self.clock_blocked=self.svc.scheduler_clock_blocked=True
+            if getattr(self,"channel_governance",None):
+                self.channel_governance.tick(when,revoke_only=True)
+            return
+        resumed=self.clock_blocked
+        self.clock_blocked=self.svc.scheduler_clock_blocked=False
+        self.last_wall=self.svc.scheduler_clock_high_water=when
+        # Treat an overdue slot after discontinuity like startup, not catch-up.
+        startup=startup or resumed or long_gap
+        if getattr(self,"channel_schedules",None):self.channel_schedules.tick(startup)
+        if getattr(self,"channel_governance",None):
+            if resumed or long_gap:self.channel_governance.tick(when,revoke_only=True)
+            elif not startup:self.channel_governance.tick(when)
         current=stamp(when)
         due=self.db.all("SELECT id FROM scheduled_jobs WHERE owner_id=? AND enabled=1 AND archived_at IS NULL AND next_due_at<=? ORDER BY next_due_at,id",(OWNER,current))
         for item in due:
@@ -320,6 +348,9 @@ def validate_proactive(svc,entry):
     job=require(svc.db.one("SELECT * FROM scheduled_jobs WHERE id=? AND archived_at IS NULL",(entry["job_id"],)))
     clock=svc.scheduler_clock()
     grant=json.loads(job["approval_json"] or "null")
+    high_water=getattr(svc,"scheduler_clock_high_water",None)
+    if getattr(svc,"scheduler_clock_blocked",False) or (high_water is not None and clock<high_water) or clock<parse(entry["scheduled_at"]):
+        raise Problem("CLOCK_CHANGED","系统时间回拨，主动任务已停止",409)
     if svc.paused or svc.closing or svc.storage_fault:
         raise Problem("PAUSED","主动任务暂停",409)
     if job["revision"]!=entry["job_revision"] or not grant or grant["expires_at"]<=stamp(clock) or task_guard(svc,job)!=grant["guard"]:

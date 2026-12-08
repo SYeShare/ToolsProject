@@ -1,5 +1,7 @@
 import hashlib
+import os
 import sqlite3
+import shutil
 from contextlib import contextmanager, closing
 from datetime import datetime, timezone
 from pathlib import Path
@@ -10,6 +12,12 @@ OWNER = "local"
 MOCK = "mock-default"
 ACTIVE = ("queued", "running", "cancel_requested")
 TERMINAL = ("completed", "failed", "cancelled", "interrupted")
+DISK_RESERVE_BYTES = 64 * 1024 * 1024
+WAL_RETAIN_BYTES = 16 * 1024 * 1024
+
+
+def sqlite_primary(error):
+    return getattr(error,"sqlite_errorcode",0) & 255
 
 
 def uid():
@@ -49,6 +57,8 @@ class Store:
         self.conn.execute("PRAGMA foreign_keys=ON")
         self.conn.execute("PRAGMA busy_timeout=5000")
         self.conn.execute("PRAGMA journal_mode=WAL")
+        self.conn.execute("PRAGMA journal_size_limit="+str(WAL_RETAIN_BYTES))
+        self.conn.execute("PRAGMA wal_autocheckpoint=1000")
         try:
             self.migrate()
         except BaseException:
@@ -932,8 +942,18 @@ class Store:
         backup_dir = self.root.parent / "backups"
         backup_dir.mkdir(exist_ok=True)
         backup = backup_dir / (f"schema-v{version}-" + uid() + ".sqlite3")
-        with closing(sqlite3.connect(backup)) as target:
-            c.backup(target)
+        from .file_assets import require_space
+        require_space(backup_dir,c.execute("PRAGMA page_count").fetchone()[0]*c.execute("PRAGMA page_size").fetchone()[0])
+        temp=backup.with_suffix(".tmp")
+        try:
+            with closing(sqlite3.connect(temp)) as target:
+                c.backup(target)
+                target.execute("PRAGMA journal_mode=DELETE")
+                if target.execute("PRAGMA integrity_check").fetchall()!=[("ok",)]:
+                    raise RuntimeError("Migration backup integrity check failed")
+            os.rename(temp,backup)
+        finally:
+            temp.unlink(missing_ok=True)
 
     def migrate_v2(self,migration,checksum2):
         c=self.conn
@@ -959,8 +979,19 @@ class Store:
             yield
             self.conn.execute("COMMIT")
         except BaseException:
-            self.conn.execute("ROLLBACK")
+            # SQLITE_FULL and certain IO errors can roll back automatically.
+            # Preserve the original failure instead of masking it.
+            if self.conn.in_transaction:
+                self.conn.execute("ROLLBACK")
             raise
+
+    def disk_status(self):
+        try:
+            free=shutil.disk_usage(self.root).free
+        except OSError:
+            free=None
+        return {"free_bytes":free,"reserve_bytes":DISK_RESERVE_BYTES,
+                "low":free is None or free<DISK_RESERVE_BYTES}
 
     def one(self, sql, args=()):
         row = self.conn.execute(sql,args).fetchone()

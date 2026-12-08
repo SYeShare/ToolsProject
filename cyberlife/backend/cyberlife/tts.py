@@ -79,6 +79,7 @@ class TTS:
 
     def guard(self,cid,mid,rid,day=None,quota=True):
         Media(self.svc).check()
+        if quota:self.svc.check_disk(engine.MAX_CLIP_BYTES)
         ch=self.svc.character(rid)
         if not ch["enabled"] or ch["archived_at"]:
             raise Problem("MEDIA_DISABLED","角色不可用",403)

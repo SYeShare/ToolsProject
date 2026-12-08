@@ -99,10 +99,10 @@ def test_public_addresses_and_direct_multi_ip(tmp_path,monkeypatch):
             await info.public_addresses("api.open-meteo.com")
         assert err.value.code=="ENDPOINT_BLOCKED"
         monkeypatch.setattr(loop,"getaddrinfo",resolver)
-        from types import SimpleNamespace
         store=Store(tmp_path/"data")
         from cyberlife.config import Settings
-        svc=SimpleNamespace(db=store,settings=Settings(tmp_path),paused=False,closing=False,storage_fault=False)
+        from cyberlife.service import ChatService
+        svc=ChatService(store,Settings(tmp_path))
         calls=[]
         original=httpx.AsyncClient
         def handler(req):

@@ -1,6 +1,7 @@
 import type {Page,StreamEvent} from '../types'
 const BASE='/api/v1'
 declare const __CYBERLIFE_BUILD__:{version:string;stage:string;built_at:string;kind:string}
+const UI_CONTRACT=__CYBERLIFE_BUILD__.version+'/1'
 export class ApiError extends Error {
   constructor(public code:string,message:string,public status:number){super(message)}
 }
@@ -12,10 +13,11 @@ async function checked(res:Response){
   throw new ApiError(body?.error?.code ?? 'HTTP_ERROR',body?.error?.message ?? ('请求失败 '+res.status),res.status)
 }
 export async function connect(signal?:AbortSignal){
+  token=null
   const health=await checked(await fetch(BASE+'/health',{signal,cache:'no-store'})).then(r=>r.json())
-  if(health.version!==__CYBERLIFE_BUILD__.version||!health.private_context){
+  if(health.version!==__CYBERLIFE_BUILD__.version||health.ui_contract!==UI_CONTRACT||!health.private_context){
     token=null
-    throw new Error('前后端版本不一致：网页 v'+__CYBERLIFE_BUILD__.version+'，服务 v'+(health.version??'未知')+'。请双击 Restart-CyberLife.bat 后刷新网页（Ctrl+F5）。')
+    throw new Error('前后端版本不一致：网页 v'+__CYBERLIFE_BUILD__.version+'，服务 v'+(health.version??'未知')+'。请更新完整程序包、重新启动后刷新网页（Ctrl+F5）。')
   }
   const session=await checked(await fetch(BASE+'/session',{signal,cache:'no-store'})).then(r=>r.json())
   if(typeof session.token!=='string'||!session.token||health.provider!=='mock')throw new Error('后端版本或模式不兼容')
@@ -26,7 +28,7 @@ export async function api<T>(path:string,opts:{method?:string;body?:unknown;sign
   if(!token)throw new Error('请先连接本地服务')
   const response=await checked(await fetch(BASE+path,{
     method:opts.method??'GET',signal:opts.signal,cache:'no-store',
-    headers:{'X-Session-Token':token,...(opts.body!==undefined?{'Content-Type':'application/json'}:{})},
+    headers:{'X-Session-Token':token,'X-CyberLife-UI':UI_CONTRACT,...(opts.body!==undefined?{'Content-Type':'application/json'}:{})},
     body:opts.body===undefined?undefined:JSON.stringify(opts.body)
   }))
   return response.json() as Promise<T>
@@ -45,11 +47,11 @@ export async function apiImage(path:string,signal?:AbortSignal):Promise<Blob>{
 }
 export async function uploadAvatar<T>(path:string,body:Blob,signal?:AbortSignal):Promise<T>{
   if(!token)throw new Error('请先连接本地服务')
-  return checked(await fetch(BASE+path,{method:'POST',body,signal,cache:'no-store',headers:{'X-Session-Token':token,'Content-Type':'image/png'}})).then(r=>r.json()) as Promise<T>
+  return checked(await fetch(BASE+path,{method:'POST',body,signal,cache:'no-store',headers:{'X-Session-Token':token,'X-CyberLife-UI':UI_CONTRACT,'Content-Type':'image/png'}})).then(r=>r.json()) as Promise<T>
 }
 export async function apiWav<T>(path:string,body:Blob,approval:string,signal?:AbortSignal):Promise<T>{
   if(!token)throw new Error('请先连接本地服务')
-  const response=await checked(await fetch(BASE+path,{method:'POST',body,signal,cache:'no-store',headers:{'Content-Type':'audio/wav','X-Session-Token':token,'X-Media-Approval':approval}}))
+  const response=await checked(await fetch(BASE+path,{method:'POST',body,signal,cache:'no-store',headers:{'Content-Type':'audio/wav','X-Session-Token':token,'X-CyberLife-UI':UI_CONTRACT,'X-Media-Approval':approval}}))
   return response.json() as Promise<T>
 }
 export async function allPages<T>(path:string,signal?:AbortSignal){
@@ -104,7 +106,7 @@ export async function streamRun(id:string,signal:AbortSignal,onEvent:(event:Stre
 
 export async function uploadFileAsset<T>(path:string,body:Blob,signal?:AbortSignal):Promise<T>{
   if(!token)throw new Error('请先连接本地服务')
-  return checked(await fetch(BASE+path,{method:'POST',body,signal,cache:'no-store',headers:{'X-Session-Token':token,'Content-Type':'application/octet-stream'}})).then(r=>r.json()) as Promise<T>
+  return checked(await fetch(BASE+path,{method:'POST',body,signal,cache:'no-store',headers:{'X-Session-Token':token,'X-CyberLife-UI':UI_CONTRACT,'Content-Type':'application/octet-stream'}})).then(r=>r.json()) as Promise<T>
 }
 export async function downloadFileAsset(path:string,signal?:AbortSignal):Promise<Blob>{
   if(!token)throw new Error('请先连接本地服务')

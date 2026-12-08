@@ -125,6 +125,7 @@ class Files:
         if count>=MAX_OBJECTS or total+len(data)>MAX_TOTAL:raise Problem("STORAGE_LIMIT","文件资产容量不足",409)
         try:require_space(objects(self.root,True),len(data))
         except RuntimeError:raise Problem("STORAGE_LIMIT","磁盘可用空间不足（保留16MiB）",409) from None
+        self.svc.check_disk(len(data))
         aid=uid();digest=hashlib.sha256(data).hexdigest()
         temp=objects(self.root,True)/(aid+".tmp")
         try:

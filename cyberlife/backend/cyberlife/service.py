@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import aclosing
 import json
 import hmac
 import hashlib
@@ -65,6 +66,7 @@ class ChatService:
     def runtime(self):
         active = self.db.one("SELECT COUNT(*) AS n FROM runs WHERE status IN ('queued','running','cancel_requested')")["n"]
         return {"paused":self.paused,"closing":self.closing,"storage_fault":self.storage_fault,
+                "disk":self.db.disk_status(),
                 "executing":len(self.executing),"queued":max(0,active-len(self.executing)),
                 "max_parallel_runs":self.settings.max_parallel_runs,"queue_capacity":self.settings.queue_capacity,
                 "queue_timeout_sec":self.settings.queue_timeout_sec,"run_timeout_sec":self.settings.run_timeout_sec}
@@ -76,10 +78,14 @@ class ChatService:
         return require(self.db.one("SELECT r.* FROM runs r JOIN conversations c ON c.id=r.conversation_id WHERE r.id=? AND c.owner_id=?",(rid,OWNER)))
 
     def turn_metrics(self,t):
+        usage=self.db.one("SELECT u.input_tokens,u.output_tokens,u.status,b.cost_nanos,b.currency,b.cached_tokens FROM usage u LEFT JOIN billing_entries b ON b.usage_id=u.id WHERE u.turn_id=? ORDER BY u.attempt_no DESC LIMIT 1",(t["id"],))
+        return self._turn_metrics(t,usage)
+
+    @staticmethod
+    def _turn_metrics(t,usage):
         snap=json.loads(t["model_snapshot_json"])
         model=snap["model"]
         from .billing import money
-        usage=self.db.one("SELECT u.input_tokens,u.output_tokens,u.status,b.cost_nanos,b.currency,b.cached_tokens FROM usage u LEFT JOIN billing_entries b ON b.usage_id=u.id WHERE u.turn_id=? ORDER BY u.attempt_no DESC LIMIT 1",(t["id"],))
         return {"turn_index":t["turn_index"],"character_name":snap["character"]["name"],"provider":model["provider"],"model_label":model["label"],"model_name":model["model_name"],"base_url":model.get("base_url",""),"status":t["status"],"elapsed_ms":snap.get("elapsed_ms"),"input_tokens":usage["input_tokens"] if usage and usage["status"]=="reported" else None,"output_tokens":usage["output_tokens"] if usage and usage["status"]=="reported" else None,"usage_status":usage["status"] if usage else None,"estimated_cost":money(usage["cost_nanos"]) if usage else None,"currency":usage["currency"] if usage else None,"cached_tokens":usage["cached_tokens"] if usage else None,"tool_mode":snap.get("tool_mode","off"),"tool_summary":snap.get("tool_summary")}
 
     def message_view(self,row):
@@ -94,6 +100,42 @@ class ChatService:
             if t:
                 row["model_source"]=self.turn_metrics(t)
         return row
+
+    def history_page(self,cid,before_seq,limit):
+        # Page by the existing (conversation_id, seq) index before loading
+        # related rows. Use the existing (run_id, turn_index) index for turns.
+        self.conversation(cid)
+        rows=self.db.all("SELECT * FROM messages WHERE conversation_id=? AND seq<? ORDER BY seq DESC LIMIT ?",(cid,before_seq,limit+1))
+        cursor=rows[limit-1]["seq"] if len(rows)>limit else None
+        page=list(reversed(rows[:limit]))
+        if not page:
+            return {"items":[],"next_cursor":None}
+        ids=tuple(row["id"] for row in page)
+        marks=",".join("?" for _ in ids)
+        attachments={}
+        for asset in self.db.all("SELECT a.message_id,a.asset_id,a.position,r.width,r.height,r.sha256 FROM message_assets a JOIN image_resources r ON r.id=a.asset_id WHERE a.message_id IN ("+marks+") ORDER BY a.message_id,a.position",ids):
+            attachments.setdefault(asset.pop("message_id"),[]).append(asset)
+        avatars={r["message_id"]:r["asset_id"] for r in self.db.all("SELECT message_id,asset_id FROM message_avatars WHERE message_id IN ("+marks+")",ids)}
+        run_ids=tuple(dict.fromkeys(row["run_id"] for row in page if row["run_id"]))
+        turns={}
+        usage={}
+        if run_ids:
+            run_marks=",".join("?" for _ in run_ids)
+            turns={r["message_id"]:r for r in self.db.all("SELECT * FROM turns WHERE run_id IN ("+run_marks+") AND message_id IN ("+marks+")",run_ids+ids)}
+            turn_ids=tuple(t["id"] for t in turns.values())
+            if turn_ids:
+                turn_marks=",".join("?" for _ in turn_ids)
+                usage={r["turn_id"]:r for r in self.db.all("SELECT u.turn_id,u.input_tokens,u.output_tokens,u.status,b.cost_nanos,b.currency,b.cached_tokens FROM usage u LEFT JOIN billing_entries b ON b.usage_id=u.id WHERE u.turn_id IN ("+turn_marks+") AND u.attempt_no=(SELECT MAX(latest.attempt_no) FROM usage latest WHERE latest.turn_id=u.turn_id)",turn_ids)}
+        for row in page:
+            mid=row["id"]
+            turn=turns.get(mid)
+            row["turn_index"]=turn["turn_index"] if turn else None
+            row["attachments"]=attachments.get(mid,[])
+            if row["sender_kind"]=="character":
+                row["avatar_asset_id"]=avatars.get(mid)
+                if turn and row["run_id"]:
+                    row["model_source"]=self._turn_metrics(turn,usage.get(turn["id"]))
+        return {"items":page,"next_cursor":cursor}
 
     def run_view(self,row):
         if row is None:
@@ -918,6 +960,13 @@ class ChatService:
             return self.private_preview(cid,plan,operation,content)
         return self.group_preview(cid,plan,operation,include_memory)
 
+    def check_disk(self,needed=0):
+        status=self.db.disk_status()
+        if status["free_bytes"] is None:
+            raise Problem("STORAGE_UNAVAILABLE","无法获取数据盘剩余空间，请检查磁盘后重试",503,True)
+        if status["free_bytes"]<status["reserve_bytes"]+needed:
+            raise Problem("DISK_LOW","数据盘剩余空间不足，请释放空间后重试（保留64MiB）",507,True)
+
     def check_capacity(self,cid):
         if self.storage_fault:
             raise Problem("STORAGE_ERROR","存储状态异常，请正常退出后重新启动",503)
@@ -925,6 +974,7 @@ class ChatService:
             raise Problem("PAUSED","全局暂停中",409,True)
         if self.closing:
             raise Problem("QUEUE_FULL","服务正在关闭",429,True)
+        self.check_disk()
         if self.db.one("SELECT id FROM runs WHERE conversation_id=? AND status IN ('queued','running','cancel_requested')",(cid,)):
             raise Problem("RUN_BUSY","会话已有运行",409,True)
         if len(self.tasks) >= self.settings.max_parallel_runs+self.settings.queue_capacity:
@@ -1080,10 +1130,12 @@ class ChatService:
     def cancel(self,rid):
         with self.db.tx():
             row = self.run(rid)
-            if row["status"] in ACTIVE:
+            active = row["status"] in ACTIVE
+            if active:
                 self.finish(rid,"cancelled","CANCELLED")
         task = self.tasks.get(rid)
-        if task and not task.done():
+        # Do not interrupt an already-terminal worker's stream cleanup.
+        if active and task and not task.done():
             task.cancel()
         return self.run(rid)
 
@@ -1102,6 +1154,7 @@ class ChatService:
             self.db.execute("UPDATE characters SET archived_at=?,enabled=0 WHERE id=?",(now(),diagnostic["character_id"]))
 
     def reserve(self,turn,amount):
+        self.check_disk()
         stamp=now()
         for prefix,limit in ((stamp[:10],self.settings.daily_token_limit),(stamp[:7],self.settings.monthly_token_limit)):
             consumed=self.db.one("SELECT COALESCE(SUM(reserved_tokens),0) AS n FROM usage WHERE created_at LIKE ?",(prefix+"%",))["n"]
@@ -1129,8 +1182,18 @@ class ChatService:
             raise
         except Exception as error:
             code=error.code if isinstance(error,(Problem,GatewayError)) else ("QUEUE_TIMEOUT" if phase=="queue" else "RUN_TIMEOUT") if isinstance(error,TimeoutError) else "STORAGE_ERROR" if isinstance(error,__import__("sqlite3").Error) else "PROVIDER_ERROR"
-            if code=="STORAGE_ERROR":
+            if isinstance(error,__import__("sqlite3").Error):
+                from .storage import sqlite_primary
+                import sqlite3
+                if sqlite_primary(error)==sqlite3.SQLITE_FULL:
+                    code="DISK_FULL"
+                elif sqlite_primary(error) in (sqlite3.SQLITE_BUSY,sqlite3.SQLITE_LOCKED):
+                    code="STORAGE_BUSY"
+            if code in ("STORAGE_ERROR","DISK_FULL"):
                 self.storage_fault=True
+            if code in ("STORAGE_ERROR","DISK_FULL","STORAGE_BUSY","DISK_LOW","STORAGE_UNAVAILABLE"):
+                from .storage_log import record
+                record(self.settings.data_dir,code)
             with self.db.tx():
                 if isinstance(error,GatewayError):
                     self.db.execute("UPDATE diagnostic_runs SET detail=? WHERE run_id=?",(error.detail,rid))
@@ -1288,8 +1351,8 @@ class ChatService:
                     stream=execute(self,request,guard)
                 else:
                     stream=adapter.stream(request)
-                async with asyncio.timeout(self.settings.turn_timeout_sec):
-                    async for event in stream:
+                async with asyncio.timeout(self.settings.turn_timeout_sec), aclosing(stream) as events:
+                    async for event in events:
                         if finished:
                             raise Problem("PROVIDER_ERROR","终止事件后出现额外数据",502)
                         if event.kind=="finish":

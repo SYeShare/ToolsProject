@@ -74,6 +74,7 @@ class ChannelSchedules:
                     if not j["expires_at"] or j["expires_at"]<=current:reason="authorization_expired";disable=True
                     elif startup or (when-parse(scheduled)).total_seconds()>60:reason="expired"
                     elif self.c.svc.paused or self.c.svc.closing or self.c.svc.storage_fault:reason="paused"
+                    elif self.db.disk_status()["low"]:reason="disk_low"
                     elif self.db.one("SELECT COUNT(*) n FROM channel_schedule_occurrences WHERE status='generated' AND recorded_at LIKE ?",(current[:10]+"%",))["n"]>=DAILY_LIMIT:reason="daily_limit"
                     elif self.db.one("SELECT job_id FROM channel_schedule_occurrences WHERE job_id=? AND status='generated' AND recorded_at LIKE ?",(j["id"],current[:10]+"%")):reason="daily_limit"
                     else:

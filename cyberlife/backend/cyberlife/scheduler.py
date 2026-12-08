@@ -223,6 +223,8 @@ class Scheduler:
                     reason="expired"
                 elif self.svc.paused or self.svc.closing or self.svc.storage_fault:
                     reason="paused"
+                elif self.db.disk_status()["low"]:
+                    reason="disk_low"
                 elif quiet(job,parse(scheduled)) or quiet(job,when):
                     reason="quiet"
                 else:

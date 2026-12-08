@@ -11,15 +11,18 @@ import {randomUUID} from 'node:crypto'
 
 const root=resolve(import.meta.dirname,'..')
 const local=process.argv.includes('--local')
+const compatOnly=process.argv.includes('--compat-only')
+assert(!compatOnly||local,'--compat-only requires --local')
+const uiDir=join(root,compatOnly?'logs/ui-smoke/compat-dist':'dist-v46-personal-rc1')
 const edge=process.env.CYBERLIFE_EDGE || [
   join(process.env['ProgramFiles(x86)']||'C:/Program Files (x86)','Microsoft/Edge/Application/msedge.exe'),
   join(process.env.ProgramFiles||'C:/Program Files','Microsoft/Edge/Application/msedge.exe')
 ].find(existsSync)
 assert(edge&&existsSync(edge),'Microsoft Edge executable not found')
-assert(existsSync(join(root,'dist-v46-personal-rc1/index.html')),'Run npm run build first')
+assert(existsSync(join(uiDir,'index.html')),'Run npm run build first')
 const profile=await mkdtemp(join(tmpdir(),'cyberlife-ui-'))
 const testHome=local?await mkdtemp(join(tmpdir(),'cyberlife-backend-')):null
-const evidence=join(root,'logs','ui-smoke')
+const evidence=join(root,'logs','ui-smoke',compatOnly?'compatibility':'')
 await mkdir(evidence,{recursive:true})
 let server,browser,ws,comfyFixture
 const issues=[]
@@ -73,7 +76,8 @@ try{
     const python=join(root,'..','.venv','Scripts','python.exe')
     assert(existsSync(python),'Run Prepare-CyberLife.bat first')
     await writeFile(join(testHome,'config.toml'),'[server]\nport = '+port+'\n')
-    server=spawn(python,['-m','cyberlife','--ui'],{cwd:join(root,'..'),env:{...process.env,CYBERLIFE_HOME:testHome,CYBERLIFE_STT_OPENAI_KEY:'',CYBERLIFE_IMAGE_GENERATION_KEY:''},stdio:'ignore',windowsHide:true})
+    const args=compatOnly?['-c','import sys,uvicorn; from cyberlife.main import create_app; from cyberlife.config import Settings; cfg=Settings.load(); uvicorn.run(create_app(cfg,ui_dir=sys.argv[1]),host="127.0.0.1",port=cfg.port,access_log=False)',uiDir]:['-m','cyberlife','--ui']
+    server=spawn(python,args,{cwd:join(root,'..'),env:{...process.env,CYBERLIFE_HOME:testHome,CYBERLIFE_STT_OPENAI_KEY:'',CYBERLIFE_IMAGE_GENERATION_KEY:''},stdio:'ignore',windowsHide:true})
   }else{
     server=spawn(process.execPath,[join(root,'node_modules/vite/bin/vite.js'),'preview','--host','127.0.0.1','--port',String(port),'--strictPort'],{cwd:root,stdio:'ignore',windowsHide:true})
   }
@@ -135,11 +139,21 @@ try{
     await click('document.querySelector(".mode-switch")')
     await check('document.querySelector(".connection")?.textContent.includes("本地服务已连接")','local backend connected')
     await check('document.querySelectorAll(".session").length===0','demo data did not enter database')
+    await check('(async()=>{const {token}=await fetch("/api/v1/session").then(r=>r.json());const base={"X-Session-Token":token,"Content-Type":"application/json"};for(const headers of [base,{...base,"X-CyberLife-UI":"stale/0"}]){const r=await fetch("/api/v1/characters",{method:"POST",headers,body:JSON.stringify({name:"stale browser fixture"})});if(r.status!==409||(await r.json()).error.code!=="UI_VERSION_MISMATCH")return false}return (await fetch("/api/v1/characters",{headers:base}).then(r=>r.json())).items.length===0})()','browser stale and missing contract writes rejected without persistence')
     await click(button('角色库'))
     await click(button('新建角色'))
     await evaluate('(()=>{const e=document.querySelector(".modal input");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(e,"联调角色");e.dispatchEvent(new Event("input",{bubbles:true}));return true})()')
     await click(button('保存'))
     await check('document.querySelector(".role-card h2")?.textContent.includes("联调角色")&&!document.querySelector(".modal")','local character created')
+    if(compatOnly){
+      const script=await call('Page.addScriptToEvaluateOnNewDocument',{source:'{const original=window.fetch.bind(window);window.fetch=async(...args)=>{const r=await original(...args);if(String(args[0]).endsWith("/health")){const h=await r.json();delete h.ui_contract;return new Response(JSON.stringify(h),{status:r.status,headers:{"Content-Type":"application/json"}})}return r}}'})
+      await call('Page.reload')
+      await check('document.body.textContent.includes("前后端版本不一致")&&!document.querySelector(".connection")?.textContent.includes("本地服务已连接")','new UI rejects older backend contract')
+      await screenshot('contract-mismatch-1280x800.png')
+      await call('Page.removeScriptToEvaluateOnNewDocument',{identifier:script.identifier})
+      await call('Page.reload')
+      await check('document.querySelector(".connection")?.textContent.includes("本地服务已连接")','matching build reconnects after refresh')
+    }else{
     await click(button('新建会话'))
     await click(button('创建'))
     await check('document.querySelector(".chat-heading h1")?.textContent.includes("联调角色")','local private conversation created')
@@ -384,7 +398,7 @@ try{
     await click(button('取消'))
     await check('!document.querySelector(".context-preview")&&document.querySelectorAll(".message").length===3&&!document.querySelector(".typing")','cancel context preview sends no message')
     await check('document.querySelector(".chat-header .context-toggle")?.getBoundingClientRect().height>0','memory option visible in chat header')
-    await evaluate('(async()=>{const {token}=await fetch("/api/v1/session").then(r=>r.json());const cid=new URL(location.href).searchParams.get("conversation");const r=await fetch("/api/v1/conversations/"+cid+"/memories",{method:"POST",headers:{"X-Session-Token":token,"Content-Type":"application/json"},body:JSON.stringify({content:"我喜欢羽毛球"})});return r.ok})()')
+    await evaluate('(async()=>{const {token}=await fetch("/api/v1/session").then(r=>r.json());const cid=new URL(location.href).searchParams.get("conversation");const r=await fetch("/api/v1/conversations/"+cid+"/memories",{method:"POST",headers:{"X-Session-Token":token,"X-CyberLife-UI":(await fetch("/api/v1/health").then(r=>r.json())).ui_contract,"Content-Type":"application/json"},body:JSON.stringify({content:"我喜欢羽毛球"})});return r.ok})()')
     await input('你还记得我的爱好吗？')
     await click(button('发送'))
     await check('document.querySelector(".context-preview")?.textContent.includes("羽毛球")','broad preference query previews saved memory')
@@ -499,7 +513,7 @@ try{
     await click(button('发送'))
     await check('window.lastApproval?.includes("确认本次群聊发言计划")&&window.lastApproval.includes("api.example.com")&&window.lastApproval.includes("不同供应商")','group approval shows destination and data scope')
     await check('document.querySelectorAll(".message").length===6&&!document.querySelector(".typing")','declining group approval does not send')
-    await evaluate('(async()=>{const {token}=await fetch("/api/v1/session").then(r=>r.json());const cid=new URL(location.href).searchParams.get("conversation");const r=await fetch("/api/v1/conversations/"+cid+"/memories",{method:"POST",headers:{"X-Session-Token":token,"Content-Type":"application/json"},body:JSON.stringify({content:"电影 群聊记忆预览测试"})});return r.ok})()')
+    await evaluate('(async()=>{const {token}=await fetch("/api/v1/session").then(r=>r.json());const cid=new URL(location.href).searchParams.get("conversation");const r=await fetch("/api/v1/conversations/"+cid+"/memories",{method:"POST",headers:{"X-Session-Token":token,"X-CyberLife-UI":(await fetch("/api/v1/health").then(r=>r.json())).ui_contract,"Content-Type":"application/json"},body:JSON.stringify({content:"电影 群聊记忆预览测试"})});return r.ok})()')
     await evaluate('(()=>{const e=document.querySelector("[aria-label=记忆策略]");e.value="confirm";e.dispatchEvent(new Event("change",{bubbles:true}));return true})()')
     await eventually(()=>evaluate('document.querySelector("[aria-label=记忆策略]")?.value==="confirm"&&!document.querySelector("[aria-label=记忆策略]").disabled'),'group policy saved')
     await input('电影 群聊记忆预览测试')
@@ -507,7 +521,7 @@ try{
     await check('document.querySelector(".modal")?.textContent.includes("确认群聊发言与记忆")&&document.querySelector(".modal")?.textContent.includes("群聊记忆预览测试")&&document.querySelector(".modal")?.textContent.includes("api.example.com")','group memory review shows per-turn content and target')
     await click(button('取消'))
     await check('!document.querySelector(".modal")&&document.querySelectorAll(".message").length===6&&!document.querySelector(".typing")','cancel group memory review sends nothing')
-    await evaluate('(async()=>{const {token}=await fetch("/api/v1/session").then(r=>r.json());const cid=new URL(location.href).searchParams.get("conversation");const root="/api/v1/conversations/"+cid+"/memories";const headers={"X-Session-Token":token,"Content-Type":"application/json"};const data=await fetch(root,{headers}).then(r=>r.json());const m=data.items.find(x=>x.content==="电影 群聊记忆预览测试");return (await fetch(root+"/"+m.id,{method:"DELETE",headers,body:JSON.stringify({expected_revision:m.revision})})).ok})()')
+    await evaluate('(async()=>{const {token}=await fetch("/api/v1/session").then(r=>r.json());const cid=new URL(location.href).searchParams.get("conversation");const root="/api/v1/conversations/"+cid+"/memories";const headers={"X-Session-Token":token,"X-CyberLife-UI":(await fetch("/api/v1/health").then(r=>r.json())).ui_contract,"Content-Type":"application/json"};const data=await fetch(root,{headers}).then(r=>r.json());const m=data.items.find(x=>x.content==="电影 群聊记忆预览测试");return (await fetch(root+"/"+m.id,{method:"DELETE",headers,body:JSON.stringify({expected_revision:m.revision})})).ok})()')
     await click(button('记忆'))
     await check('document.querySelector(".memory-page h1")?.textContent==="长期记忆"&&!!'+button('新增记忆')+'&&!'+button('新增记忆')+'?.disabled','memory page available')
     await click(button('新增记忆'))
@@ -758,7 +772,7 @@ try{
     await check('Array.from(document.querySelectorAll(".outbox-card")).some(e=>e.textContent.includes("隔离生成主题")&&e.textContent.includes("本地Mock生成")&&e.textContent.includes("待审核"))','generated draft remains pending')
     await screenshot('channel-drafts-alpha5-1280x800.png')
     // Local API fixture only: the preview is real code, no external call is permitted.
-    await evaluate('(async()=>{const {token}=await fetch("/api/v1/session").then(r=>r.json());const headers={"X-Session-Token":token,"Content-Type":"application/json"};const write=async(path,method,body)=>{const r=await fetch("/api/v1"+path,{method,headers,body:JSON.stringify(body)});if(!r.ok)throw Error(await r.text());return r.json()};const cfg={label:"渠道预览测试模型",model_name:"channel-fixture",base_url:"https://provider.example.com/v1",secret_ref:"",context_tokens:32768,temperature:0.7,max_output_tokens:1024,enabled:false,include_usage:true};let m=await write("/models","POST",cfg);m=await write("/models/"+m.id,"PATCH",{expected_revision:m.revision,config:{...cfg,enabled:true}});await write("/models/"+m.id+"/price","PATCH",{expected_revision:0,model_revision:m.revision,price:{currency:"USD",input_mills:100,output_mills:200,cache_mills:null}});const r=await write("/characters","POST",{name:"渠道预览角色",style:"简洁",persona:"PRIVATE_PREVIEW_FIXTURE",model_profile_id:m.id});const ch=await write("/channels","POST",{id:crypto.randomUUID(),config:{platform:"x",mode:"mock",label:"模型预览隔离渠道",account_id:"12345678",destination:"public",enabled:true,allow_read:true,allow_write:true}});await write("/channels/"+ch.id+"/binding","PATCH",{expected_revision:ch.revision,character_id:r.id});return true})()')
+    await evaluate('(async()=>{const {token}=await fetch("/api/v1/session").then(r=>r.json());const headers={"X-Session-Token":token,"X-CyberLife-UI":(await fetch("/api/v1/health").then(r=>r.json())).ui_contract,"Content-Type":"application/json"};const write=async(path,method,body)=>{const r=await fetch("/api/v1"+path,{method,headers,body:JSON.stringify(body)});if(!r.ok)throw Error(await r.text());return r.json()};const cfg={label:"渠道预览测试模型",model_name:"channel-fixture",base_url:"https://provider.example.com/v1",secret_ref:"",context_tokens:32768,temperature:0.7,max_output_tokens:1024,enabled:false,include_usage:true};let m=await write("/models","POST",cfg);m=await write("/models/"+m.id,"PATCH",{expected_revision:m.revision,config:{...cfg,enabled:true}});await write("/models/"+m.id+"/price","PATCH",{expected_revision:0,model_revision:m.revision,price:{currency:"USD",input_mills:100,output_mills:200,cache_mills:null}});const r=await write("/characters","POST",{name:"渠道预览角色",style:"简洁",persona:"PRIVATE_PREVIEW_FIXTURE",model_profile_id:m.id});const ch=await write("/channels","POST",{id:crypto.randomUUID(),config:{platform:"x",mode:"mock",label:"模型预览隔离渠道",account_id:"12345678",destination:"public",enabled:true,allow_read:true,allow_write:true}});await write("/channels/"+ch.id+"/binding","PATCH",{expected_revision:ch.revision,character_id:r.id});return true})()')
     await click(button('渠道'))
     await check('Array.from(document.querySelectorAll(".channel-accounts article")).some(e=>e.textContent.includes("X · 12345678")&&e.textContent.includes("模型草稿：关闭")&&e.textContent.includes("今日 0/0次"))','channel model defaults disabled')
     await click('Array.from(document.querySelectorAll(".channel-accounts article")).find(e=>e.textContent.includes("X · 12345678")).querySelector("button:nth-of-type(3)")')
@@ -1174,7 +1188,7 @@ try{
     await screenshot('file-governance-alpha10-1280x800.png')
     await click(button('取消未索引预览'))
 
-    const lineageFixture=JSON.parse(await evaluate('(async()=>{const {token}=await fetch("/api/v1/session").then(r=>r.json());const headers={"X-Session-Token":token,"Content-Type":"application/json"};const post=async(path,body,method="POST")=>{const r=await fetch("/api/v1"+path,{method,headers,body:JSON.stringify(body)});if(!r.ok)throw Error(await r.text());return r.json()};const a=await post("/characters",{name:"来源测试角色"});const b=await post("/characters",{name:"共享测试角色"});const x=await post("/conversations",{kind:"private",title:"合并来源测试",member_ids:[a.id]});const y=await post("/conversations",{kind:"private",title:"共享目标测试",member_ids:[b.id]});for(const content of ["电影资料甲","电影资料乙"]){const m=await post("/conversations/"+x.id+"/memories",{content});await post("/conversations/"+x.id+"/memories/"+m.id+"/metadata",{category:"preference",expected_revision:m.revision,confirm:true},"PATCH")}return JSON.stringify({source:x.id,target:y.id,roleA:a.id,roleB:b.id,prior:new URL(location.href).searchParams.get("conversation")})})()'))
+    const lineageFixture=JSON.parse(await evaluate('(async()=>{const {token}=await fetch("/api/v1/session").then(r=>r.json());const headers={"X-Session-Token":token,"X-CyberLife-UI":(await fetch("/api/v1/health").then(r=>r.json())).ui_contract,"Content-Type":"application/json"};const post=async(path,body,method="POST")=>{const r=await fetch("/api/v1"+path,{method,headers,body:JSON.stringify(body)});if(!r.ok)throw Error(await r.text());return r.json()};const a=await post("/characters",{name:"来源测试角色"});const b=await post("/characters",{name:"共享测试角色"});const x=await post("/conversations",{kind:"private",title:"合并来源测试",member_ids:[a.id]});const y=await post("/conversations",{kind:"private",title:"共享目标测试",member_ids:[b.id]});for(const content of ["电影资料甲","电影资料乙"]){const m=await post("/conversations/"+x.id+"/memories",{content});await post("/conversations/"+x.id+"/memories/"+m.id+"/metadata",{category:"preference",expected_revision:m.revision,confirm:true},"PATCH")}return JSON.stringify({source:x.id,target:y.id,roleA:a.id,roleB:b.id,prior:new URL(location.href).searchParams.get("conversation")})})()'))
     await call('Page.reload')
     await check('document.querySelector(".connection")?.textContent.includes("本地服务已连接")','lineage isolated fixtures loaded')
     await click(button('记忆'))
@@ -1236,7 +1250,7 @@ try{
     await check('!Array.from(document.querySelectorAll(".task-card")).some(e=>e.textContent.includes("受控陪伴"))&&!'+button('新建任务')+'?.disabled','managed task archived')
 
 
-    const exchangeFixture=JSON.parse(await evaluate('(async()=>{const {token}=await fetch("/api/v1/session").then(r=>r.json());const headers={"X-Session-Token":token,"Content-Type":"application/json"};const r=await fetch("/api/v1/conversations",{method:"POST",headers,body:JSON.stringify({kind:"group",title:"角色交流隔离测试",member_ids:["'+lineageFixture.roleA+'","'+lineageFixture.roleB+'"]})});if(!r.ok)throw Error(await r.text());return JSON.stringify(await r.json())})()'))
+    const exchangeFixture=JSON.parse(await evaluate('(async()=>{const {token}=await fetch("/api/v1/session").then(r=>r.json());const headers={"X-Session-Token":token,"X-CyberLife-UI":(await fetch("/api/v1/health").then(r=>r.json())).ui_contract,"Content-Type":"application/json"};const r=await fetch("/api/v1/conversations",{method:"POST",headers,body:JSON.stringify({kind:"group",title:"角色交流隔离测试",member_ids:["'+lineageFixture.roleA+'","'+lineageFixture.roleB+'"]})});if(!r.ok)throw Error(await r.text());return JSON.stringify(await r.json())})()'))
     await call('Page.reload')
     await check('document.querySelector(".connection")?.textContent.includes("本地服务已连接")','exchange isolated group fixture loaded')
     await click('Array.from(document.querySelectorAll(".session")).find(e=>e.textContent.includes("角色交流隔离测试"))')
@@ -1290,6 +1304,7 @@ try{
     await click(button('取消资料治理'))
 
     await check('document.querySelector(".version-date time")?.dateTime==='+JSON.stringify(buildStamp),'build time unchanged after reconnect')
+    }
   }
   assert.deepEqual(issues,[],'browser exceptions')
   console.log('PASS no uncaught browser exceptions')

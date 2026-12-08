@@ -63,6 +63,7 @@ class STT:
 
     def guard(self,cid,provider,pid,ms,day=None,check_quota=True):
         Media(self.svc).check()
+        if check_quota:self.svc.check_disk()
         conv=self.svc.conversation(cid)
         if conv["kind"]!="private":
             raise Problem("CAPABILITY_UNSUPPORTED","本阶段仅支持私聊语音输入",400)

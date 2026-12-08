@@ -210,6 +210,7 @@ class InfoTools:
     def quota(self,kind,provider,operation):
         if self.svc.paused or self.svc.closing or self.svc.storage_fault:
             raise Problem("PAUSED","服务暂停或不可用",409)
+        self.svc.check_disk()
         with self.svc.db.tx():
             n=self.usage(kind)
             if n>=self.limits()[kind]:

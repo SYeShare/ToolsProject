@@ -35,6 +35,8 @@ from .presets import PRESETS
 from .lifecycle import IDENTITY, proof
 from . import __version__
 
+UI_CONTRACT = __version__ + "/1"
+
 
 @contextmanager
 def instance_lock(root):
@@ -898,6 +900,9 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.exception_handler(Problem)
     async def on_problem(request,exc):
+        if exc.code in ("DISK_LOW","STORAGE_UNAVAILABLE"):
+            from .storage_log import record
+            record(request.app.state.settings.data_dir,exc.code)
         return fail(exc.code,exc.message,exc.status,exc.retryable)
 
     @app.exception_handler(RequestValidationError)
@@ -906,11 +911,34 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.exception_handler(sqlite3.Error)
     async def on_storage(request,exc):
+        from .storage import sqlite_primary
+        from .storage_log import record
+        code=sqlite_primary(exc)
+        if code==sqlite3.SQLITE_FULL:
+            request.app.state.chat.storage_fault=True
+            record(request.app.state.settings.data_dir,"DISK_FULL")
+            return fail("DISK_FULL","本地存储写满，请释放磁盘空间并安全重启",507,False)
+        if code in (sqlite3.SQLITE_BUSY,sqlite3.SQLITE_LOCKED):
+            record(request.app.state.settings.data_dir,"STORAGE_BUSY")
+            return fail("STORAGE_BUSY","本地存储正忙，请稍后重试",503,True)
+        record(request.app.state.settings.data_dir,"STORAGE_ERROR")
         return fail("STORAGE_ERROR","本地存储操作失败",503,True)
 
     async def local(request: Request, x_session_token: Annotated[str|None,Header()]=None):
         if not x_session_token or not secrets.compare_digest(x_session_token,request.app.state.token):
             raise Problem("UNAUTHORIZED","本地会话授权无效",401)
+        # Old native API clients keep their v1 contract. Browser writes must
+        # identify the UI contract on every request, not just at connection.
+        if request.method not in ("GET","HEAD","OPTIONS"):
+            supplied=request.headers.get("x-cyberlife-ui")
+            browser=any(name in request.headers for name in ("origin","sec-fetch-site","sec-fetch-mode"))
+            path=request.url.path
+            stopping=request.method=="POST" and (
+                path=="/api/v1/runtime/stop" or
+                re.fullmatch(r"/api/v1/(runs/[0-9a-fA-F-]{36}/cancel|media/image-generation/jobs/[0-9a-fA-F-]{36}/stop)",path)
+            )
+            if not stopping and (browser or supplied is not None) and supplied!=UI_CONTRACT:
+                raise Problem("UI_VERSION_MISMATCH","前后端版本不一致，请更新完整程序包并刷新网页（Ctrl+F5）。",409)
         return request.app.state.chat
 
     Auth=Annotated[ChatService,Depends(local)]
@@ -918,7 +946,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/health")
     async def health(request:Request):
-        return {"version":__version__,"readiness":"ready","db_schema":46,"privacy_governance":True,"role_exchange":True,"companion_policy":True,"character_evolution":True,"memory_lineage":True,"structured_memory":True,"life_events":True,"persona_versions":True,"channel_retention":True,"channel_governance":True,"channel_scheduled_drafts":True,"channel_model_drafts":True,"channel_mock_drafts":True,"bilibili_article_workflow":True,"x_protocol_sandbox":True,"qq_protocol_sandbox":True,"channel_accounts":True,"local_file_assets":True,"image_resource_policy":True,"comfyui_image_generation":True,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
+        return {"version":__version__,"ui_contract":UI_CONTRACT,"readiness":"ready","db_schema":46,"privacy_governance":True,"role_exchange":True,"companion_policy":True,"character_evolution":True,"memory_lineage":True,"structured_memory":True,"life_events":True,"persona_versions":True,"channel_retention":True,"channel_governance":True,"channel_scheduled_drafts":True,"channel_model_drafts":True,"channel_mock_drafts":True,"bilibili_article_workflow":True,"x_protocol_sandbox":True,"qq_protocol_sandbox":True,"channel_accounts":True,"local_file_assets":True,"image_resource_policy":True,"comfyui_image_generation":True,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
 
     @app.get(prefix+"/session")
     async def session(request:Request):
@@ -934,6 +962,14 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     @app.get(prefix+"/runtime")
     async def runtime(svc:Auth):
         return {**svc.runtime(),"managed":stop_callback is not None}
+
+    @app.get(prefix+"/storage/backups")
+    async def storage_backups(svc:Auth):
+        from .maintenance import backup_inventory
+        try:
+            return backup_inventory(svc.settings.data_dir)
+        except (OSError,RuntimeError):
+            raise Problem("STORAGE_UNAVAILABLE","无法读取本地备份目录",503,True) from None
 
     @app.post(prefix+"/runtime/pause")
     async def pause(body:PauseDraft,request:Request,svc:Auth):
@@ -1339,7 +1375,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/media/tts-voices")
     async def tts_voices(request:Request,svc:Auth):
-        if request.app.state.tts_active:raise Problem("MEDIA_LIMIT","已有语音操作执行中",429)
+        if request.app.state.tts_active or request.app.state.stt_active:raise Problem("MEDIA_LIMIT","已有语音操作执行中",429)
         request.app.state.tts_active=True
         try:
             return {"items":await voice_engine.voices()}
@@ -1367,12 +1403,8 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
             except TimeoutError:
                 raise Problem("MEDIA_LIMIT","图片上传超时",408)
             try:
-                task=asyncio.create_task(asyncio.to_thread(image_assets.avatar_png,bytes(buf),x,y,size))
-                try:return await asyncio.shield(task)
-                except asyncio.CancelledError:
-                    try:await asyncio.shield(task)
-                    except Exception:pass
-                    raise
+                from .resource_guard import guarded_thread
+                return await guarded_thread(image_assets.avatar_png,bytes(buf),x,y,size)
             except AssetError:
                 raise Problem("ASSET_INVALID","仅支持最长边1024、8位 RGB/RGBA 非交错 PNG，有效方形裁剪；不支持动画或损坏图片",400)
         finally:
@@ -1962,9 +1994,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/conversations/{cid}/messages")
     async def messages(cid:UUID,svc:Auth,before_seq:int=Query(2**63-1,ge=1,le=2**63-1),limit:int=Query(50,ge=1,le=100)):
-        svc.conversation(str(cid))
-        rows=svc.db.all("SELECT m.*,t.turn_index FROM messages m LEFT JOIN turns t ON t.message_id=m.id WHERE m.conversation_id=? AND m.seq<? ORDER BY m.seq DESC LIMIT ?",(str(cid),before_seq,limit+1))
-        return {"items":[svc.message_view(m) for m in reversed(rows[:limit])],"next_cursor":rows[limit-1]["seq"] if len(rows)>limit else None}
+        return svc.history_page(str(cid),before_seq,limit)
 
     @app.get(prefix+"/conversations/{cid}/export")
     async def export(cid:UUID,svc:Auth):

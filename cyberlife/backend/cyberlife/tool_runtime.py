@@ -1,6 +1,7 @@
 """Explicit, public-question-only model tool runs."""
 import json
 import re
+from contextlib import aclosing
 from .service import Problem
 from .providers import ModelEvent
 
@@ -62,17 +63,18 @@ async def execute(svc,request,guard):
     first=None
     call=None
     summary=None
-    async for event in svc.gateway.stream(request):
-        guard()
-        if event.kind=="usage":
-            first=event.usage
-        elif event.kind=="tool_call":
-            if call is not None:raise Problem("PROVIDER_ERROR","重复工具调用",502)
-            call=event.data
-        elif event.kind=="tool_summary":
-            summary=event.data
-        elif event.kind!="finish":
-            yield event
+    async with aclosing(svc.gateway.stream(request)) as events:
+        async for event in events:
+            guard()
+            if event.kind=="usage":
+                first=event.usage
+            elif event.kind=="tool_call":
+                if call is not None:raise Problem("PROVIDER_ERROR","重复工具调用",502)
+                call=event.data
+            elif event.kind=="tool_summary":
+                summary=event.data
+            elif event.kind!="finish":
+                yield event
     if call is None:
         if first is not None:yield ModelEvent("usage",usage=first)
         yield ModelEvent("tool_summary",data=summary or {"mode":request.tool_mode,"counts":{"tool_search":0},"sources":[]})
@@ -98,11 +100,12 @@ async def execute(svc,request,guard):
         content=content.encode("utf-8")[:4000].decode("utf-8","ignore")+"\n[truncated]"
     followup=[{"role":"assistant","content":None,"tool_calls":[{"id":call["id"],"type":"function","function":{"name":"web_search","arguments":call["arguments"]}}]},{"role":"tool","tool_call_id":call["id"],"content":content}]
     second=None
-    async for event in svc.gateway.stream(request,followup):
-        guard()
-        if event.kind=="usage":second=event.usage
-        elif event.kind=="delta":yield event
-        elif event.kind!="finish":raise Problem("PROVIDER_ERROR","第二次模型请求不得继续调用工具",502)
+    async with aclosing(svc.gateway.stream(request,followup)) as events:
+        async for event in events:
+            guard()
+            if event.kind=="usage":second=event.usage
+            elif event.kind=="delta":yield event
+            elif event.kind!="finish":raise Problem("PROVIDER_ERROR","第二次模型请求不得继续调用工具",502)
     usage=combined_usage(first,second)
     if usage is not None:yield ModelEvent("usage",usage=usage)
     yield ModelEvent("tool_summary",data={"mode":"universal","counts":{"tool_search":1},"sources":sources,"provider":tools.search_name()})

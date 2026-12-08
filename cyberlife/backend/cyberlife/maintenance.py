@@ -4,7 +4,8 @@ import hashlib
 import json
 import sqlite3
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
+import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from .storage import Store, uid, now
@@ -144,6 +145,42 @@ def daily_backup(db,root):
     if not target.exists():
         copy_db(db.conn,target)
     return target
+
+def backup_inventory(root,when=None):
+    """Read-only retention report. No backup is ever removed by this function."""
+    folder=root/"backups"
+    when=when or datetime.now(timezone.utc)
+    daily=[];manual=[];protected=[];other=[]
+    if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
+        raise RuntimeError("Invalid backup directory")
+    if folder.exists():
+        for path in folder.iterdir():
+            if path.is_symlink() or not path.is_file() or getattr(path.lstat(),"st_file_attributes",0)&1024:
+                continue
+            name=path.name
+            row={"name":name,"bytes":path.stat().st_size}
+            match=re.fullmatch(r"daily-(?:v\d+-)?(\d{4}-\d{2}-\d{2})\.(sqlite3|zip)",name)
+            if match:
+                try:
+                    day=datetime.strptime(match[1],"%Y-%m-%d").date()
+                    daily.append((day,row))
+                    continue
+                except ValueError:
+                    pass
+            if re.fullmatch(r"manual-\d{8}-\d{6}-[0-9a-f-]{36}\.(sqlite3|zip)",name):
+                manual.append(row)
+            elif name.startswith(("schema-v","before-restore-")):
+                protected.append(row)
+            else:
+                other.append(row)
+    manual.sort(key=lambda row:row["name"],reverse=True)
+    cutoff=when.astimezone(timezone.utc).date()-timedelta(days=6)
+    candidates=[row for day,row in daily if day<cutoff]+manual[3:]
+    all_rows=[row for day,row in daily]+manual+protected+other
+    return {"count":len(all_rows),"bytes":sum(row["bytes"] for row in all_rows),
+            "protected_count":len(protected),"unknown_count":len(other),
+            "candidate_count":len(candidates),"candidate_bytes":sum(row["bytes"] for row in candidates),
+            "daily_days":7,"manual_keep":3,"automatic_delete":False}
 
 def backup_database(root,prefix="manual"):
     path=root/"data"/"cyberlife.sqlite3"

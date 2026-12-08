@@ -1,5 +1,4 @@
 """Bounded local Windows speech engine; no shell interpolation or network client."""
-import asyncio
 import base64
 import io
 import json
@@ -11,6 +10,7 @@ import subprocess
 import wave
 
 from .assets import inspect_wav, AssetError
+from .resource_guard import guarded_thread
 
 MAX_CLIP_BYTES=4*1024*1024
 MAX_TOTAL_BYTES=64*1024*1024
@@ -58,13 +58,7 @@ def _run(payload):
     return proc.stdout.decode("utf-8-sig").strip()
 
 async def _bounded_run(payload):
-    task=asyncio.create_task(asyncio.to_thread(_run,payload))
-    try:return await asyncio.shield(task)
-    except asyncio.CancelledError:
-        # Keep the single-operation guard until the bounded child has exited.
-        try:await asyncio.shield(task)
-        except Exception:pass
-        raise
+    return await guarded_thread(_run,payload)
 
 async def voices():
     data=json.loads(await _bounded_run({"op":"list"}))

@@ -131,6 +131,7 @@ class ImageGeneration:
         Media(self.svc).check()
         if not isinstance(prompt,str) or not prompt.strip() or len(prompt)>2000 or (provider=="mock" and side not in SIZES) or (provider==LIVE and side!=1024) or (provider==comfy.PROVIDER and side!=comfy.SIZE) or provider not in ("mock",LIVE,comfy.PROVIDER):
             raise Problem("INVALID_ARGUMENT","提示词1至2000字符；Mock 256/512，HTTPS 1024，ComfyUI 512",400)
+        if check_quota:self.svc.check_disk(side*side*4+8192)
         if check_quota and (getattr(self.svc,"comfy_generation_active",None) or self.db.one("SELECT id FROM image_generation_jobs WHERE state='running' LIMIT 1")):
             raise Problem("MEDIA_BUSY","已有图片生成任务执行中",409)
         p=self.settings()

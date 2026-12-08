@@ -47,6 +47,7 @@ class Images:
         return {"items":rows[:50],"next_offset":offset+50 if len(rows)>50 else None,"bytes":self.total(),"limit_bytes":self.policy()["limit_bytes"]}
 
     def add(self,asset,scope,scope_id=None):
+        self.svc.check_disk(asset["bytes"])
         if self.total()+asset["bytes"]>self.policy()["limit_bytes"]:raise Problem("STORAGE_LIMIT","图片资源容量不足，请删除未引用资源",409)
         aid=uid()
         self.db.execute("INSERT INTO image_resources(id,owner_id,scope,scope_id,width,height,thumb_side,data,thumbnail,bytes,sha256,thumbnail_sha256,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",(aid,OWNER,scope,scope_id,asset["width"],asset["height"],asset["thumb_side"],asset["data"],asset["thumbnail"],asset["bytes"],asset["sha256"],asset["thumbnail_sha256"],now()))

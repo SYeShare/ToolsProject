@@ -99,6 +99,7 @@ class Channels:
             raise Problem("STORAGE_ERROR","渠道不可用",503)
         if self.svc.paused:
             raise Problem("PAUSED","全局暂停中",409)
+        self.svc.check_disk()
 
     def capabilities(self):
         return {"items":[

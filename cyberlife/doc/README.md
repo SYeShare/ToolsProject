@@ -37,6 +37,7 @@
 ## 开发计划与技术决策
 
 - [roadmap_v070_v100.md](development/roadmap_v070_v100.md)：后续总路线、逐批任务、回归映射和门槛
+- [scope_convergence_v100.md](development/scope_convergence_v100.md)：当前开发收敛决策、四类模块取舍及v1.1体验候选
 - [task.md](development/task.md)
 - [decision_log.md](development/decision_log.md)
 - [provider_compatibility.md](development/provider_compatibility.md)

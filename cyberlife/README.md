@@ -2,8 +2,8 @@
 
 状态：v0.9.0-rc.1 本地发布候选 | schema46 | v1.0.0 稳定版收敛中（非正式发布）
 
-当前集中验收：[245项候选验收](doc/testing/manual_acceptance_v090.md)；[v1.0.0 功能冻结与兼容基线](doc/development/feature_freeze_v100.md)。历史包与人工勾选保留；真实接口、干净机和耐久仍待验。
-当前开发：[CL-1001B 性能与稳定性基线](doc/development/performance_v100.md)，历史分页、并发队列、媒体互斥、资源回收、磁盘保护、独立进程异常恢复和模拟校时已通过隔离专项；B-07耐久工具已完成短测，实际24小时、Windows休眠及页面/设备验证仍待。运行命令见性能基线，结果保存在独立忽略目录 logs/endurance。
+当前集中验收：[245项候选验收](doc/testing/manual_acceptance_v090.md)；[v1.0.0 功能冻结与兼容基线](doc/development/feature_freeze_v100.md)。历史包与人工勾选保留；真实接口、支持环境及最终候选核心验收仍待。
+当前开发：[开发收敛与体验优先原则](doc/development/scope_convergence_v100.md)（2026-12-08用户确认）。[CL-1001B](doc/development/performance_v100.md)停止新增稳定性机制，已完成隔离开发及耐久工具短测；24小时实际耐久未执行，列可选专项，不再单独阻塞发布。下一批 CL-1001C 仅基础安全隐私/依赖审查；后续复用备份、部署与实际使用场景验收，v1.1回归陪伴和聊天体验。
 
 ## 1. 背景与依据
 

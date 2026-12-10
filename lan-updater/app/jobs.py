@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from .config import Config
+from .config import Config, protected_dir_excluded
 from .devices import DeviceStore
 from .manifest import ManifestStore
 from .smb import SmbConnectionError, connect_smb, resolve_smb
@@ -198,6 +198,7 @@ class JobManager:
                     rels.append(rel)
         if not rels or len(rels) != len(set(files or [])):
             raise ValueError("所选文件存在失效项，请重新扫描并确认选择")
+        self._check_protected_dirs(rels)
 
         devs = []
         for did in device_ids or []:
@@ -273,6 +274,12 @@ class JobManager:
         self._log(jid).add("任务已创建：%d 台设备 × %d 个文件 = %d 项" % (len(devs), len(rels), len(items)))
         return job
 
+    def _check_protected_dirs(self, rels) -> None:
+        rules = self.cfg.get("exclude") or []
+        for rel in rels:
+            if protected_dir_excluded(rel, rules):
+                raise ValueError("所选文件位于当前排除的保护目录：%s。请重新扫描清单，或确认后修改排除规则。" % rel)
+
     @staticmethod
     def _stats(items: List[Dict], channel: str = "") -> Dict:
         total = len(items)
@@ -327,6 +334,7 @@ class JobManager:
                 raise ValueError("任务不存在")
             if job["status"] != "pending":
                 raise ValueError("仅允许启动新建任务，请重新创建任务")
+            self._check_protected_dirs(it["rel"] for it in job["items"])
             if any(j["id"] != jid for j in self.active_jobs()):
                 raise ValueError("已有活动任务，请等待任务结束")
             if job.get("channel") != "smb":

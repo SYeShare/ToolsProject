@@ -11,10 +11,11 @@ from __future__ import annotations
 
 import time
 from collections import deque
+from pathlib import Path
 
-from PySide6.QtCore import QSignalBlocker, Qt, QTimer
+from PySide6.QtCore import QDateTime, QSignalBlocker, Qt, QTimer
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QGroupBox, QHBoxLayout, QHeaderView,
+    QApplication, QAbstractItemView, QCheckBox, QDateTimeEdit, QGroupBox, QHBoxLayout, QHeaderView,
     QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit,
     QProgressBar, QPushButton, QRadioButton, QTableWidget, QVBoxLayout, QWidget,
 )
@@ -44,6 +45,11 @@ class PageRun(QWidget):
         self._save_timer.setSingleShot(True)
         self._save_timer.setInterval(800)
         self._save_timer.timeout.connect(self._save_session)
+        # 预约仅保存在当前进程，退出或超出触发窗口不补发。
+        self._schedule = None
+        self._schedule_timer = QTimer(self)
+        self._schedule_timer.setInterval(1000)
+        self._schedule_timer.timeout.connect(self._schedule_tick)
         self._build()
 
     # ---------------- UI ----------------
@@ -139,6 +145,23 @@ class PageRun(QWidget):
             lambda on: self._option_changed("覆盖前备份 .lanupd.bak", on))
         cv.addWidget(self.cb_skip)
         cv.addWidget(self.cb_bak)
+
+        cv.addWidget(label("定时下发（SMB 单次）", "hint"))
+        schedule_row = QHBoxLayout()
+        schedule_row.setSpacing(6)
+        self.dt_schedule = QDateTimeEdit(QDateTime.currentDateTime().addSecs(600))
+        self.dt_schedule.setDisplayFormat("yyyy-MM-dd HH:mm:ss")
+        self.dt_schedule.setCalendarPopup(True)
+        self.dt_schedule.setToolTip("使用中心机本地日期和时间")
+        schedule_row.addWidget(self.dt_schedule, 1)
+        self.btn_schedule = QPushButton("预约下发")
+        self.btn_schedule.setObjectName("Small")
+        self.btn_schedule.clicked.connect(self._toggle_schedule)
+        schedule_row.addWidget(self.btn_schedule)
+        cv.addLayout(schedule_row)
+        self.lb_schedule = label("需保持中心机及工具运行；到点不会自动停止远端程序。", "dim")
+        self.lb_schedule.setWordWrap(True)
+        cv.addWidget(self.lb_schedule)
 
         act = QHBoxLayout()
         self.btn_start = QPushButton("开始下发")
@@ -480,8 +503,170 @@ class PageRun(QWidget):
         if self.job and hasattr(w, "job_state"):
             w.job_state(self.job)
 
+    # ---------------- 单次定时下发 ----------------
+    def has_scheduled_task(self) -> bool:
+        return self._schedule is not None
+
+    def _sync_schedule_controls(self) -> None:
+        pending = self.has_scheduled_task()
+        active = bool(self.core.jobs.active_jobs())
+        self.dt_schedule.setEnabled(not pending)
+        self.btn_schedule.setText("取消预约" if pending else "预约下发")
+        self.btn_schedule.setEnabled(pending or not active)
+        self.btn_start.setEnabled(not pending and not active)
+
+    def _schedule_snapshot(self) -> dict:
+        """保存预约时的清单、选项、目标和 SMB 身份；仅驻留内存，不写入会话。"""
+        from app.jobs import build_unc
+        from app.smb import resolve_smb
+
+        request = self._collect_session()
+        if request["channel"] != "smb":
+            raise ValueError("当前仅支持 SMB 直写定时下发；HTTP 需要目标机主动拉取。")
+        if not request["files"] or not request["device_ids"]:
+            raise ValueError("请先勾选下发文件和目标设备。")
+        manifest = self.core.manifests.current()
+        if (not manifest or not manifest.get("id") or not manifest.get("source_dir")
+                or self.core.manifests.progress().get("building") or manifest.get("scan_errors")
+                or manifest["source_dir"] != request["source_dir"]):
+            raise ValueError("请先完成有效的源文件清单扫描。")
+        files_page = getattr(self.window(), "page_files", None)
+        if files_page is not None:
+            entered = files_page.ed_src.text().strip()
+            if (not entered or not files_page.btn_build.isEnabled()
+                    or Path(entered).expanduser().resolve() != Path(manifest["source_dir"]).resolve()
+                    or (files_page.manifest or {}).get("id") != manifest["id"]):
+                raise ValueError("源目录或清单尚未同步，请完成扫描并确认文件。")
+        excludes = tuple(files_page._excludes()) if files_page is not None else ()
+        fmap = {f["rel"]: f for f in manifest.get("files", [])}
+        request["files"] = sorted(set(request["files"]))
+        request["device_ids"] = sorted(set(request["device_ids"]))
+        if any(rel not in fmap or not fmap[rel].get("sha256") for rel in request["files"]):
+            raise ValueError("所选文件清单已失效，请重新扫描。")
+        defaults = self._smb_defaults()
+        targets = []
+        devices = []
+        for did in request["device_ids"]:
+            d = self.core.devices.get(did)
+            if not d or d.get("enabled") is False:
+                raise ValueError("所选设备已删除或禁用，请重新确认。")
+            target = (request["target"] or d.get("target_root") or self.core.cfg.get("default_target") or "").strip()
+            if not target:
+                raise ValueError("目标设备未配置更新目录：" + d["ip"])
+            share = d.get("smb_share") or ""
+            unc = build_unc(d["ip"], share, target)
+            targets.append("%s → %s" % (d["ip"], unc))
+            devices.append((did, d["ip"], target, share, resolve_smb(d, defaults)))
+        return {
+            "request": request,
+            "manifest_id": manifest["id"],
+            "excludes": excludes,
+            "files": [(rel, fmap[rel].get("size"), fmap[rel].get("mtime_ns"), fmap[rel]["sha256"])
+                      for rel in request["files"]],
+            "devices": devices,
+            "targets": targets,
+            "defaults": defaults,
+            "execution": (self.core.cfg.get("concurrency", 4),
+                          self.core.cfg.get("verify_after_copy", True)),
+        }
+
+    def _toggle_schedule(self) -> None:
+        if self.has_scheduled_task():
+            self.cancel_scheduled()
+            return
+        if self.core.jobs.active_jobs():
+            self._notify("已有活动任务，暂不能预约下发", "warn")
+            return
+        try:
+            due = self.dt_schedule.dateTime().toSecsSinceEpoch()
+            if due <= time.time():
+                raise ValueError("请选择未来的下发时间。")
+            snapshot = self._schedule_snapshot()
+        except Exception as exc:
+            QMessageBox.warning(self, "无法预约", str(exc))
+            return
+        req = snapshot["request"]
+        when = self.dt_schedule.dateTime().toString("yyyy-MM-dd HH:mm:ss")
+        targets = snapshot["targets"]
+        message = ("预约 %s（中心机本地时间）自动下发：%d 台 × %d 个文件。\n\n"
+                   "源目录：%s\n%s\n\n"
+                   "请确保目标设备处于允许更新的维护窗口，远端程序不会自动停止或启动。"
+                   "本工具必须保持运行，退出后预约取消；配置变化或错过时间不会自动补发。"
+                   "已替换文件不会自动回滚。") % (
+                       when, len(req["device_ids"]), len(req["files"]), req["source_dir"],
+                       "\n".join(targets[:20]) + ("\n…其余 %d 台" % (len(targets) - 20) if len(targets) > 20 else ""))
+        if QMessageBox.question(self, "确认定时下发", message, QMessageBox.Yes | QMessageBox.No,
+                                QMessageBox.No) != QMessageBox.Yes:
+            return
+        if due <= time.time():
+            QMessageBox.warning(self, "无法预约", "所选时间已过，请重新选择。")
+            return
+        self._schedule = (due, snapshot, when, time.time(), time.monotonic())
+        self._schedule_timer.start()
+        self.lb_schedule.setText("已预约：%s · %d 台 / %d 文件" % (
+            when, len(req["device_ids"]), len(req["files"])))
+        self._sync_schedule_controls()
+        self._notify("定时下发已预约：" + when, "ok")
+
+    def cancel_scheduled(self, message: str = "已取消定时预约", kind: str = "info") -> None:
+        if not self.has_scheduled_task():
+            return
+        self._schedule_timer.stop()
+        self._schedule = None
+        self.lb_schedule.setText(message)
+        self._sync_schedule_controls()
+        self._notify(message, kind, 6000)
+
+    def _schedule_tick(self) -> None:
+        if not self.has_scheduled_task():
+            self._schedule_timer.stop()
+            return
+        due, expected, when, wall_start, mono_start = self._schedule
+        now = time.time()
+        if abs((now - wall_start) - (time.monotonic() - mono_start)) > 30:
+            self.cancel_scheduled("中心机时间发生较大变化，请重新预约", "warn")
+            return
+        late = now - due
+        if late < 0:
+            return
+        if late > 30:
+            self.cancel_scheduled("已错过预约时间，不自动补发：" + when, "warn")
+            return
+        if self.core.jobs.active_jobs() or QApplication.activeModalWidget() is not None:
+            self.cancel_scheduled("到点时有活动任务或对话框，已取消预约", "warn")
+            return
+        env_page = getattr(self.window(), "page_environment", None)
+        if env_page is not None and not env_page.controls.isEnabled():
+            self.cancel_scheduled("本机环境部署操作尚未结束，已取消预约", "warn")
+            return
+        try:
+            if self._schedule_snapshot() != expected:
+                raise ValueError("预约后设备、文件清单或下发配置已变化，请重新预约。")
+            if time.time() - due > 30:
+                raise ValueError("已超过预约触发窗口，不自动补发。")
+        except Exception as exc:
+            self.cancel_scheduled("定时下发未执行：" + str(exc), "warn")
+            return
+
+        # 先消费预约，确保任何失败都不会再次自动启动。
+        self._schedule_timer.stop()
+        self._schedule = None
+        self._sync_schedule_controls()
+        req = expected["request"]
+        try:
+            if self._execute(req["files"], req["device_ids"], "smb", scheduled=(due, expected)):
+                self.lb_schedule.setText("已触发定时下发：" + when)
+        except Exception as exc:
+            self.lb_schedule.setText("定时下发失败，请核对任务记录后手动处理。")
+            self._notify("定时下发失败：" + str(exc), "err", 8000)
+        finally:
+            self._sync_schedule_controls()
+
     # ---------------- 执行 ----------------
     def start(self) -> None:
+        if self.has_scheduled_task():
+            self._notify("已有定时预约，请先取消再手动下发", "warn")
+            return
         if self.core.jobs.active_jobs():
             self._notify("已有活动任务，请等待结束", "warn")
             return
@@ -508,6 +693,9 @@ class PageRun(QWidget):
                 len(devs), len(files), "\n".join(targets[:20]) + ("\n…" if len(targets) > 20 else "")), QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
 
+        self._execute(files, devs, channel)
+
+    def _execute(self, files, devs, channel, scheduled=None) -> bool:
         # HTTP 通道先把服务起起来，起不来就别建任务，否则任务永远停在"等待拉取"
         if channel == "http":
             try:
@@ -515,7 +703,7 @@ class PageRun(QWidget):
             except Exception as e:
                 QMessageBox.critical(self, "HTTP 拉取服务启动失败",
                                      "%s\n\n可以在「设置」里换一个端口，或改用 SMB 直写。" % e)
-                return
+                return False
             if port != int(self.core.cfg.get("port") or 8787):
                 self.lb_svc.setText("端口 %d 被占用，本次使用 %d" % (
                     int(self.core.cfg.get("port") or 8787), port))
@@ -530,6 +718,28 @@ class PageRun(QWidget):
             self._save_timer.stop()
             self.core.save_session(self._collect_session())
             defaults = self._smb_defaults() if channel == "smb" else None
+            if scheduled is not None:
+                due, expected = scheduled
+                from app.jobs import build_unc
+                expected_items = {
+                    (did, ip, target, share, rel, size, mtime, digest,
+                     build_unc(ip, share, target, rel))
+                    for did, ip, target, share, _identity in expected["devices"]
+                    for rel, size, mtime, digest in expected["files"]
+                }
+                actual_items = {
+                    (it["device_id"], it["ip"], it["target_root"], it["share"],
+                     it["rel"], it["size"], it.get("mtime_ns"), it["sha256"], it["target_path"])
+                    for it in job["items"]
+                }
+                if (job.get("manifest_id") != expected["manifest_id"]
+                        or job.get("source_dir") != expected["request"]["source_dir"]
+                        or actual_items != expected_items
+                        or len(job["items"]) != len(expected_items)
+                        or self._schedule_snapshot() != expected):
+                    raise ValueError("任务创建期间配置发生变化，已禁止启动。")
+                if not 0 <= time.time() - due <= 30:
+                    raise ValueError("已超出预约时间窗口，已禁止启动。")
             self.core.jobs.start(job["id"], smb_defaults=defaults)
         except Exception as e:
             if job:
@@ -539,8 +749,12 @@ class PageRun(QWidget):
                         self.core.jobs.cancel(job["id"])
                 except Exception:
                     pass
-            QMessageBox.critical(self, "创建任务失败", str(e))
-            return
+            if scheduled:
+                self.lb_schedule.setText("定时下发未启动：" + str(e))
+                self._notify("定时下发未启动：" + str(e), "err", 8000)
+            else:
+                QMessageBox.critical(self, "创建任务失败", str(e))
+            return False
 
         self.job = self.core.jobs.get(job["id"])
         self.log.clear()
@@ -552,6 +766,7 @@ class PageRun(QWidget):
 
         if channel == "http":
             self._open_agent()
+        return True
 
     def stop(self) -> None:
         if not self.job:
@@ -678,7 +893,7 @@ class PageRun(QWidget):
             job.get("created", "")))
         running = status in ("running", "pending", "awaiting", "cancelling")
         self.btn_stop.setEnabled(running and status != "cancelling")
-        self.btn_start.setEnabled(not self.core.jobs.active_jobs())
+        self._sync_schedule_controls()
         self.btn_agent.setEnabled(job.get("channel") == "http" and status in ("awaiting", "running"))
 
         groups = {}

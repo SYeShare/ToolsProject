@@ -5,7 +5,7 @@ import os
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (
-    QApplication, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow,
+    QApplication, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow,
     QMessageBox, QPushButton, QStackedWidget, QVBoxLayout, QWidget,
 )
 
@@ -13,6 +13,7 @@ from .appicon import app_icon
 from .core import get_core
 from .dlg_settings import SettingsDialog
 from .page_devices import PageDevices
+from .page_environment import PageEnvironment
 from .page_files import PageFiles
 from .page_history import PageHistory
 from .page_run import PageRun
@@ -23,6 +24,7 @@ STEPS = [
     ("更新内容", "选源目录，勾选这次要下发的文件"),
     ("执行", "选设备与通道，下发并看进度"),
     ("记录", "历史任务的执行结果与日志"),
+    ("环境部署", "查询本机状态，管理登录自启与进程看护"),
 ]
 
 JOB_NAMES = {
@@ -101,8 +103,24 @@ class MainWindow(QMainWindow):
         self.steps.setObjectName("Steps")
         self.steps.setFocusPolicy(Qt.NoFocus)
         self.steps.setTextElideMode(Qt.ElideNone)
-        for i, (name, _desc) in enumerate(STEPS, 1):
-            item = QListWidgetItem("%d.  %s" % (i, name))
+        for idx, (name, _desc) in enumerate(STEPS):
+            if idx == 4:
+                # 环境部署独立于设备更新的四步流程，分隔项不参与页面导航。
+                separator = QListWidgetItem()
+                separator.setFlags(Qt.NoItemFlags)
+                separator.setSizeHint(QSize(184, 14))
+                self.steps.addItem(separator)
+                holder = QWidget()
+                holder.setAttribute(Qt.WA_TransparentForMouseEvents)
+                divider = QHBoxLayout(holder)
+                divider.setContentsMargins(10, 6, 10, 7)
+                line = QFrame()
+                line.setFixedHeight(1)
+                line.setStyleSheet("background:#2f3a4a; border:0;")
+                divider.addWidget(line)
+                self.steps.setItemWidget(separator, holder)
+            item = QListWidgetItem("⚙  %s" % name if idx == 4 else "%d.  %s" % (idx + 1, name))
+            item.setData(Qt.UserRole, idx)
             item.setSizeHint(QSize(184, 36))
             self.steps.addItem(item)
         v.addWidget(self.steps, 1)
@@ -156,9 +174,10 @@ class MainWindow(QMainWindow):
         self.page_files = PageFiles(self.core)
         self.page_run = PageRun(self.core)
         self.page_history = PageHistory(self.core)
+        self.page_environment = PageEnvironment()
         # 执行页要拿到「更新内容」里勾选的文件
         self.page_run.files_provider = self.page_files.selected_rels
-        for p in (self.page_devices, self.page_files, self.page_run, self.page_history):
+        for p in (self.page_devices, self.page_files, self.page_run, self.page_history, self.page_environment):
             self.stack.addWidget(p)
         v.addWidget(self.stack, 1)
         return wrap
@@ -277,11 +296,14 @@ class MainWindow(QMainWindow):
         self.page_run.show_job(job)
 
     def refresh_stat(self) -> None:
-        self._refresh_stat(self.steps.currentRow())
+        self._refresh_stat(self.stack.currentIndex())
 
     # ---------------- 切页 ----------------
-    def _switch(self, idx: int) -> None:
-        if idx < 0:
+    def _switch(self, row: int) -> None:
+        if row < 0:
+            return
+        idx = self.steps.item(row).data(Qt.UserRole)
+        if idx is None:
             return
         self.stack.setCurrentIndex(idx)
         self.title.setText(STEPS[idx][0])
@@ -313,10 +335,21 @@ class MainWindow(QMainWindow):
 
     # ---------------- 窗口事件 ----------------
     def closeEvent(self, event) -> None:
+        if not self.page_environment.controls.isEnabled():
+            QMessageBox.information(self, "环境部署", "请等待本机操作完成后再退出。")
+            event.ignore()
+            return
         if self.core.jobs.active_jobs():
             QMessageBox.warning(self, "更新尚未结束", "请等待当前任务结束或在执行页安全取消后再退出。可以最小化窗口继续执行。")
             event.ignore()
             return
+        if self.page_run.has_scheduled_task():
+            if QMessageBox.question(self, "存在定时预约",
+                                    "关闭工具将取消尚未执行的定时下发。确认取消并退出？",
+                                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                event.ignore()
+                return
+            self.page_run.cancel_scheduled("退出工具，已取消定时预约")
         try:
             self.core.http.stop()
         except Exception as exc:

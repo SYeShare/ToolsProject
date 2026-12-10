@@ -11,10 +11,14 @@ from typing import Any, Dict
 from .utils import app_root, data_dir, write_json_atomic
 
 PRESET_NAME = "preset.json"
+PROTECTED_DIRS = ("log", "logs", "_logs", "ResultSave")
+_EXCLUDE_REVISION_KEY = "_exclude_defaults_revision"
+_EXCLUDE_REVISION = 1
 
 DEFAULT_EXCLUDES = [
     "__pycache__", "*.pyc", "*.pyo", ".git", ".svn", ".idea", ".vscode",
     "*.log", "*.tmp", "*.bak", "*.swp", "Thumbs.db", ".DS_Store", "desktop.ini",
+    *PROTECTED_DIRS,
 ]
 
 DEFAULTS: Dict[str, Any] = {
@@ -34,6 +38,24 @@ DEFAULTS: Dict[str, Any] = {
     "verify_after_copy": True,
     "create_tx_backup": True,
 }
+
+
+def _migrate_excludes(rules, revision) -> list:
+    """旧配置只补齐新增默认目录；新版明确保存的自定义列表不再自动补齐。"""
+    if not isinstance(rules, list) or not all(isinstance(rule, str) for rule in rules):
+        return list(DEFAULT_EXCLUDES)
+    result = list(rules)
+    if revision != _EXCLUDE_REVISION:
+        existing = {rule.strip().lower() for rule in result}
+        result.extend(name for name in PROTECTED_DIRS if name.lower() not in existing)
+    return result
+
+
+def protected_dir_excluded(rel: str, rules) -> bool:
+    """旧清单兜底：按当前启用的默认保护目录规则阻止误下发。"""
+    names = {name.lower() for name in PROTECTED_DIRS}
+    enabled = {str(rule).strip().lower() for rule in (rules or [])} & names
+    return bool(enabled.intersection(rel.replace("\\", "/").lower().split("/")[:-1]))
 
 
 def preset_values(raw: dict) -> dict:
@@ -83,6 +105,7 @@ class Config:
         if not isinstance(raw, dict):
             return False
         self._data.update(preset_values(raw))
+        self._data["exclude"] = _migrate_excludes(self._data["exclude"], raw.get(_EXCLUDE_REVISION_KEY))
         self._preset_applied = True
         return True
 
@@ -91,6 +114,7 @@ class Config:
         target = Path(path) if path else self.preset_path()
         with self._lock:
             data = preset_values(self._data)
+            data[_EXCLUDE_REVISION_KEY] = _EXCLUDE_REVISION
         if not include_password:
             data.pop("smb_password", None)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -107,6 +131,8 @@ class Config:
                         for k, v in raw.items():
                             if k in DEFAULTS:
                                 self._data[k] = v
+                        self._data["exclude"] = _migrate_excludes(
+                            self._data["exclude"], raw.get(_EXCLUDE_REVISION_KEY))
                 except Exception:
                     pass
             else:
@@ -115,7 +141,7 @@ class Config:
 
     def save(self) -> None:
         with self._lock:
-            write_json_atomic(self._path, self._data)
+            write_json_atomic(self._path, {**self._data, _EXCLUDE_REVISION_KEY: _EXCLUDE_REVISION})
 
     def get(self, key: str, default=None):
         with self._lock:

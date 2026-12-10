@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "product": "lan-updater-qt",
   "displayName": "局域网设备更新工具（Qt 版）",
-  "version": "2026.11.28.1",
+  "version": "2026.12.02.1",
   "packageRoot": "release/LanUpdaterQt-离线包",
   "include": [
     "LanUpdaterQt.exe",

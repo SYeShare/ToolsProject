@@ -239,9 +239,11 @@ class Handler(BaseHTTPRequestHandler):
                 excludes = b.get("exclude")
                 if excludes is None:
                     excludes = c.cfg.get("exclude") or []
+                if not isinstance(excludes, list) or not all(isinstance(rule, str) for rule in excludes):
+                    raise ValueError("排除规则必须为字符串列表")
                 mf = c.manifests.build(src, excludes)
-                if not c.cfg.get("source_dir") or c.cfg.get("source_dir") != src:
-                    c.cfg.update({"source_dir": src})
+                if c.cfg.get("source_dir") != src or c.cfg.get("exclude") != excludes:
+                    c.cfg.update({"source_dir": src, "exclude": excludes})
                 return self._ok(self._manifest_light(mf))
             if p == "/api/manifest/clear":
                 c.manifests.clear()

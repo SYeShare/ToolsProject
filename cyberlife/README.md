@@ -3,7 +3,8 @@
 状态：v0.9.0-rc.1 本地发布候选 | schema46 | v1.0.0 稳定版收敛中（非正式发布）
 
 当前集中验收：[245项候选验收](doc/testing/manual_acceptance_v090.md)；[v1.0.0 功能冻结与兼容基线](doc/development/feature_freeze_v100.md)。历史包与人工勾选保留；真实接口、支持环境及最终候选核心验收仍待。
-当前开发：[开发收敛与体验优先原则](doc/development/scope_convergence_v100.md)（2026-12-08用户确认）。[CL-1001B](doc/development/performance_v100.md)停止新增稳定性机制，已完成隔离开发及耐久工具短测；24小时实际耐久未执行，列可选专项，不再单独阻塞发布。下一批 CL-1001C 仅基础安全隐私/依赖审查；后续复用备份、部署与实际使用场景验收，v1.1回归陪伴和聊天体验。
+当前开发：[开发收敛与体验优先原则](doc/development/scope_convergence_v100.md)。[CL-1001B](doc/development/performance_v100.md)已收敛，24小时耐久可选。[CL-1001C基础核对](doc/development/security_baseline_v100.md)既有专项61/61通过、锁定依赖一致；Starlette公开高危问题待兼容升级授权及复验，暂不关闭C。后续复用备份、部署与核心验收，v1.1回归陪伴体验。
+新版试用入口：[v1.0.0精简人工验证清单（阶段预览）](doc/testing/manual_quickcheck_v100.md)，核心14项、可选4项，待依赖修复及新候选包后操作。当前仍为0.9.0-rc.1/schema46，无新包，无需立刻人工验收；旧245项原样保留。
 
 ## 1. 背景与依据
 

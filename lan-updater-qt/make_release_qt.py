@@ -16,8 +16,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-CORE = ROOT.parent / "lan-updater"
-sys.path.insert(0, str(CORE))
+sys.path.insert(0, str(ROOT))
 from app.config import preset_values
 EXE = ROOT / "dist" / "LanUpdaterQt.exe"
 TOOLVER = ROOT.parent / "toolver" / "toolver.py"
@@ -38,7 +37,7 @@ def main() -> int:
     parser.add_argument("--update-existing", action="store_true", help="更新现有发布目录，保留运行数据")
     parser.add_argument("--include-preset-password", action="store_true", help="显式允许 ZIP 携带明文预设密码")
     args = parser.parse_args()
-    if not EXE.is_file() or not (CORE / "agent" / "pull.ps1").is_file() or not TOOLVER.is_file():
+    if not EXE.is_file() or not (ROOT / "agent" / "pull.ps1").is_file() or not TOOLVER.is_file():
         print("缺少 EXE、pull.ps1 或版本清单工具，已停止组装")
         return 1
     if args.update_existing and not OUT_DIR.is_dir():
@@ -114,25 +113,13 @@ def main() -> int:
 def _copy_release_files(copy_file, out_dir: Path) -> None:
     copy_file(EXE, out_dir / EXE.name)
 
-    # 设备端脚本与现场工具复用 lan-updater 的那一份，避免两处维护
-    pull = CORE / "agent" / "pull.ps1"
+    # 设备端脚本及部署资源均来自本项目。
+    pull = ROOT / "agent" / "pull.ps1"
     if pull.exists():
         copy_file(pull, out_dir / pull.name)
-    packaging = CORE / "packaging"
+    packaging = ROOT / "packaging"
     if packaging.exists():
         for item in packaging.iterdir():
-            if _ignore_local_data("", [item.name]):
-                continue
-            target = out_dir / item.name
-            if item.is_dir():
-                shutil.copytree(item, target, dirs_exist_ok=True, ignore=_ignore_local_data,
-                                copy_function=copy_file)
-            else:
-                copy_file(item, target)
-    # Qt 版自己的现场文档覆盖 Web 版那份（部署步骤不一样：没有浏览器、没有控制台窗口）
-    own_packaging = ROOT / "packaging"
-    if own_packaging.exists():
-        for item in own_packaging.iterdir():
             if _ignore_local_data("", [item.name]):
                 continue
             target = out_dir / item.name

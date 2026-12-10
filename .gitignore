@@ -60,16 +60,17 @@ desktop.ini
 # 离线依赖与现场更新源目录（实际文件保留本地）
 /site-image-viewers/payload/*.zip
 /site-image-viewers/payload/*.part
-/lan-updater/data/
-/lan-updater/packages/
+/lan-updater-qt/data/
+/lan-updater-qt/packages/
+/lan-updater-qt/preset.json
+/lan-updater-qt/LanUpdaterQt.spec
+/_archive/lan-updater-legacy-*/
 /lan-updater-qt/build-python.local
 
 
 # 本地现场资料：含固定默认凭据，整改前禁止纳入历史。
-# 不删除或移动原文件；净化后再逐项解除忽略并审查打包依赖。
-/lan-updater/docs/legacy-scripts/目标机-设置统一密码.bat
-/lan-updater/packaging/工具/目标机-工具.bat
-/lan-updater/packaging/现场部署说明.md
+# 原 Web 版整体保存在本地忽略的 _archive 目录；Qt 本地部署资料净化前继续隔离。
+/lan-updater-qt/packaging/工具/目标机-工具.bat
 /lan-updater-qt/packaging/现场部署说明.md
 
 # 私钥、证书私钥容器及本地凭据文件

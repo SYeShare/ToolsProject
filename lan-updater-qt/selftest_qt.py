@@ -21,8 +21,6 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE))
-CORE_DIR = BASE.parent / "lan-updater"
-sys.path.insert(0, str(CORE_DIR))
 
 # ---- 把程序根目录指到临时目录：Config/DeviceStore/日志全落在那儿 ----
 import app.utils as apputils                       # noqa: E402
@@ -30,8 +28,16 @@ import app.utils as apputils                       # noqa: E402
 TMP_ROOT = Path(tempfile.mkdtemp(prefix="lanupdqt-"))
 apputils.app_root = lambda: TMP_ROOT               # type: ignore[assignment]
 
-SAMPLES = BASE.parent / "lan-updater" / "packages" / "sample"
+SAMPLES = TMP_ROOT / "sample"
 TARGET = TMP_ROOT / "target"
+SAMPLES.mkdir()
+(SAMPLES / "sample.bin").write_bytes(b"fixture" * 128)
+(SAMPLES / "nested").mkdir()
+(SAMPLES / "nested" / "sample.txt").write_text("synthetic fixture\n" * 32, encoding="utf-8")
+for dirname in ("log", "LOGS", "_logs", "ResultSave"):
+    folder = SAMPLES / dirname
+    folder.mkdir()
+    (folder / "keep.txt").write_text("excluded fixture", encoding="utf-8")
 
 # ---- 预设文件：必须在 Core() 之前放好，模拟「新机器首次运行」 ----
 (TMP_ROOT / "preset.json").write_text(json.dumps({
@@ -104,9 +110,9 @@ def main() -> int:
     core.cfg.update({"smb_user": ""})
 
     step("1. 清单")
-    mf = core.build_manifest(str(SAMPLES), [])
+    mf = core.build_manifest(str(SAMPLES))
     files = [f["rel"] for f in mf["files"]]
-    check(mf["count"] > 0, "生成 %d 个文件" % mf["count"])
+    check(mf["count"] == 2, "默认保护目录未进入清单，生成 %d 个文件" % mf["count"])
 
     step("2. 设备")
     dev = core.devices.upsert({
@@ -183,6 +189,7 @@ def main() -> int:
         check(True, "目录读取路径已打通（本次无权限，跳过）")
 
     step("7. HTTP 拉取服务")
+    core.cfg.update({"bind": "127.0.0.1"})
     port = core.ensure_http()
     base = "http://127.0.0.1:%d" % port
     print("  服务:", core.http.url, "(本机回环 %s)" % base)
@@ -236,6 +243,7 @@ def main() -> int:
     }, token)
     check((rep.get("data") or {}).get("status") == "done", "回报后任务收尾为 done")
 
+    core.http.stop()
     step("8. 凭据清除")
     core.cfg.update({"smb_user": "tester", "smb_password": "secret"})
     check(core.cfg.get("smb_password") == "secret", "密码已写入")

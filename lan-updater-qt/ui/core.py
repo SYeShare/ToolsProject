@@ -1,11 +1,6 @@
-"""后端接入层：直接复用 lan-updater 的 app 包，不再另起一份 Web 界面。
+"""后端接入层：使用本项目 app 包，Qt 是唯一正式维护入口。
 
-两个目录是平级的：
-    tools/lan-updater      后端 + Web 界面
-    tools/lan-updater-qt   本程序（只做界面）
-
-开发时通过 sys.path 指过去；打包时由 build_qt.ps1 用 --paths 让 PyInstaller 把
-app 包一起收进去，所以发布出去只有一个 exe，不依赖旁边有没有 lan-updater 目录。
+源码与单文件 EXE 均不依赖旧 Web 项目目录。
 
 注意：HTTP 通道要用到 app.server 的处理器（给设备端 pull.ps1 提供
 /api/agent/*），启动前必须把本进程的 Config / DeviceStore / JobManager
@@ -18,12 +13,8 @@ import socket
 import sys
 from pathlib import Path
 
-# ---- 定位并引入后端 ----
-_HERE = Path(__file__).resolve().parent            # tools/lan-updater-qt/ui
-_QT_DIR = _HERE.parent                              # tools/lan-updater-qt
-_CORE_DIR = _QT_DIR.parent / "lan-updater"          # tools/lan-updater
-if _CORE_DIR.exists() and str(_CORE_DIR) not in sys.path:
-    sys.path.insert(0, str(_CORE_DIR))
+# ---- 本项目后端 ----
+_QT_DIR = Path(__file__).resolve().parent.parent
 
 from app import server as appserver                 # noqa: E402
 from app import version as appver                   # noqa: E402
@@ -58,9 +49,7 @@ class Core:
     def info(self) -> dict:
         """版本信息。
 
-        跑源码时 app_root() 指向后端目录（tools/lan-updater），那边有 Web 版自己的
-        version.json / build-info.json，直接读会显示成 Web 版的版本号。
-        所以非打包状态优先读本目录的 version.json；打包后照旧读 exe 旁边的清单。
+        源码优先读本项目 version.json；打包后读取 exe 旁边的清单。
         """
         if not getattr(sys, "frozen", False):
             try:

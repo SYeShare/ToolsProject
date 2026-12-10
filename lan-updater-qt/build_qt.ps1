@@ -4,7 +4,7 @@
 #   powershell -ExecutionPolicy Bypass -File .\build_qt.ps1 -Onedir     (faster start)
 #   powershell -ExecutionPolicy Bypass -File .\build_qt.ps1 -Python C:\Python312\python.exe
 #
-# The backend lives in ../lan-updater/app - --paths makes PyInstaller pick it up
+# The backend lives in this project's app directory.
 # so the produced exe is self-contained.
 
 param(
@@ -95,7 +95,7 @@ if (-not (Test-BuildDependencies -Executable $pyExe)) {
 }
 Write-Host "Build Python: $pyExe"
 
-$coreDir = Join-Path (Split-Path $PSScriptRoot -Parent) "lan-updater"
+$coreDir = $PSScriptRoot
 if (-not (Test-Path (Join-Path $coreDir "app"))) {
     throw "backend not found: $coreDir\app"
 }

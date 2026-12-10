@@ -5,7 +5,7 @@
 - 当前根目录 D:\Code\ToolsProject；独立于 D:\Code\072Project。先核对当前工具、Git 状态、根及子目录 AGENTS.md。不得把主工程的 C++ 架构约束套用到 Python 或网页工具。
 - 以当前实际源码、配置、构建入口和测试为依据。先读工具 README、相关设计/任务/验证文档；保留已有用户修改，仅修改当前任务必要文件。
 - 默认不改 072Project；确有跨工程需求时明确列出影响、先检查两边工作区。产品打包核心资源以 072Project/scripts/deployment-support（完整路径见根 README）为准，不用工具内旧副本反向覆盖。
-- lan-updater-qt 复用 lan-updater 后端；多个工具共享 toolver。改共享代码前检查调用方，保持既有现场部署协议、配置兼容和 Windows 10 x64 支持。
+- lan-updater-qt 是局域网更新工具唯一维护入口，后端 app、设备端 agent 和部署资源随项目维护；多个工具共享 toolver。保持既有现场部署协议、配置兼容和 Windows 10 x64 支持。旧 Web 版仅作本地归档，不再构建或维护。
 
 ## 开发与交付
 

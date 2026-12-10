@@ -13,7 +13,9 @@ const root=resolve(import.meta.dirname,'..')
 const local=process.argv.includes('--local')
 const compatOnly=process.argv.includes('--compat-only')
 assert(!compatOnly||local,'--compat-only requires --local')
-const uiDir=join(root,compatOnly?'logs/ui-smoke/compat-dist':'dist-v46-personal-rc1')
+const uiDir=join(root,compatOnly?'logs/ui-smoke/compat-dist':'dist-v46-v100-rc1')
+const pythonPath=process.env.CYBERLIFE_TEST_PYTHON||join(root,'..','.venv','Scripts','python.exe')
+const expectedVersion=JSON.parse(await readFile(join(root,'..','version.json'),'utf8')).version
 const edge=process.env.CYBERLIFE_EDGE || [
   join(process.env['ProgramFiles(x86)']||'C:/Program Files (x86)','Microsoft/Edge/Application/msedge.exe'),
   join(process.env.ProgramFiles||'C:/Program Files','Microsoft/Edge/Application/msedge.exe')
@@ -73,7 +75,7 @@ async function size(width,height){
 try{
   const port=await freePort()
   if(local){
-    const python=join(root,'..','.venv','Scripts','python.exe')
+    const python=pythonPath
     assert(existsSync(python),'Run Prepare-CyberLife.bat first')
     await writeFile(join(testHome,'config.toml'),'[server]\nport = '+port+'\n')
     const args=compatOnly?['-c','import sys,uvicorn; from cyberlife.main import create_app; from cyberlife.config import Settings; cfg=Settings.load(); uvicorn.run(create_app(cfg,ui_dir=sys.argv[1]),host="127.0.0.1",port=cfg.port,access_log=False)',uiDir]:['-m','cyberlife','--ui']
@@ -105,7 +107,7 @@ try{
   await screenshot('desktop-1280x800.png')
   const buildStamp=await evaluate('document.querySelector(".version-date time")?.dateTime')
   assert(buildStamp&&Number.isFinite(Date.parse(buildStamp)))
-  await check('document.querySelector(".version-number")?.textContent==="CyberLife v0.9.0-rc.1"&&document.querySelector(".version-date")?.textContent.includes("构建时间")','sidebar build version and time')
+  await check('document.querySelector(".version-number")?.textContent==='+JSON.stringify('CyberLife v'+expectedVersion)+'&&document.querySelector(".version-date")?.textContent.includes("构建时间")','sidebar build version and time')
   await evaluate('(()=>{const e=document.querySelector(".turn-setting select");e.value="1";e.dispatchEvent(new Event("change",{bubbles:true}));return true})()')
   await click('document.querySelector(".mention-button")')
   await click('Array.from(document.querySelectorAll(".mention-menu button")).find(e=>e.textContent==="晚星")')
@@ -498,7 +500,7 @@ try{
     await click(button('启动后重新连接'))
     await check('document.body.textContent.includes("服务尚未连接，请确认启动脚本已运行成功")&&!document.body.textContent.includes("Failed to fetch")','offline reconnect stays friendly')
     await screenshot('offline-reconnect-1280x800.png')
-    server=spawn(join(root,'..','.venv','Scripts','python.exe'),['-m','cyberlife','--ui'],{cwd:join(root,'..'),env:{...process.env,CYBERLIFE_HOME:testHome,CYBERLIFE_STT_OPENAI_KEY:'',CYBERLIFE_IMAGE_GENERATION_KEY:''},stdio:'ignore',windowsHide:true})
+    server=spawn(pythonPath,['-m','cyberlife','--ui'],{cwd:join(root,'..'),env:{...process.env,CYBERLIFE_HOME:testHome,CYBERLIFE_STT_OPENAI_KEY:'',CYBERLIFE_IMAGE_GENERATION_KEY:''},stdio:'ignore',windowsHide:true})
     await eventually(async()=>{const r=await fetch(url+'/api/v1/health',{signal:AbortSignal.timeout(1000)});return r.ok},'restarted isolated service')
     await click(button('启动后重新连接'))
     await check('document.body.textContent.includes("本地服务已连接")&&!document.body.textContent.includes("服务尚未连接")','reconnect after external start')

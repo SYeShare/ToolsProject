@@ -38,8 +38,9 @@
 
 - [roadmap_v070_v100.md](development/roadmap_v070_v100.md)：后续总路线、逐批任务、回归映射和门槛
 - [scope_convergence_v100.md](development/scope_convergence_v100.md)：当前开发收敛决策、四类模块取舍及v1.1体验候选
-- [security_baseline_v100.md](development/security_baseline_v100.md)：CL-1001C基础核对、61项回归、已知依赖风险及升级待办
-- [manual_quickcheck_v100.md](testing/manual_quickcheck_v100.md)：v1.0阶段精简人工验证（14核心/4可选，待新候选）
+- [security_baseline_v100.md](development/security_baseline_v100.md)：CL-1001C基础核对、已知依赖风险及实际升级复验
+- [manual_quickcheck_v100.md](testing/manual_quickcheck_v100.md)：v1.0.0-rc.1精简人工验证（14核心/4可选，当前待验）
+- [manual_acceptance_v100.md](testing/manual_acceptance_v100.md)：v1.0.0-rc.1集中验收及245项历史详细补测
 - [task.md](development/task.md)
 - [decision_log.md](development/decision_log.md)
 - [provider_compatibility.md](development/provider_compatibility.md)

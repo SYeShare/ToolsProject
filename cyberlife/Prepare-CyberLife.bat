@@ -11,7 +11,7 @@ if exist "%LOCALAPPDATA%\Programs\Python\Python311\python.exe" (
 )
 if errorlevel 1 goto failed
 :install
-".venv\Scripts\python.exe" -m pip install -e ".\backend[dev]"
+".venv\Scripts\python.exe" -m pip install -c backend\runtime-lock.txt -e ".\backend[dev]"
 if errorlevel 1 goto failed
 call npm.cmd --prefix frontend ci --no-audit --no-fund
 if errorlevel 1 goto failed

@@ -26,6 +26,7 @@ def main(archive,previous=None):
                     raise RuntimeError("Unsafe ZIP path")
             z.extractall(extracted)
         package,=list(extracted.iterdir())
+        candidate_version=json.loads((package/"version.json").read_text(encoding="utf-8"))["version"]
         exe=package/"runtime"/"python.exe"
         command=[str(exe),"-I","-B","-m","cyberlife"]
         home=root/"private-home"
@@ -66,7 +67,7 @@ def main(archive,previous=None):
                 raw=response.read()
                 return json.loads(raw) if "application/json" in response.headers.get("Content-Type","") else raw
         process=None
-        def start(expected_version="0.9.0-rc.1",expected_schema=46):
+        def start(expected_version=candidate_version,expected_schema=46):
             nonlocal process,token
             token=None
             process=subprocess.Popen(command+["--ui"],cwd=root,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
@@ -339,9 +340,12 @@ def main(archive,previous=None):
             stop()
             if previous:
                 # Prior release runs only against a new isolated temporary root.
-                expected_hash="daad71bebcc98e83f358997c905863b126bbe4919b3148ff0d19200441070854"
+                known={
+                    "daad71bebcc98e83f358997c905863b126bbe4919b3148ff0d19200441070854":("0.8.0-rc.1",39),
+                    "2c00b852ac2944fa47a1e23aec2d634fcf9fb37062626df124b3f75fe765b0ec":("0.9.0-rc.1",46),
+                }
                 with previous.open("rb") as f:
-                    assert hashlib.file_digest(f,"sha256").hexdigest()==expected_hash
+                    old_version,old_schema=known[hashlib.file_digest(f,"sha256").hexdigest()]
                 old_dir=root/"previous portable"
                 old_dir.mkdir()
                 with zipfile.ZipFile(previous) as z:
@@ -357,7 +361,7 @@ def main(archive,previous=None):
                 (home/"config.toml").write_text("[server]\nport="+str(port)+"\n",encoding="utf-8")
                 env["CYBERLIFE_HOME"]=str(home)
                 cli("--verify-release")
-                start("0.8.0-rc.1",39)
+                start(old_version,old_schema)
                 old_role=request("/api/v1/characters",{"name":"Migration fixture"})["id"]
                 old_cid=request("/api/v1/conversations",{"title":"Migration fixture","member_ids":[old_role]})["id"]
                 old_base="/api/v1/conversations/"+old_cid
@@ -366,7 +370,7 @@ def main(archive,previous=None):
                 cli("--backup-db")
                 prior_backup,=list((home/"backups").glob("manual-*.sqlite3"))
                 with closing(sqlite3.connect(prior_backup)) as db:
-                    assert db.execute("PRAGMA user_version").fetchone()[0]==39
+                    assert db.execute("PRAGMA user_version").fetchone()[0]==old_schema
                 command=new_command
                 start()
                 assert request(old_base+"/memories")["items"][0]["id"]==old_memory["id"]
@@ -374,7 +378,7 @@ def main(archive,previous=None):
                 assert not request(old_base+"/companion-policy")["enabled"]
                 assert not request(old_base+"/privacy/audit")["items"]
                 stop()
-                for version in range(39,46):
+                for version in range(old_schema,46):
                     migration,=list((home/"backups").glob(f"schema-v{version}-*.sqlite3"))
                     with closing(sqlite3.connect(migration)) as db:
                         assert db.execute("PRAGMA user_version").fetchone()[0]==version
@@ -382,7 +386,7 @@ def main(archive,previous=None):
                 with closing(sqlite3.connect(home/"data"/"cyberlife.sqlite3")) as db:
                     assert db.execute("PRAGMA user_version").fetchone()[0]==46
                     assert not db.execute("PRAGMA foreign_key_check").fetchone()
-                print("PASS actual v0.8.0 package migration schema39 to 46, seven consistent backups",flush=True)
+                print(f"PASS actual v{old_version} package upgrade schema{old_schema} to 46, {46-old_schema} consistent migration backups",flush=True)
                 # Roll back into a separate root; do not hand the migrated database to old code.
                 rollback=root/"rollback home";rollback.mkdir()
                 (rollback/"data").mkdir()
@@ -390,7 +394,7 @@ def main(archive,previous=None):
                 (rollback/"config.toml").write_text("[server]\nport="+str(port)+"\n",encoding="utf-8")
                 env["CYBERLIFE_HOME"]=str(rollback)
                 command=old_command
-                start("0.8.0-rc.1",39)
+                start(old_version,old_schema)
                 assert request(old_base+"/memories")["items"][0]["id"]==old_memory["id"]
                 stop()
                 print("PASS old package rollback with matching stopped backup in separate root",flush=True)

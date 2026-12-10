@@ -1,10 +1,10 @@
 # CyberLife（赛博生活）
 
-状态：v0.9.0-rc.1 本地发布候选 | schema46 | v1.0.0 稳定版收敛中（非正式发布）
+状态：v1.0.0-rc.1 本地稳定版候选 | schema46 | 自动化通过，待核心人工验收（非正式发布）
 
-当前集中验收：[245项候选验收](doc/testing/manual_acceptance_v090.md)；[v1.0.0 功能冻结与兼容基线](doc/development/feature_freeze_v100.md)。历史包与人工勾选保留；真实接口、支持环境及最终候选核心验收仍待。
-当前开发：[开发收敛与体验优先原则](doc/development/scope_convergence_v100.md)。[CL-1001B](doc/development/performance_v100.md)已收敛，24小时耐久可选。[CL-1001C基础核对](doc/development/security_baseline_v100.md)既有专项61/61通过、锁定依赖一致；Starlette公开高危问题待兼容升级授权及复验，暂不关闭C。后续复用备份、部署与核心验收，v1.1回归陪伴体验。
-新版试用入口：[v1.0.0精简人工验证清单（阶段预览）](doc/testing/manual_quickcheck_v100.md)，核心14项、可选4项，待依赖修复及新候选包后操作。当前仍为0.9.0-rc.1/schema46，无新包，无需立刻人工验收；旧245项原样保留。
+当前候选：`releases/CyberLife-v1.0.0-rc.1-win64-20261210-020048-4e6dec.zip`（16,475,407字节；SHA256 efbc86acad086ea06b7a56af6cf8c8392db5e6be0e73887f1d63cf2c81587bcb）；1370个清单文件全部校验通过。后端281/281、完整Edge回归及两条真实旧包升级/回退烟测通过，详见[验证记录](doc/testing/validation.md)。
+当前开发：[开发收敛与体验优先原则](doc/development/scope_convergence_v100.md)。CL-1001A～E本地开发和隔离关卡完成，C依赖更新及复验通过，D/E复用已有机制；F进入核心人工验收，G待用户明确批准。24小时耐久可选，真实接口/设备和干净机验证未完成。
+新版试用入口：[精简人工验证清单](doc/testing/manual_quickcheck_v100.md)（随包提供，14核心/4可选）；[完整集中验收](doc/testing/manual_acceptance_v100.md)保留245历史用例，共263项，仅按需求补测，不重复操作。人工0/14；历史包与原清单保留。原开发环境未覆盖，源码启动须按新的runtime-lock和npm lock准备，普通用户直接解压独立包。
 
 ## 1. 背景与依据
 

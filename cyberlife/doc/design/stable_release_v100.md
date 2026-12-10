@@ -1,6 +1,6 @@
 # v1.0.0 · 正式稳定版本详细设计与发布门槛
 
-状态：开发中，未发布；CL-1001A及B本地开发收敛，最终候选核心验收待完成。2026-12-08用户确认[开发收敛与体验优先原则](../development/scope_convergence_v100.md)，本文件依该决策更新未实施门槛，历史结果不变。目标为Windows本地单用户个人陪伴工具，保持日常可用、数据可恢复、已声明能力有证据；不自动推送、发布或升级用户环境。基线：[部署设计](../deployment/release_design.md)、[性能记录](../development/performance_v100.md)、[验收索引](../testing/acceptance_index.md)。
+状态：v1.0.0-rc.1本地候选，未正式发布；CL-1001A～E开发及隔离关卡通过，F自动化通过、核心人工待完成。2026-12-08用户确认[开发收敛与体验优先原则](../development/scope_convergence_v100.md)，本文件依该决策更新未实施门槛，历史结果不变。目标为Windows本地单用户个人陪伴工具，保持日常可用、数据可恢复、已声明能力有证据；不自动推送、发布或升级用户环境。基线：[部署设计](../deployment/release_design.md)、[性能记录](../development/performance_v100.md)、[验收索引](../testing/acceptance_index.md)、[本次实际证据](../testing/validation.md)。
 
 ## 1. 收敛任务
 | ID | 阶段 | 交付 |
@@ -57,4 +57,4 @@ P0：数据丢失/破坏、越权/泄密、未经确认外发、重复收费/发
 - [ ] V100-F02 语音/图像/个性化关键回归、实际音频/视觉语义验证；可选渠道真实状态单列。
 - [ ] V100-F03 全历史遗留映射与关闭依据，所有核心验收确认、可选阻塞说明及已知限制。
 - [ ] V100-G01 用户确认 RC 及正式版本范围、最终源码/构建/hash/验收证据一致。
-manual_acceptance_v100.md 在实际候选产生后建立，禁止提前标记通过。
+已建立[完整集中验收](../testing/manual_acceptance_v100.md)及[精简人工验收](../testing/manual_quickcheck_v100.md)，人工尚未执行，不提前标记通过。

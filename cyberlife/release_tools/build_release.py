@@ -1,4 +1,5 @@
 """Build a relocatable Windows x64 folder/ZIP from existing, locked dependencies."""
+import argparse
 import hashlib
 import importlib.metadata as metadata
 import json
@@ -14,14 +15,8 @@ from uuid import uuid4
 import zipfile
 
 ROOT=Path(__file__).resolve().parents[1]
-DIST="dist-v46-personal-rc1"
-RUNTIME={
-    "fastapi":"0.115.12","uvicorn":"0.34.2","httpx":"0.28.1",
-    "anyio":"4.16.0","annotated-types":"0.8.0","certifi":"2026.11.20",
-    "click":"8.5.1","colorama":"0.4.6","h11":"0.16.0","httpcore":"1.0.9",
-    "idna":"3.20","pydantic":"2.14.4","pydantic-core":"2.50.5",
-    "starlette":"0.46.2","typing-extensions":"4.16.0","typing-inspection":"0.4.5"
-}
+DIST="dist-v46-v100-rc1"
+RUNTIME=dict(line.split("==",1) for line in (ROOT/"backend"/"runtime-lock.txt").read_text(encoding="utf-8").splitlines() if line)
 FRONTEND=("react","react-dom","scheduler","lucide-react")
 
 def digest(path):
@@ -31,13 +26,14 @@ def digest(path):
 def ignore(folder,names):
     return [n for n in names if n in ("__pycache__","test","tests",".pytest_cache","site-packages","ensurepip","idlelib","tkinter") or n.endswith((".pyc",".pyo"))]
 
-def build():
+def build(frontend_root=None):
     if os.name!="nt" or sys.version_info[:3]!=(3,11,9) or struct.calcsize("P")!=8:
         raise RuntimeError("Build requires the locked Python 3.11.9 Windows x64 runtime")
     if sys.prefix==sys.base_prefix:
         raise RuntimeError("Use the prepared CyberLife virtual environment")
     version=json.loads((ROOT/"version.json").read_text(encoding="utf-8"))
-    dist=ROOT/"frontend"/DIST
+    frontend_root=Path(frontend_root).resolve() if frontend_root else ROOT/"frontend"
+    dist=frontend_root/DIST
     info=json.loads((dist/"build-info.json").read_text(encoding="utf-8"))
     if info["version"]!=version["version"] or info["stage"]!=version["stage"] or info["kind"]!="build":
         raise RuntimeError("Build frontend for the current version first")
@@ -102,13 +98,18 @@ def build():
         shutil.copy2(ROOT/"doc"/"deployment"/"v080_rc1_quickcheck.md",package/"v080_rc1_quickcheck.md")
     if version["version"]=="0.9.0-rc.1":
         shutil.copy2(ROOT/"doc"/"deployment"/"v090_rc1_quickcheck.md",package/"v090_rc1_quickcheck.md")
+    if version["version"]=="1.0.0-rc.1":
+        shutil.copy2(ROOT/"doc"/"testing"/"manual_quickcheck_v100.md",package/"manual_quickcheck_v100.md")
     shutil.copy2(dist/"build-info.json",package/"build-info.json")
     licenses=package/"licenses"
     licenses.mkdir()
     web={}
     for name in FRONTEND:
-        source=ROOT/"frontend"/"node_modules"/name
+        source=frontend_root/"node_modules"/name
         web[name]=json.loads((source/"package.json").read_text(encoding="utf-8"))["version"]
+        locked=json.loads((ROOT/"frontend"/"package-lock.json").read_text(encoding="utf-8"))["packages"]["node_modules/"+name]["version"]
+        if web[name]!=locked:
+            raise RuntimeError("Frontend dependency version mismatch: "+name)
         shutil.copy2(source/"LICENSE",licenses/(name+".LICENSE.txt"))
     (package/"dependencies.json").write_text(json.dumps({"python":"3.11.9","backend":RUNTIME,"frontend":web},indent=2),encoding="utf-8")
     for name in ("Start","Stop","Restart","Backup","Restore","Verify"):
@@ -131,4 +132,6 @@ def build():
     return package
 
 if __name__=="__main__":
-    build()
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--frontend-root",type=Path)
+    build(parser.parse_args().frontend_root)

@@ -1,5 +1,9 @@
 # 验收矩阵与验证记录
 
+## 2026-12-13 候选后续源码
+
+[优化核对清单](../development/optimization_review_v100.md)沿用已有验收编号，开发勾选与人工结果分开。未重新打包、发布或使用正式数据。
+
 ## 2026-12-10 v1.0.0-rc.1 本地候选（CL-1001C/D/E/F自动化）
 
 - 依赖经用户授权在隔离logs/rc100-deps-593e9578更新：FastAPI0.115.12→0.166.0、Starlette0.46.2→1.10.0、Vite6.3.6→6.4.6；新增必需运行依赖annotated-doc0.0.7和opentelemetry-api1.46.1，无遥测SDK/导出配置。首次下载超时，复用原venv的已安装包到隔离venv并只升级相关依赖，修复旧项目登记后pip check通过。18项运行版本及许可证核对通过，backend/runtime-lock.txt与打包共享，npm仅Vite包节点升级；未覆盖原.venv/node_modules。针对已记录公告的修复版本已满足，不声称全面漏洞扫描或免疫未知漏洞。

@@ -1,5 +1,7 @@
 # CyberLife 文档索引
 
+当前开发入口为[优化核对清单](development/optimization_review_v100.md)。
+
 项目入口：[README](../README.md)；开发约定：[AGENTS](../AGENTS.md)。
 文档按职责归档，历史设计与验证记录保留原内容。文档正文中的文件名可通过此索引查找。
 

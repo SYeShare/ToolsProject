@@ -1,5 +1,7 @@
 # CyberLife（赛博生活）
 
+后续开发见[优化核对清单](doc/development/optimization_review_v100.md)。以下独立包仍为 12 月 10 日候选，后续源码修复单独记录，未重新打包。
+
 状态：v1.0.0-rc.1 本地稳定版候选 | schema46 | 自动化通过，待核心人工验收（非正式发布）
 
 当前候选：`releases/CyberLife-v1.0.0-rc.1-win64-20261210-020048-4e6dec.zip`（16,475,407字节；SHA256 efbc86acad086ea06b7a56af6cf8c8392db5e6be0e73887f1d63cf2c81587bcb）；1370个清单文件全部校验通过。后端281/281、完整Edge回归及两条真实旧包升级/回退烟测通过，详见[验证记录](doc/testing/validation.md)。

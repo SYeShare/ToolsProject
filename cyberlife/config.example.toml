@@ -24,6 +24,7 @@ deepseek_fetch_enabled = false
 daily_search_limit = 5
 daily_weather_limit = 20
 
+# 仅为旧配置兼容保留。以下各项须为 false，设为 true 会阻止启动。请在应用内配置记忆、任务及渠道。
 [features]
 auto_memory = false
 proactive_messages = false

@@ -1,5 +1,9 @@
 # 开发环境、部署与运维
 
+## 通用文件故障时恢复到独立目录
+
+已登记的通用文件缺失或内容损坏时，启动校验和原地恢复前的备份都可能失败。保留原目录和完好备份，不覆盖原文件。停止测试实例，在新终端将 CYBERLIFE_HOME 指向另一个空目录，按 Q100-13 配置独立空闲端口，用匹配版本 Restore-CyberLife.bat 选择故障前完整 ZIP，启动后核对文件、历史及全局暂停状态，再决定是否恢复运行。含通用文件的 ZIP 对数据库大小限制为 512 MiB，超出会出现 Database exceeds bundle limit，勿将仅数据库副本当成完整备份。没有完好备份时不能保证恢复缺失文件。
+
 ## v1.0.0-rc.1 当前候选说明（2026-12-10）
 
 保持 Windows x64 免安装 ZIP、schema46、现有控制器和安全停止；程序、数据目录分离。候选只有在本轮自动化及包烟测完成并明确交付后用于人工验证，不等于正式发布。优先阅读随包 manual_quickcheck_v100.md 与 使用说明.txt；旧版内容作为历史。源码开发先安装 backend/runtime-lock.txt 约束中的运行依赖并按 npm lock 构建（Prepare-CyberLife.bat，原环境未擅自升级）；新前端目录 dist-v46-v100-rc1，不覆盖旧 dist。独立包内置 Python3.11.9 x64 与构建后静态文件，不需 Node/开发 Python；原生入口需系统 .NET Framework 4.8/Edge，脚本入口使用浏览器。

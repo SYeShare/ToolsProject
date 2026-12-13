@@ -1,5 +1,7 @@
 # 验收矩阵与验证记录
 
+2026-12-13 S2　test_file_assets.py 隔离复验 11 passed，19.76 秒，既有 Starlette 警告 1 条。确认缺失和内容不符均阻止原地恢复，完好 ZIP 在空根恢复后文件可读、全局暂停。通过调整测试阈值验证恰好达到上限与超出 1 字节，未创建真实 512 MiB 大库。D1 修正示例配置和当前启动说明。
+
 2026-12-13 M1、C1、B1 现有隔离环境复验。沙箱长临时路径下 SQLite 备份打开失败，换独立短路径后，test_vision、test_live_vision、test_channel_models、test_billing、test_context、test_memory_policy、test_memory、test_group_gateway、test_file_assets 合计 44 passed，65.35 秒，既有 Starlette 弃用警告 1 条。含模拟模型收到的记忆、UTF-8 边界、渠道未知预留及跨日月、视觉预算和失败重试。TypeScript、Vite 6.4.6 隔离构建通过，1621 模块。沙箱内 Edge 导航超时，隔离重跑 smoke-ui.mjs --local 退出 0，416 行 PASS，含切设置保留草稿、字节提示和联网偏好下发图。证据在 logs/rc100-deps-593e9578/frontend-vite/review-d58676/edge.txt。未做全量后端、慢查询输入人工验证、真实接口或新包验证。
 
 ## 2026-12-13 候选后续源码

@@ -71,6 +71,48 @@ def test_physical_limit_and_corruption(tmp_path,monkeypatch):
     with pytest.raises(RuntimeError,match="hash mismatch"):backup_database(tmp_path)
 
 
+@pytest.mark.parametrize("missing",[True,False])
+def test_damaged_asset_can_recover_to_clean_root(tmp_path,missing):
+    source=tmp_path/"source"
+    with client(source) as c:
+        auth(c)
+        aid=add(c).json()["id"]
+    bundle=backup_database(source)
+    original=asset_path(source,aid)
+    if missing:
+        original.rename(source/"detached.bin")
+    else:
+        original.write_bytes(b"x"*len(DATA))
+    before=(source/"data"/"cyberlife.sqlite3").read_bytes()
+    error=FileNotFoundError if missing else RuntimeError
+    with pytest.raises(error):
+        restore_database(source,bundle)
+    assert (source/"data"/"cyberlife.sqlite3").read_bytes()==before
+    clean=tmp_path/"clean"
+    assert restore_database(clean,bundle) is None
+    with client(clean) as c:
+        auth(c)
+        assert c.get(P+"/"+aid).content==DATA
+        assert c.get("/api/v1/runtime").json()["paused"]
+    assert not original.exists() if missing else original.read_bytes()==b"x"*len(DATA)
+
+
+def test_bundle_limit_preserves_existing_recovery_point(tmp_path,monkeypatch):
+    from cyberlife import file_backup
+    with client(tmp_path) as c:
+        auth(c)
+        aid=add(c).json()["id"]
+    assert file_backup.MAX_DB==512*1024*1024
+    db_size=(tmp_path/"data"/"cyberlife.sqlite3").stat().st_size
+    # 用夹具库的实际大小模拟临界点，不创建数百兆的测试数据。
+    monkeypatch.setattr(file_backup,"MAX_DB",db_size)
+    good=backup_database(tmp_path)
+    monkeypatch.setattr(file_backup,"MAX_DB",db_size-1)
+    with pytest.raises(RuntimeError,match="Database exceeds bundle limit"):
+        backup_database(tmp_path)
+    assert good.is_file() and asset_path(tmp_path,aid).read_bytes()==DATA
+
+
 def test_restore_preserves_old_files_and_refuses_collision(tmp_path):
     source=tmp_path/"source";dest=tmp_path/"dest"
     with client(source) as c:

@@ -14,6 +14,23 @@ def grant(c,cid):
     assert r.json()["valid"]
     return r.json()
 
+def test_auto_memory_omits_unrelated_topics(tmp_path):
+    calls=[]
+    with client(tmp_path,lambda req:(calls.append(json.loads(req.content)) or response("fixture"))) as c:
+        cid,_,_,_=setup(c)
+        add_memory(c,cid,"我喜欢摄影")
+        add_memory(c,cid,"我的住址在杭州")
+        add_memory(c,cid,"周一开例会")
+        grant(c,cid)
+        for query,count in (("你还记得我的爱好吗？",1),("你记得我的生日吗？",0)):
+            data={"client_message_id":str(uuid4()),"content":query,"auto_context":True}
+            done,_=finish(c,submit(c,cid,data))
+            assert done["status"]=="completed" and done["context_memory_count"]==count
+            system=calls[-1]["messages"][0]["content"]
+            assert ("摄影" in system)==bool(count)
+            assert "杭州" not in system and "例会" not in system
+        assert len(calls)==2
+
 def test_auto_private_persistence_scope_and_audit(tmp_path):
     calls=[]
     handler=lambda req:(calls.append(json.loads(req.content)) or response("fixture"))

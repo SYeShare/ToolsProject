@@ -33,7 +33,7 @@ const fresh=():Config=>({platform:'qq',mode:'mock',label:'QQ 模拟渠道',accou
 const cfg=(c:Channel):Config=>({platform:c.platform,mode:c.mode,label:c.label,account_id:c.account_id,destination:c.destination,enabled:!!c.enabled,allow_read:!!c.allow_read,allow_write:!!c.allow_write})
 const date=(v:string|null)=>v?new Date(v).toLocaleString('zh-CN',{hour12:false}):'—'
 
-export function ChannelsPage({reviewPage,paused,onReview}:{reviewPage:boolean;paused:boolean;onReview:()=>void}){
+export function ChannelsPage({reviewPage,paused,onReview,onUsage}:{onUsage:()=>void;reviewPage:boolean;paused:boolean;onReview:()=>void}){
   const [channels,setChannels]=useState<Channel[]>([])
   const [accounts,setAccounts]=useState<Account[]>([])
   const [characters,setCharacters]=useState<Character[]>([])
@@ -125,7 +125,16 @@ export function ChannelsPage({reviewPage,paused,onReview}:{reviewPage:boolean;pa
   function openModelGeneration(c:Channel,e?:Event){const p=accounts.find(a=>a.id===c.account_policy_id)?.model_draft_policy;if(!p)return;setModelForm({channel:c,source_id:e?.id??null,topic:'',id:crypto.randomUUID(),preview:null,policyRevision:p.revision});setError('')}
   function modelBody(g:NonNullable<typeof modelForm>){return {id:g.id,expected_revision:g.channel.revision,expected_policy_revision:g.policyRevision,source_id:g.source_id,topic:g.topic}}
   function previewModel(){if(!modelForm)return;const g=modelForm;void action(async()=>{const p=await api<ModelDraftPreview>('/channels/'+g.channel.id+'/model-draft-preview',{method:'POST',body:modelBody(g)});setModelForm({...g,preview:p})})}
-  function runModel(){if(!modelForm?.preview)return;const g=modelForm,p=g.preview!;if(!window.confirm('确认将预览中的文本发送给 '+p.model_name+'？预留 '+p.tokens+' Token，'+(p.nanos/1e9).toFixed(9)+' '+p.currency+'。可能产生实际费用，不会自动发帖。'))return;void action(async()=>{await api('/channels/'+g.channel.id+'/model-draft-generate',{method:'POST',body:{...modelBody(g),approval_token:p.approval_token}});setModelForm(null);setNotice('模型草稿已生成，待审核（未外发）')})}
+  function runModel(){if(!modelForm?.preview)return;const g=modelForm,p=g.preview!;if(!window.confirm('确认将预览中的文本发送给 '+p.model_name+'？预留 '+p.tokens+' Token，'+(p.nanos/1e9).toFixed(9)+' '+p.currency+'。可能产生实际费用，不会自动发帖。'))return;void action(async()=>{
+    try{
+      await api('/channels/'+g.channel.id+'/model-draft-generate',{method:'POST',body:{...modelBody(g),approval_token:p.approval_token}})
+      setModelForm(null)
+      setNotice('模型草稿已生成，待审核（未外发）')
+    }finally{
+      // 即使结果未知，渠道也可能已预留全局额度。
+      onUsage()
+    }
+  })}
   function saveGenerationPolicy(){if(!generationEdit)return;const {account:a,policy:p}=generationEdit;if(!window.confirm('确认修改本地Mock草稿生成策略？旧生成草稿授权将失效。'))return;void action(async()=>{await api('/channel-accounts/'+a.id+'/draft-policy',{method:'PATCH',body:{expected_revision:p.revision,expected_account_revision:a.revision,confirm:true,enabled:!!p.enabled,daily_limit:p.daily_limit}});setGenerationEdit(null);setNotice('Mock草稿生成策略已保存')})}
   function canGenerate(c:Channel){return permission(c,true)&&!!c.binding&&!!accounts.find(a=>a.id===c.account_policy_id)?.draft_policy.enabled}
   function openGeneration(c:Channel,e?:Event){setGenerateForm({channel:c,source_id:e?.id??null,topic:'',id:crypto.randomUUID()});setError('')}

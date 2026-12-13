@@ -69,13 +69,9 @@ class ChannelModels:
         req=ModelRequest(char,[{"sender_kind":"user","content":user}],limit,model=m,extra_context=instruction)
         return c,p,snap,digest,req,rate
 
-    def budgets(self,p,s):
+    def budgets(self,p,s,stamp):
         if p["today"]["calls"]>=p["daily_calls"] or p["today"]["tokens"]+s["tokens"]>p["daily_tokens"] or p["month"]["tokens"]+s["tokens"]>p["monthly_tokens"] or p["today"]["nanos"]+s["nanos"]>p["daily_nanos"] or p["month"]["nanos"]+s["nanos"]>p["monthly_nanos"]:raise Problem("CHANNEL_LIMIT","渠道模型生成预算不足",429)
-        stamp=now()
-        for prefix,limit in ((stamp[:10],self.svc.settings.daily_token_limit),(stamp[:7],self.svc.settings.monthly_token_limit)):
-            n=self.db.one("SELECT COALESCE(SUM(reserved_tokens),0) n FROM usage WHERE created_at LIKE ?",(prefix+"%",))["n"]
-            n+=self.db.one("SELECT COALESCE(SUM(tokens),0) n FROM channel_model_attempts WHERE created_at LIKE ?",(prefix+"%",))["n"]
-            if n+s["tokens"]>limit:raise Problem("BUDGET_EXCEEDED","全局Token预算不足",429)
+        self.svc.billing.check_token_budget(s["tokens"],stamp,"全局Token预算不足")
         budget=self.db.one("SELECT * FROM money_budgets WHERE currency=?",(s["currency"],))
         if budget:
             for prefix,limit in ((stamp[:10],budget["daily_nanos"]),(stamp[:7],budget["monthly_nanos"])):
@@ -91,7 +87,7 @@ class ChannelModels:
         c,p,s,d,req,rate=self.plan(cid,b)
         if self.db.one("SELECT id FROM outbox WHERE id=?",(s["id"],)) or self.db.one("SELECT id FROM channel_model_attempts WHERE id=?",(s["id"],)):raise Problem("IDEMPOTENCY_CONFLICT","生成ID已使用",409)
         if c["platform"]=="qq" and self.db.one("SELECT id FROM outbox WHERE channel_id=? AND source_id=?",(cid,s["source_id"])):raise Problem("DUPLICATE_DRAFT","此QQ来源已有草稿",409)
-        self.budgets(p,s)
+        self.budgets(p,s,now())
         expiry=int(time.time())+120
         return {"endpoint":s["endpoint"],"model_name":s["model_name"],"system":s["system"],"user":s["user"],"tokens":s["tokens"],"nanos":s["nanos"],"currency":s["currency"],"expires_at":expiry,"approval_token":str(expiry)+"."+self.sign(d,expiry)}
 
@@ -116,8 +112,9 @@ class ChannelModels:
                 return self.c.view(self.c.outbox(oid))
             if self.active or self.db.one("SELECT id FROM outbox WHERE id=?",(oid,)):raise Problem("CHANNEL_LIMIT","已有生成任务或ID冲突",409)
             if c["platform"]=="qq" and self.db.one("SELECT id FROM outbox WHERE channel_id=? AND source_id=?",(cid,s["source_id"])):raise Problem("DUPLICATE_DRAFT","此QQ来源已有草稿",409)
-            self.budgets(p,s)
-            self.db.execute("INSERT INTO channel_model_attempts(id,channel_id,account_id,character_id,character_revision,model_id,model_revision,policy_revision,price_revision,input_digest,currency,tokens,nanos,state,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'reserved',?)",(oid,cid,s["account_id"],s["character_id"],s["character_revision"],s["model_id"],s["model_revision"],s["policy_revision"],s["price_revision"],d,s["currency"],s["tokens"],s["nanos"],now()))
+            created_at=now()
+            self.budgets(p,s,created_at)
+            self.db.execute("INSERT INTO channel_model_attempts(id,channel_id,account_id,character_id,character_revision,model_id,model_revision,policy_revision,price_revision,input_digest,currency,tokens,nanos,state,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'reserved',?)",(oid,cid,s["account_id"],s["character_id"],s["character_revision"],s["model_id"],s["model_revision"],s["policy_revision"],s["price_revision"],d,s["currency"],s["tokens"],s["nanos"],created_at))
         self.active=True
         usage=None;output="";finished=False
         def recheck():

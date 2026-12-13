@@ -2086,10 +2086,12 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     @app.get(prefix+"/usage")
     async def usage(svc:Auth):
         stamp=now()
-        def total(prefix):
-            return svc.db.one("SELECT COALESCE(SUM(reserved_tokens),0) AS n FROM usage WHERE created_at LIKE ?",(prefix+"%",))["n"]
+        totals=svc.billing.token_usage(stamp)
         actual=svc.db.one("SELECT COALESCE(SUM(input_tokens),0) AS input_tokens, COALESCE(SUM(output_tokens),0) AS output_tokens, COUNT(*) AS reported_count FROM usage WHERE status='reported' AND created_at LIKE ?",(stamp[:10]+"%",))
-        return {"daily_reserved":total(stamp[:10]),"monthly_reserved":total(stamp[:7]),"daily_limit":svc.settings.daily_token_limit,"monthly_limit":svc.settings.monthly_token_limit,"unit":"mixed_estimate_and_reported" if svc.db.one("SELECT 1 FROM model_profiles WHERE provider='openai_compatible' LIMIT 1") else "mock_utf8_estimate","cost":None,"estimated_costs":svc.billing.summarize(svc.billing.rows("today")),**actual}
+        return {**totals,**actual,
+                "daily_limit":svc.settings.daily_token_limit,"monthly_limit":svc.settings.monthly_token_limit,
+                "unit":"mixed_estimate_and_reported" if svc.db.one("SELECT 1 FROM model_profiles WHERE provider='openai_compatible' LIMIT 1") else "mock_utf8_estimate",
+                "cost":None,"estimated_costs":svc.billing.summarize(svc.billing.rows("today"))}
 
     if ui_dir is not None:
         ui = Path(ui_dir).resolve()

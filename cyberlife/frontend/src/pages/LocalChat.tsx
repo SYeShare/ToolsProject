@@ -9,11 +9,14 @@ export type InfoPolicy={mode:MemoryMode;revision:number;valid:boolean;expires_at
 export type InfoAudit={id:string;kind:string;query:string;status:string;source:string;elapsed_ms:number|null;error_code:string|null;created_at:string}
 export type ToolMode='off'|'native'|'native_read'|'universal'|'auto'
 type Approval={attachment_ids?:string[];vision_approval?:string;tool_mode?:ToolMode;tool_confirm?:boolean;tool_revision?:number;approved_model_id?:string;approved_model_revision?:number;group_approval?:string;context_approval?:string;include_group_memory?:boolean;auto_context?:boolean}
-type Pending=({kind:'send';key:string;content:string;maxTurns:number;mention:string}|{kind:'retry';key:string;id:string}) & {approval:Approval}
-export function LocalChat({conversation,role,roles,model,groupReady,groupExternal,runtimeBlocked,onManageMembers,onRun,onUsage,onNavLock}:{conversation:Conversation;role?:Character;roles:Character[];model?:ModelProfile;groupReady?:boolean;groupExternal?:boolean;runtimeBlocked?:boolean;onManageMembers?:()=>void;onRun:(r:Run|null)=>void;onUsage:()=>void;onNavLock:(locked:boolean)=>void}){
+type Pending=({kind:'send';draftRevision:number;key:string;content:string;maxTurns:number;mention:string}|{kind:'retry';key:string;id:string}) & {approval:Approval}
+export function LocalChat({input,onDraft,conversation,role,roles,model,groupReady,groupExternal,runtimeBlocked,onManageMembers,onRun,onUsage,onNavLock}:{
+  input:{text:string;revision:number}
+  onDraft:(text:string,submittedRevision?:number)=>void
+  conversation:Conversation;role?:Character;roles:Character[];model?:ModelProfile;groupReady?:boolean;groupExternal?:boolean;runtimeBlocked?:boolean;onManageMembers?:()=>void;onRun:(r:Run|null)=>void;onUsage:()=>void;onNavLock:(locked:boolean)=>void}){
   const [messages,setMessages]=useState<Message[]>([])
   const [run,setRun]=useState<Run|null>(null)
-  const [draft,setDraft]=useState('')
+  const {text:draft,revision:draftRevision}=input
   const [attachments,setAttachments]=useState<Attachment[]>([])
   useEffect(()=>setAttachments([]),[conversation.id])
   const [toolPhase,setToolPhase]=useState('')
@@ -165,7 +168,11 @@ export function LocalChat({conversation,role,roles,model,groupReady,groupExterna
     try{
       const result=await api<Accepted>(operation.kind==='send'?root+'/messages':'/runs/'+operation.id+'/retry',{method:'POST',body:operation.kind==='send'?{client_message_id:operation.key,content:operation.content,max_turns:operation.maxTurns,mention_ids:operation.mention?[operation.mention]:[],...operation.approval}:{client_request_id:operation.key,...operation.approval}})
       setOperation(null)
-      if(operation.kind==='send'){setDraft('');setAttachments([])}
+      if(operation.kind==='send'){
+        // 预览和查询期间仍可编辑。只清空这次实际提交的草稿版本。
+        onDraft('',operation.draftRevision)
+        setAttachments([])
+      }
       setCurrent({id:result.run_id,conversation_id:conversation.id,status:result.status,current_turn:0,max_turns:result.max_turns??1,completed_turns:0,error_code:null})
       // Accepted writes are never repeated merely because a history read failed.
       try{await loadHistory()}catch(e){setError('已受理，但历史读取失败：'+errorText(e))}
@@ -234,7 +241,11 @@ export function LocalChat({conversation,role,roles,model,groupReady,groupExterna
   }
   async function sendPrepared(content:string){
     const a=approval();if(!a)return
-    const op:Pending={kind:'send',key:crypto.randomUUID(),content,maxTurns:group?maxTurns:1,mention:group?mention:'',approval:a};if(a.auto_context)void dispatch(op);else if(group)void confirmGroup(op);else if(useContext&&model?.provider==='openai_compatible')void previewContext(op);else void dispatch(op)
+    const op:Pending={kind:'send',draftRevision,key:crypto.randomUUID(),content,maxTurns:group?maxTurns:1,mention:group?mention:'',approval:a}
+    if(a.auto_context)void dispatch(op)
+    else if(group)void confirmGroup(op)
+    else if(useContext&&model?.provider==='openai_compatible')void previewContext(op)
+    else void dispatch(op)
   }
   async function prepareInfo(text:string){
     setWorking(true);onNavLock(true);setError('');let content:string|null=null
@@ -254,20 +265,25 @@ export function LocalChat({conversation,role,roles,model,groupReady,groupExterna
       if(selected==='native_read'&&!status.fetch_enabled)throw new Error('请启用 DeepSeek 网页阅读，且只输入一个公开 HTTPS 链接')
       const description=selected==='native_read'?'DeepSeek 原生阅读一个公开链接，实际抓取次数和 Token 不能严格预限。':selected==='native'?'DeepSeek 服务端自主搜索，实际调用次数和 Token 不能严格预限，可能超过本地预留。':'模型自主判断搜索；仅可向 '+status.provider_name+' 发送本次公开问题的原文片段，最多一次搜索及两次模型请求。'
       if(!window.confirm('本次公开问题：'+content+'\n模型：'+model.model_name+' · '+model.base_url+'\n'+description+'\n不发送角色设定、历史、记忆或关系；不会自动重试，取消可能计费。确认继续？'))return
-      op={kind:'send',key:crypto.randomUUID(),content,maxTurns:1,mention:'',approval:{approved_model_id:model.id,approved_model_revision:model.revision,tool_mode:toolMode,tool_confirm:true,tool_revision:status.revision}}
+      op={kind:'send',draftRevision,key:crypto.randomUUID(),content,maxTurns:1,mention:'',approval:{approved_model_id:model.id,approved_model_revision:model.revision,tool_mode:toolMode,tool_confirm:true,tool_revision:status.revision}}
     }catch(e){setError(errorText(e))}finally{setWorking(false);onNavLock(false)}
     if(op)void dispatch(op)
   }
   async function sendImages(){
-    if(group||toolMode!=='off'||policy.mode!=='off'||(infoPolicy?.mode&&infoPolicy.mode!=='off')){setError('图片附件仅支持普通私聊，请关闭记忆与联网策略');return}
+    if(group){setError('图片附件仅支持私聊');return}
     if(!model){setError('当前模型不可用，请检查配置');return}
     const ids=attachments.map(a=>a.asset_id),key=crypto.randomUUID(),content=draft
     setWorking(true);onNavLock(true);setError('')
     let op:Pending|null=null
     try{
       const p=await api<{approval_token:string;local_only:boolean;endpoint?:string;model_name?:string;token_reservation?:number;output_limit?:number;assets:{asset_id:string;width:number;height:number;sha256:string;bytes:number}[]}>(root+'/preview',{method:'POST',body:{client_message_id:key,content,attachment_ids:ids,max_turns:1}})
-      if(!window.confirm((p.local_only?'确认本地Mock附件消息？仅模拟接收，不识别图像、不外发、不使用额外记忆或联网。':'确认向 '+p.endpoint+'（'+p.model_name+'）发送当前角色设定、当前文字及下列图片？不发送历史消息、历史图片、额外记忆或联网。图片费用未知；按配置上下文预留 '+p.token_reservation+' Token，最大输出 '+p.output_limit+' Token，仅为本地限制，不是供应商费用上限。停止后也可能计费。')+'\n'+p.assets.map(a=>a.width+'×'+a.height+' · '+a.bytes+' 字节 · '+a.sha256.slice(0,12)).join('\n')))return
-      op={kind:'send',key,content,maxTurns:1,mention:'',approval:{attachment_ids:ids,vision_approval:p.approval_token}}
+      const scope='本条不使用历史消息、历史图片、额外记忆或联网查询，会话策略保持不变。'
+      const target=p.local_only
+        ?'确认本地 Mock 附件消息？仅模拟接收，不识别图像，不外发。'
+        :'确认向 '+p.endpoint+'（'+p.model_name+'）发送当前角色设定、当前文字及下列图片？图片费用未知。按配置上下文预留 '+p.token_reservation+' Token，最大输出 '+p.output_limit+' Token，实际收费由供应商决定。停止后也可能计费。'
+      const images=p.assets.map(a=>a.width+'×'+a.height+' · '+a.bytes+' 字节 · '+a.sha256.slice(0,12))
+      if(!window.confirm([target,scope,...images].join('\n')))return
+      op={kind:'send',draftRevision,key,content,maxTurns:1,mention:'',approval:{attachment_ids:ids,vision_approval:p.approval_token}}
     }catch(e){setError(errorText(e))}finally{setWorking(false);if(!op)onNavLock(false)}
     if(op)await dispatch(op)
   }
@@ -310,7 +326,16 @@ export function LocalChat({conversation,role,roles,model,groupReady,groupExterna
   function openExchange(){if(busyRef.current||pendingRef.current||active(run)||!ready||!groupReady||groupExternal||runtimeBlocked)return;setExchangeOpen(true);onNavLock(true)}
   function closeExchange(){setExchangeOpen(false);onNavLock(false);void synchronize()}
   async function acceptExchange(result:Accepted){setWorking(true);setExchangeOpen(false);setCurrent({id:result.run_id,conversation_id:conversation.id,status:result.status,current_turn:0,max_turns:result.max_turns??3,completed_turns:0,error_code:null,role_exchange:true});try{await loadHistory()}catch(e){setError("交流已受理，历史读取失败："+errorText(e))}subscribe(result.run_id);onUsage();setWorking(false);onNavLock(false)}
-  return <><Chat onExchange={group&&!groupExternal?openExchange:undefined} attachments={attachments} onAttachments={setAttachments} toolPhase={toolPhase} toolMode={!group&&model?.provider==='openai_compatible'?toolMode:undefined} onToolMode={setToolMode} infoPolicy={infoPolicy??undefined} infoAudit={infoAudit} onInfoPolicy={mode=>void changeInfo(mode)} memoryPolicy={(group?groupExternal:model?.provider==='openai_compatible')?policy:undefined} onMemoryPolicy={mode=>void changePolicy(mode)} maxTurns={maxTurns} onTurns={group?setMaxTurns:undefined} mention={mention} onMention={group?setMention:undefined} onManageMembers={onManageMembers} external={group?groupExternal:model?.provider==='openai_compatible'} conversation={conversation} roles={roles} messages={messages} run={run} draft={draft} onDraft={setDraft} onSend={send} onStop={()=>void stop()} busy={busy||exchangeOpen} disabled={!ready||runtimeBlocked||(group?!groupReady:!model?.enabled||!role?.enabled||!!role.archived_at)||pending?.kind==='retry'} pending={pending!==null} partial={partial} speaker={roles.find(r=>r.id===run?.current_character_id)??role} error={error} onReconnect={()=>{if(pendingRef.current){if(!window.confirm('重新读取服务端状态，不会自动重发。确认放弃当前待确认请求的重试键？'))return;setOperation(null);onNavLock(false)}void synchronize()}} onRetry={ready&&(pending?.kind==='retry'||(!pending&&run&&!run.proactive&&!run.role_exchange&&!run.turn_metrics?.some(t=>t.tool_mode&&t.tool_mode!=='off')&&['failed','interrupted'].includes(run.status)))?retry:undefined} onExport={()=>void exportHistory()} onOlder={()=>void older()} hasOlder={cursor!==null}/>
+  const failed=run?.status==='failed'||run?.status==='interrupted'
+  const failedImage=failed&&!!run&&(run.vision??messages.some(m=>m.id===run.trigger_message_id&&!!m.attachments?.length))
+  const canRetry=ready&&(pending?.kind==='retry'||(
+    !pending&&failed&&run&&!failedImage&&!run.proactive&&!run.role_exchange&&
+    !run.turn_metrics?.some(t=>t.tool_mode&&t.tool_mode!=='off')
+  ))
+  return <><Chat onExchange={group&&!groupExternal?openExchange:undefined} attachments={attachments} onAttachments={setAttachments} toolPhase={toolPhase} toolMode={!group&&model?.provider==='openai_compatible'?toolMode:undefined} onToolMode={setToolMode} infoPolicy={infoPolicy??undefined} infoAudit={infoAudit} onInfoPolicy={mode=>void changeInfo(mode)} memoryPolicy={(group?groupExternal:model?.provider==='openai_compatible')?policy:undefined} onMemoryPolicy={mode=>void changePolicy(mode)} maxTurns={maxTurns} onTurns={group?setMaxTurns:undefined} mention={mention} onMention={group?setMention:undefined}
+    onManageMembers={onManageMembers} external={group?groupExternal:model?.provider==='openai_compatible'} conversation={conversation} roles={roles} messages={messages} run={run} draft={draft} onDraft={onDraft} onSend={send} onStop={()=>void stop()} busy={busy||exchangeOpen} disabled={!ready||runtimeBlocked||(group?!groupReady:!model?.enabled||!role?.enabled||!!role.archived_at)||pending?.kind==='retry'} pending={pending!==null} partial={partial} speaker={roles.find(r=>r.id===run?.current_character_id)??role} error={error}
+    onReconnect={()=>{if(pendingRef.current){if(!window.confirm('重新读取服务端状态，不会自动重发。确认放弃当前待确认请求的重试键？'))return;setOperation(null);onNavLock(false)}void synchronize()}}
+    onRetry={canRetry?retry:undefined} failedImage={failedImage} onExport={()=>void exportHistory()} onOlder={()=>void older()} hasOlder={cursor!==null}/>
     {exchangeOpen&&<ExchangeDialog root={root} roles={conversation.member_ids.map(id=>roles.find(r=>r.id===id)).filter((r):r is Character=>!!r)} policyOff={policy.configured&&policy.mode==='off'} onClose={closeExchange} onAccepted={acceptExchange}/>}
     {groupReview&&<div className="modal-backdrop"><section className="modal" role="dialog" aria-modal="true" aria-label="群聊记忆确认"><h2>确认群聊发言与记忆</h2><p>外部请求最多 {groupReview.preview.external_requests} 次，输出合计最多 {groupReview.preview.max_external_output_tokens} Token。</p><p className="muted">发送角色设定、可见群聊历史、当前消息和前序角色回复，以及下列逐轮资料。供应商可能收到彼此回复；新成员仍可能通过转述间接获知旧内容。可能计费；HTTP 为明文。取消不发送。</p><div className="context-preview">{groupReview.preview.turns.map((t,i)=><section key={i}><strong>{i+1}. {t.character_name} → {t.model_label} / {t.model_name}</strong><p>{t.base_url||'本地 Mock'} · 历史起点 {t.history_from_seq}</p><p>记忆 {t.memory_count} 条</p><pre className="context-preview">{t.context_text||'无额外资料'}</pre></section>)}</div><div className="modal-actions"><button onClick={()=>closeGroup(false)}>取消</button><button className="primary" onClick={()=>closeGroup(true)}>确认群聊并发送</button></div></section></div>}
     {contextReview&&<div className="modal-backdrop"><section className="modal" role="dialog" aria-modal="true" aria-label="额外上下文确认"><h2>确认本次记忆与关系资料</h2><p>发送至 {contextReview.preview.base_url} · {contextReview.preview.model_name}</p><p>匹配记忆：{contextReview.preview.memory_count} 条 · 关系：{contextReview.preview.relation_included?"已包含":"无"}</p><p className="muted">本次将发送角色设定、本会话历史、当前消息及以下额外资料。可能产生费用，取消已发请求也可能计费；HTTP 网关为明文传输。取消此预览不会发送消息。模型回复可能转述资料并保留在历史中。</p><pre className="context-preview">{contextReview.preview.context_text||"本次没有匹配的记忆或启用的关系，不增加资料。请检查是否选中同一私聊、记忆是否已启用，也可尝试直接询问记忆中的主题。"}</pre><div className="modal-actions"><button onClick={()=>closeContext(false)}>取消</button><button className="primary" onClick={()=>closeContext(true)}>确认上下文并发送</button></div></section></div>}

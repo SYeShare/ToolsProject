@@ -1,5 +1,7 @@
 # 数据、配置与接口契约
 
+2026-12-13 候选后源码，API v1、schema46。GET /usage 保留 daily_reserved、monthly_reserved 原义，新增 channel_daily_reserved、channel_monthly_reserved 表示渠道模型占用，global_daily_reserved、global_monthly_reserved 分别为两来源合计，按 UTC 计算，未知结果保留。运行详情和会话 latest_run 的图片运行增加可选 vision=true，旧客户端可忽略。写入及确认接口不变。
+
 状态：草案 v0.1 | CL-001 | 2026-11-26。字段为拟定稳定英文 key。业务时间 UTC ISO8601，显示按用户时区。ID 使用 UUID 字符串。所有表默认单本地 owner，仍保留 owner_id 作为授权边界。
 
 ## 1. SQLite schema（设计草案，当前实现 v16）

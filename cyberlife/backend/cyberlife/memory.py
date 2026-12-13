@@ -11,13 +11,13 @@ def terms(text):
     return words
 
 def candidate(text):
-    # Explicit local extraction only; no model or network.
+    # 仅在本地按规则提取候选，不调用模型或联网。
     text=text.strip()
     if len(text)>1000:
         return None
     return text if re.match(r"^(我喜欢|我不喜欢|我习惯|我通常|我希望|我最近|我的爱好|我更喜欢|我计划)",text) else None
 
-# Small local synonym categories, not embeddings or AI semantic understanding.
+# 本地同类词用于匹配爱好、习惯等主题。
 CATEGORIES=(
     ("爱好","兴趣","喜好","喜欢","偏好","最爱","不喜欢","讨厌","热爱","擅长"),
     ("习惯","通常","经常","每天","每周","作息"),
@@ -32,7 +32,7 @@ def normalize(text):
 def categories(text):
     return {i for i,words in enumerate(CATEGORIES) if any(w in text for w in words)}
 
-# Curated concepts supplement lexical vectors; no neural embedding or network.
+# 补充少量中英文同义词，减少不同说法造成的漏选。
 CONCEPTS=(
     ("羽毛球","badminton","打羽毛球"),
     ("电影","影片","影视","movie","film"),
@@ -61,9 +61,15 @@ def vector_score(q,doc,weights):
     return numerator/denominator if denominator else 0.0
 
 def relevant(rows,query,limit=3,max_bytes=2048):
+    # 仅整句要求综合回顾时允许用最近记忆兜底。“记得我的生日吗”仍须匹配生日。
+    broad=re.fullmatch(
+        r"(?:你|您)?还?(?:记得我(?:什么|哪些事)?|了解我什么|关于我的记忆|记得什么|知道我什么|对我了解(?:多少|什么)?)[吗呢么呀啊]?",
+        normalize(query),
+    ) is not None
     cats=categories(query)
-    broad=bool(re.search(r"(记得我|了解我什么|关于我的记忆|你记得什么|你知道我什么|你对我了解|我的爱好|我喜欢什么|我的兴趣|我的习惯)",normalize(query)))
-    q=features(query)
+    # 问句中的“我的”等不能单独作为命中依据，空格防止两侧文字拼出新词。
+    topic=re.sub(r"(?:你|您)?还?(?:记得|知道|了解)|我的|是?(?:什么|哪些|多少)", " ", query)
+    q=features(topic)
     docs=[features(row["content"]) for row in rows]
     df=Counter(t for doc in docs for t in doc)
     weights={t:(1+math.log((len(rows)+1)/(df[t]+1)))*(2 if t.startswith("concept:") else 1) for t in set(df)|q}

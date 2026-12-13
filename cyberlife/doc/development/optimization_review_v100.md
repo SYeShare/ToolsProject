@@ -19,9 +19,9 @@
 
 ### v1.0 候选修复
 
-- [ ] **M1 记忆召回**　同一私聊只保存摄影、居住地、例会三条普通记忆。问爱好应只引用摄影，问未记录的生日允许零命中。700 个常用汉字可以保存，但超过普通检索合计 2048 字节时明确提示。见 [memory.py](../../backend/cyberlife/memory.py) 和 [Memories.tsx](../../frontend/src/components/Memories.tsx)。
-- [ ] **C1 聊天输入与图片**　切换会话、看记忆再返回均保留草稿。等待时新输入不被旧请求清空。新会话默认记忆设为确认或自动时，Mock 用户也能单次发图和取消，失败后可重新选图。见 [LocalChat.tsx](../../frontend/src/pages/LocalChat.tsx)。
-- [ ] **B1 全局预算**　普通用量 40000、渠道草稿 8000、日限 50000 时应显示已占 48000，拒绝再用 3000。检查普通、渠道及视觉的预览、执行和未知结果。见 [用量接口](../../backend/cyberlife/main.py) 和 [预留逻辑](../../backend/cyberlife/service.py)。
+- [x] **M1 记忆召回**　同一私聊只保存摄影、居住地、例会三条普通记忆。问爱好应只引用摄影，问未记录的生日允许零命中。700 个常用汉字可以保存，但超过普通检索合计 2048 字节时明确提示。见 [memory.py](../../backend/cyberlife/memory.py) 和 [Memories.tsx](../../frontend/src/components/Memories.tsx)。
+- [x] **C1 聊天输入与图片**　切换会话、看记忆再返回均保留草稿。等待时新输入不被旧请求清空。新会话默认记忆设为确认或自动时，Mock 用户也能单次发图和取消，失败后可重新选图。见 [LocalChat.tsx](../../frontend/src/pages/LocalChat.tsx)。
+- [x] **B1 全局预算**　普通用量 40000、渠道草稿 8000、日限 50000 时应显示已占 48000，拒绝再用 3000。检查普通、渠道及视觉的预览、执行和未知结果。见 [用量接口](../../backend/cyberlife/main.py) 和 [预留逻辑](../../backend/cyberlife/service.py)。
 - [ ] **S1 联网资料来源**　会话联网将摘要拼入用户消息，影响召回、历史和用户主动发起的记忆草稿。用相同问题配不同模拟摘要，核对原话、检索和提炼来源。独立工具模式另验。不要用分隔符批量拆改旧记录。
 - [ ] **S2 恢复路径**　缺失或损坏的通用文件可能阻断启动及原地恢复前备份。用虚构文件验证完好 ZIP 能恢复至新根、保留坏现场和撤销旧授权。另核对带通用文件时 512 MiB 数据库上限的提示。见 [maintenance.py](../../backend/cyberlife/maintenance.py) 和 [file_backup.py](../../backend/cyberlife/file_backup.py)。
 - [ ] **D1 验收和配置**　Q100-06 分开验证 Mock 本地命中与兼容模型授权。梳理旧版启动目录、schema 和示例配置里不再生效的 features 开关。保留历史候选及验收快照。

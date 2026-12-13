@@ -4,7 +4,7 @@ import hmac
 from .gateway import normalize_url, GatewayError
 from .billing import rate_for
 from time import time
-from .storage import OWNER,encode
+from .storage import OWNER,encode,now
 from .service import Problem
 from .images import Images
 from .stt import STT
@@ -78,11 +78,9 @@ class Vision:
         self.svc.check_capacity(cid)
         p=self.guard(cid,ids)
         if "token_reservation" in p:
-            from .storage import now
-            stamp=now()
-            for prefix,limit in ((stamp[:10],self.svc.settings.daily_token_limit),(stamp[:7],self.svc.settings.monthly_token_limit)):
-                used=self.db.one("SELECT COALESCE(SUM(reserved_tokens),0) n FROM usage WHERE created_at LIKE ?",(prefix+"%",))["n"]
-                if used+p["token_reservation"]>limit:raise Problem("BUDGET_EXCEEDED","视觉请求按配置的整个上下文窗口预留Token，当前预算不足",429)
+            self.svc.billing.check_token_budget(
+                p["token_reservation"],now(),"视觉请求按配置的整个上下文窗口预留Token，当前预算不足"
+            )
         digest=hashlib.sha256(encode([cid,key,content,p]).encode()).hexdigest()
         return {**{k:v for k,v in p.items() if k not in ("credential_guard","guard","price")},"approval_token":STT(self.svc).sign({"type":"vision","digest":digest,"expires":int(time())+120}),"local_only":p["capability"]["protocol"]=="mock","cost_known":False}
 

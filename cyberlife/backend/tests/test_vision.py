@@ -70,6 +70,25 @@ def test_vision_attachment_confirmation_and_history(tmp_path):
         assert not c.get(cap).json()["enabled"]
         assert [a["asset_id"] for a in history(c,cid)[0]["attachments"]]==ids
 
+def test_failed_vision_run_keeps_its_retry_boundary(tmp_path):
+    with client(tmp_path,daily_token_limit=1) as c:
+        cid,cap,ids=prepare(c)
+        assert toggle(c,cap).status_code==200
+        b=body(ids)
+        b["vision_approval"]=preview(c,cid,b).json()["approval_token"]
+        rid=submit(c,cid,b).json()["run_id"]
+        run_events(c,rid)
+        run=c.get(P+"/runs/"+rid).json()
+        assert run["status"]=="failed" and run["error_code"]=="BUDGET_EXCEEDED"
+        assert run["vision"] is True
+        assert c.get(P+"/conversations/"+cid).json()["latest_run"]["vision"] is True
+        retry=c.post(P+"/runs/"+rid+"/retry",json={"client_request_id":str(uuid4())})
+        assert retry.status_code==409 and "重新选图" in retry.json()["error"]["message"]
+        text_id=send(c,cid,"普通文字").json()["run_id"]
+        run_events(c,text_id)
+        assert not c.get(P+"/runs/"+text_id).json().get("vision")
+
+
 def test_vision_revocation_missing_duplicate_and_group(tmp_path):
     with client(tmp_path) as c:
         cid,cap,ids=prepare(c)

@@ -86,6 +86,29 @@ class Billing:
             self.db.execute("INSERT INTO money_budgets VALUES(?,?,?,?) ON CONFLICT(currency) DO UPDATE SET daily_nanos=excluded.daily_nanos,monthly_nanos=excluded.monthly_nanos,revision=excluded.revision",(currency,daily,monthly,rev+1))
         return self.budgets()
 
+    def token_usage(self,stamp):
+        # 两张表各汇总一次，使用同一 UTC 日期。渠道调用结果未知时也要保留占用。
+        totals=self.db.one("""
+            SELECT * FROM (
+                SELECT COALESCE(SUM(CASE WHEN created_at LIKE :day THEN reserved_tokens END),0) AS daily_reserved,
+                       COALESCE(SUM(reserved_tokens),0) AS monthly_reserved
+                FROM usage WHERE created_at LIKE :month
+            ) CROSS JOIN (
+                SELECT COALESCE(SUM(CASE WHEN created_at LIKE :day THEN tokens END),0) AS channel_daily_reserved,
+                       COALESCE(SUM(tokens),0) AS channel_monthly_reserved
+                FROM channel_model_attempts WHERE created_at LIKE :month
+            )
+        """,{"day":stamp[:10]+"%","month":stamp[:7]+"%"})
+        totals["global_daily_reserved"]=totals["daily_reserved"]+totals["channel_daily_reserved"]
+        totals["global_monthly_reserved"]=totals["monthly_reserved"]+totals["channel_monthly_reserved"]
+        return totals
+
+    def check_token_budget(self,amount,stamp,message):
+        totals=self.token_usage(stamp)
+        if (totals["global_daily_reserved"]+amount>self.svc.settings.daily_token_limit or
+                totals["global_monthly_reserved"]+amount>self.svc.settings.monthly_token_limit):
+            raise Problem("BUDGET_EXCEEDED",message,429)
+
     def reserve(self,usage_id,turn,amount,stamp):
         snap=json.loads(self.db.one("SELECT model_snapshot_json FROM turns WHERE id=?",(turn,))["model_snapshot_json"])
         model=snap["model"]

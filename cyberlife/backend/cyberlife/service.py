@@ -152,7 +152,10 @@ class ChatService:
         row["current_character_id"]=turn["character_id"] if turn else None
         row["completed_turns"]=self.db.one("SELECT COUNT(*) AS n FROM turns WHERE run_id=? AND status='completed'",(row["id"],))["n"]
         context=self.db.one("SELECT model_snapshot_json FROM turns WHERE run_id=? AND turn_index=1",(row["id"],))
-        guard=json.loads(context["model_snapshot_json"]).get("context_guard") if context else None
+        first_snapshot=json.loads(context["model_snapshot_json"]) if context else {}
+        if "vision_guard" in first_snapshot:
+            row["vision"]=True
+        guard=first_snapshot.get("context_guard")
         if guard is not None:
             row["context_memory_count"]=len(guard["memories"])
             row["context_relation_included"]=guard["relation"] is not None
@@ -163,7 +166,7 @@ class ChatService:
         draft=self.db.one("SELECT kind,outcome,result_id FROM draft_jobs WHERE run_id=?",(row["id"],))
         if draft:
             if context:
-                summary=json.loads(context["model_snapshot_json"]).get("draft_result")
+                summary=first_snapshot.get("draft_result")
                 if summary:
                     draft.update(summary)
             row["draft"]=draft
@@ -1157,11 +1160,7 @@ class ChatService:
     def reserve(self,turn,amount):
         self.check_disk()
         stamp=now()
-        for prefix,limit in ((stamp[:10],self.settings.daily_token_limit),(stamp[:7],self.settings.monthly_token_limit)):
-            consumed=self.db.one("SELECT COALESCE(SUM(reserved_tokens),0) AS n FROM usage WHERE created_at LIKE ?",(prefix+"%",))["n"]
-            consumed+=self.db.one("SELECT COALESCE(SUM(tokens),0) n FROM channel_model_attempts WHERE created_at LIKE ?",(prefix+"%",))["n"]
-            if consumed+amount>limit:
-                raise Problem("BUDGET_EXCEEDED","本地 token 预算不足",429)
+        self.billing.check_token_budget(amount,stamp,"本地 token 预算不足")
         usage_id=uid()
         self.db.execute("INSERT INTO usage VALUES(?,?,?,?,?,?,?,?,?,?)",(usage_id,turn,1,None,None,None,None,"reserved",amount,stamp))
         self.billing.reserve(usage_id,turn,amount,stamp)

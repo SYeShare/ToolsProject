@@ -1,5 +1,6 @@
 import json
 from uuid import uuid4
+from cyberlife.memory import relevant
 from test_group_gateway import client,response
 from test_gateway import draft
 from test_group import RecordingMock,roles,create,finish,history,send
@@ -123,11 +124,13 @@ def test_context_counted_in_budget(tmp_path):
         assert failed["error_code"]=="BUDGET_EXCEEDED"
         assert not calls
 
-def test_broad_preference_query_and_duplicate_guard(tmp_path):
+def test_preference_query_and_duplicate_guard(tmp_path):
     calls=[]
     with client(tmp_path,lambda req:(calls.append(json.loads(req.content)) or response("fake"))) as c:
         cid,a,b,m=setup(c)
         add_memory(c,cid,"我喜欢羽毛球")
+        add_memory(c,cid,"我的住址在杭州")
+        add_memory(c,cid,"周一开例会")
         assert c.post(root(cid)+"/memories",json={"content":"我喜欢 羽毛球。"}).status_code==409
         data=body(m,content="你还记得我的爱好吗？")
         p=preview(c,cid,data)
@@ -135,3 +138,28 @@ def test_broad_preference_query_and_duplicate_guard(tmp_path):
         done,_=finish(c,submit(c,cid,{**data,"context_approval":p["context_approval"]}))
         assert done["status"]=="completed" and done["context_memory_count"]==1
         assert "羽毛球" in calls[0]["messages"][0]["content"]
+        assert "杭州" not in calls[0]["messages"][0]["content"]
+        assert "例会" not in calls[0]["messages"][0]["content"]
+
+def test_recall_topic_and_general_review():
+    rows=[
+        {"id":"1","updated_at":"1","content":"我喜欢摄影"},
+        {"id":"2","updated_at":"2","content":"我每天散步"},
+        {"id":"3","updated_at":"3","content":"我的住址在杭州"},
+        {"id":"4","updated_at":"4","content":"我的工作是翻译"},
+    ]
+    for query in ("我的爱好","你还记得我的兴趣吗？","我喜欢什么","还记得我拍照吗"):
+        assert relevant(rows,query)==[rows[0]]
+    assert relevant(rows,"我的习惯")==[rows[1]]
+    assert relevant(rows,"你记得我的生日吗？")==[]
+    assert relevant(rows,"你还记得我的生日是什么时候？")==[]
+    for query in ("你还记得我吗？","你对我了解多少","关于我的记忆"):
+        assert relevant(rows,query)==rows[:0:-1]
+
+def test_recall_utf8_boundary_skips_whole_oversize_memory():
+    # 682 个汉字再加两个 ASCII 字符恰好占满 2048 字节。
+    text="摄影"*341+"ab"
+    fit={"id":"1","updated_at":"1","content":text}
+    too_long={"id":"2","updated_at":"2","content":text+"c"}
+    assert relevant([too_long],"摄影")==[]
+    assert relevant([too_long,fit],"摄影")==[fit]

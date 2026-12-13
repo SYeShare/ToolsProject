@@ -107,3 +107,72 @@ def test_channel_model_price_revision_and_restore(tmp_path,monkeypatch):
         assert not a["enabled"] and a["today"]["calls"]==1 and a["today"]["nanos"]==plan["nanos"]
         d=c.get("/api/v1/outbox").json()["items"][0]
         assert d["status"]=="pending" and review(c,d).status_code==409
+
+
+def test_global_token_usage_across_utc_days_and_months(tmp_path,monkeypatch):
+    monkeypatch.setenv("CYBERLIFE_API_KEY_TEST","isolated-fixture")
+    stamp="2026-12-30T23:59:58+00:00"
+    for module in ("main","service","channel_models","billing"):
+        monkeypatch.setattr("cyberlife."+module+".now",lambda:stamp)
+    replies=iter((response(),response(),response(usage=False)))
+    with client(tmp_path,lambda req:next(replies)) as c:
+        model,cid,ch=setup(c)
+        p=policy(c)
+
+        def check_usage(daily,monthly,channel_day,channel_month):
+            data=c.get("/api/v1/usage").json()
+            assert data["daily_reserved"]==daily
+            assert data["monthly_reserved"]==monthly
+            assert data["channel_daily_reserved"]==channel_day
+            assert data["channel_monthly_reserved"]==channel_month
+            assert data["global_daily_reserved"]==daily+channel_day
+            assert data["global_monthly_reserved"]==monthly+channel_month
+
+        check_usage(0,0,0,0)
+        assert result(c,submit(c,cid,model))["status"]=="completed"
+        b=request(ch,p)
+        plan=preview(c,ch,b).json()
+        assert generate(c,ch,b,plan["approval_token"]).status_code==200
+        check_usage(120,120,plan["tokens"],plan["tokens"])
+
+        stamp="2026-12-31T00:00:01+00:00"
+        check_usage(0,120,0,plan["tokens"])
+        # 供应商缺失用量时仍保留渠道预留，同一请求不可重复占用。
+        other=request(ch,p)
+        unknown=preview(c,ch,other).json()
+        for _ in range(2):
+            assert generate(c,ch,other,unknown["approval_token"]).status_code==409
+        assert account(c,"123")["model_draft_policy"]["recent"][0]["state"]=="unknown"
+        check_usage(0,120,unknown["tokens"],plan["tokens"]+unknown["tokens"])
+
+        stamp="2027-01-01T00:00:00+00:00"
+        check_usage(0,0,0,0)
+
+
+def test_channel_tokens_count_in_vision_preview_and_execution(tmp_path,monkeypatch):
+    from test_group_gateway import client as limited_client
+    from test_live_vision import prepare
+    from test_vision import body,preview as image_preview,submit as image_submit
+
+    monkeypatch.setenv("CYBERLIFE_API_KEY_TEST","isolated-fixture")
+    calls=[]
+    with limited_client(tmp_path,lambda req:(calls.append(req) or response()),daily_token_limit=32768+120) as c:
+        model,cid,ch=setup(c)
+        p=policy(c)
+        assert result(c,submit(c,cid,model))["status"]=="completed"
+        # 普通对话已用 120，剩余额度刚好覆盖视觉窗口。
+        _,vid,_,imgs=prepare(c)
+        question=body(imgs)
+        approved=image_preview(c,vid,question).json()
+        assert approved["token_reservation"]==32768
+
+        # 预览后渠道草稿先占用了额度，重开预览和持有旧预览的实际执行都应拦截。
+        b=request(ch,p)
+        plan=preview(c,ch,b).json()
+        assert generate(c,ch,b,plan["approval_token"]).status_code==200
+        denied=image_preview(c,vid,question)
+        assert denied.status_code==429 and denied.json()["error"]["code"]=="BUDGET_EXCEEDED"
+        run=result(c,image_submit(c,vid,{**question,"vision_approval":approved["approval_token"]}))
+        assert run["error_code"]=="BUDGET_EXCEEDED"
+        assert c.get("/api/v1/usage").json()["global_daily_reserved"]==120+plan["tokens"]
+        assert len(calls)==2

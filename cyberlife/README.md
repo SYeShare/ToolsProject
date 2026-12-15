@@ -1,4 +1,16 @@
 # CyberLife（赛博生活）
+## 源码目录常用脚本
+
+| 目的 | 入口 |
+| --- | --- |
+| 首次准备或更新依赖、前端 | `Prepare-CyberLife.bat` |
+| 打开桌面控制器 | `Desktop-CyberLife.bat`，缺少程序或 DPI 配置时先编译 |
+| 只重编桌面控制器 | 退出旧控制器后在终端运行 `.\Desktop-CyberLife.bat --build-only`，已有完整程序不会自动检测源码更新 |
+| 打开浏览器、停止、重启到浏览器 | `Start-CyberLife.bat`、`Stop-CyberLife.bat`、`Restart-CyberLife.bat` |
+| 生成独立包 | `Build-Release.bat`，输出至 `releases` |
+
+免安装包用户直接打开包内的 `CyberLife.exe`。源码目录下的 `release_tools` 存放打包模板和验证工具。
+
 
 后续提案：[角色绑定 Google 账号与主动提问](doc/design/role_google_questions.md)，含账号提醒、网页手动提问和官方 API 三种场景。当前版本未接入。
 
@@ -206,7 +218,7 @@ v0.5.1 本机验证通过的候选包：`releases/CyberLife-v0.5.1-win64-2026112
 
 ## v0.6.0 CL-601A/B/C 桌面候选
 
-保留 Python/React/SQLite 及 schema v15，新增 Windows WinForms 原生托盘控制器，使用现有 Microsoft Edge --app 独立聊天窗口和独立用户资料目录。不是嵌入式 WebView2：本机未发现开发SDK，无需新增依赖，不声称完全摆脱浏览器。发布包根 CyberLife.exe；源码 Build-Desktop.bat / Desktop-CyberLife.bat。原浏览器脚本仍可使用；先停止旧版本，旧服务/未知占用不自动杀进程。原实例锁/身份/版本检查、完整性校验保持。控制器关闭/最小化隐藏托盘，托盘打开聊天、显示控制器、安全退出。开机启动默认关闭，明确勾选后才写当前用户Run项；自定义数据根禁用开机注册，旧路径配置不覆盖。通知只读主动消息数量，首次连接基线、不补发历史；控制器位置和通知开关独立保存。Edge应用窗口本身由浏览器管理，控制器不会强行关闭Edge，不保证重复打开仅一个窗口。系统需要 Windows 10 x64 的.NET Framework 4.8及Edge，控制器未签名。桌面实际窗口、托盘、登录自启动及通知受用户系统环境影响，需人工验收。详见 doc/design/desktop_design.md。
+保留 Python/React/SQLite 及 schema v15，新增 Windows WinForms 原生托盘控制器，使用现有 Microsoft Edge --app 独立聊天窗口和独立用户资料目录。不是嵌入式 WebView2：本机未发现开发SDK，无需新增依赖，不声称完全摆脱浏览器。发布包根 CyberLife.exe；源码双击 Desktop-CyberLife.bat，单独编译用 Desktop-CyberLife.bat --build-only。原浏览器脚本仍可使用；先停止旧版本，旧服务/未知占用不自动杀进程。原实例锁/身份/版本检查、完整性校验保持。控制器关闭/最小化隐藏托盘，托盘打开聊天、显示控制器、安全退出。开机启动默认关闭，明确勾选后才写当前用户Run项；自定义数据根禁用开机注册，旧路径配置不覆盖。通知只读主动消息数量，首次连接基线、不补发历史；控制器位置和通知开关独立保存。Edge应用窗口本身由浏览器管理，控制器不会强行关闭Edge，不保证重复打开仅一个窗口。系统需要 Windows 10 x64 的.NET Framework 4.8及Edge，控制器未签名。桌面实际窗口、托盘、登录自启动及通知受用户系统环境影响，需人工验收。详见 doc/design/desktop_design.md。
 
 最终本机验证通过候选包：`releases/CyberLife-v0.6.0-win64-20261128-153551-317bd9.zip`（16,110,415 bytes）；121项后端、146项Edge、原生编译/自检及独立解压专项通过。人工验收见 `doc/testing/manual_acceptance_v060.md`（25项）。真实联网和Windows桌面交互待确认。
 

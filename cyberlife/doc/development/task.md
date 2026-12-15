@@ -332,3 +332,5 @@ v0.9.0-rc.1 / P9-release-candidate，schema46，dist-v46-personal-rc1；后端�
 2026-12-15　控制器采用 .NET Framework 4.8 PerMonitorV2，部署时保留同目录 CyberLife.exe.config。旧偏好仅恢复位置和通知，固定窗口按实际 DPI 布局，避免沿用旧宽高裁掉退出按钮。回退请使用上一完整包。
 
 2026-12-15　桌面程序、托盘、控制器和网页共用 frontend/src/cyberlife.ico（16～256 像素）。替换后需重编桌面和前端。Edge 独立窗口及已固定快捷方式的任务栏图标由系统和浏览器管理。
+
+2026-12-15　源码桌面入口已合并前端和控制器增量构建。保留单独编译和只检查构建两个参数。

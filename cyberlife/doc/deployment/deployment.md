@@ -105,3 +105,5 @@ v0.6.1：dist-v16-companion；v15→v16自动备份，回退须用v15备份。�
 
 ## v0.9.0-rc.1 候选
 schema46，当前包内附 [v090_rc1_quickcheck.md](v090_rc1_quickcheck.md)。在独立目录解压并Verify；升级前停止旧实例、使用一致备份，先在独立CYBERLIFE_HOME和端口验证39→46（或当前旧schema→46）及权限撤销。保留全部旧包和旧备份；回退不得直接打开新版库，使用匹配备份及旧包。真实平台、真实自主交流、干净Win10/11、耐久与签名未验；完整241项历史用例加候选验证见源码验收文档。
+
+2026-12-15　源码开发先退出旧实例，再双击 Desktop-CyberLife.bat。--prepare-only 按需构建两端，--build-only 强制只编译控制器。首次或更换依赖用 Prepare-CyberLife.bat。独立 ZIP 入口不变。

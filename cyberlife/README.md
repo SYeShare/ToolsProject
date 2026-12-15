@@ -4,10 +4,13 @@
 | 目的 | 入口 |
 | --- | --- |
 | 首次准备或更新依赖、前端 | `Prepare-CyberLife.bat` |
-| 打开桌面控制器 | `Desktop-CyberLife.bat`，缺少程序或 DPI 配置时先编译 |
-| 只重编桌面控制器 | 退出旧控制器后在终端运行 `.\Desktop-CyberLife.bat --build-only`，已有完整程序不会自动检测源码更新 |
+| 打开桌面控制器 | `Desktop-CyberLife.bat`，首次构建两端，之后只重建有变化或产物缺失的部分 |
+| 只重编桌面控制器 | 退出旧控制器后在终端运行 `.\Desktop-CyberLife.bat --build-only` |
+| 只检查并按需构建，不启动 | `.\Desktop-CyberLife.bat --prepare-only` |
 | 打开浏览器、停止、重启到浏览器 | `Start-CyberLife.bat`、`Stop-CyberLife.bat`、`Restart-CyberLife.bat` |
 | 生成独立包 | `Build-Release.bat`，输出至 `releases` |
+
+改代码后先从托盘退出旧控制器并停止服务，再双击桌面入口。Python 后端重启加载，图标改动会重建两端。依赖版本差异仅提示，缺少必要依赖或构建失败会停止，不自动安装。
 
 免安装包用户直接打开包内的 `CyberLife.exe`。源码目录下的 `release_tools` 存放打包模板和验证工具。
 

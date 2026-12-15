@@ -1,0 +1,105 @@
+"""Incremental builds for the source checkout only."""
+import argparse
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tomllib
+from importlib import metadata
+
+from build import compile_desktop
+
+ROOT = Path(__file__).resolve().parents[1]
+WEB = ROOT / "frontend"
+DIST = WEB / "dist-v46-v100-rc1"
+OUT = ROOT / ".desktop-build"
+EXE = OUT / "CyberLife.exe"
+ICON = WEB / "src/cyberlife.ico"
+
+
+def fingerprint(paths):
+    entries = {}
+    for path in paths:
+        for file in path.rglob("*") if path.is_dir() else [path]:
+            if file.is_dir():
+                continue
+            with file.open("rb") as stream:
+                entries[file.relative_to(ROOT).as_posix()] = hashlib.file_digest(stream, "sha256").hexdigest()
+    return hashlib.sha256(json.dumps(entries, sort_keys=True).encode()).hexdigest()
+
+
+def ensure(name, inputs, outputs, build, force=False):
+    stamp = OUT / (name + ".sha256")
+    before = fingerprint(inputs)
+    if not force and stamp.is_file():
+        try:
+            if stamp.read_bytes() == (before + fingerprint(outputs)).encode():
+                print(name + ": up to date")
+                return
+        except FileNotFoundError:
+            pass
+    print(name + ": building...", flush=True)
+    stamp.write_bytes(b"")
+    build()
+    result = fingerprint(outputs)
+    if fingerprint(inputs) != before:
+        raise RuntimeError("Sources changed while building. Please run again.")
+    stamp.write_bytes((before + result).encode())
+
+
+def build_web():
+    npm = shutil.which("npm.cmd")
+    if not npm or not shutil.which("node.exe") or not all(
+        (WEB / "node_modules/.bin" / cmd).is_file() for cmd in ("tsc.cmd", "vite.cmd")
+    ):
+        raise RuntimeError("Check Node.js and run Prepare-CyberLife.bat first.")
+    subprocess.run([npm, "run", "build"], cwd=WEB, check=True)
+    if not (DIST / "assets").is_dir():
+        raise RuntimeError("Missing frontend assets. Check the Vite output directory.")
+
+
+def prepare(desktop_only=False):
+    OUT.mkdir(exist_ok=True)
+    if not desktop_only:
+        spec = importlib.util.find_spec("cyberlife")
+        if not spec or not spec.origin or Path(spec.origin).resolve().parent != ROOT / "backend/cyberlife":
+            raise RuntimeError("Run Prepare-CyberLife.bat to register this checkout.")
+        project = tomllib.loads((ROOT / "backend/pyproject.toml").read_text("utf8"))
+        outdated = []
+        for requirement in project["project"]["dependencies"]:
+            name, version = requirement.split("==")
+            if metadata.version(name) != version:
+                outdated.append(name)
+        package = json.loads((WEB / "package.json").read_text("utf8"))
+        inputs = [ROOT / "version.json", WEB / "src", WEB / "index.html",
+                  WEB / "package.json", WEB / "package-lock.json", WEB / "vite.config.ts",
+                  WEB / "tsconfig.json"]
+        if (WEB / "public").is_dir():
+            inputs.append(WEB / "public")
+        for name, version in (package["dependencies"] | package["devDependencies"]).items():
+            manifest = WEB / "node_modules" / name / "package.json"
+            if manifest.is_file():
+                inputs.append(manifest)
+                if json.loads(manifest.read_text("utf8"))["version"] != version:
+                    outdated.append(name)
+            else:
+                raise RuntimeError(f"Missing {name}. Run Prepare-CyberLife.bat first.")
+        if outdated:
+            print("Dependency versions differ:", ", ".join(outdated), "- run Prepare-CyberLife.bat to update.")
+        ensure("frontend", inputs, [DIST, DIST / "index.html", DIST / "build-info.json"], build_web)
+    desktop = ROOT / "desktop"
+    ensure("desktop", [ICON, desktop / "Host.cs", desktop / "Host.config",
+                       desktop / "Host.manifest", desktop / "build.py"],
+           [EXE, EXE.with_suffix(".exe.config")], lambda: compile_desktop(ROOT, EXE), desktop_only)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--build-only", action="store_true")
+    try:
+        prepare(parser.parse_args().build_only)
+    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError, metadata.PackageNotFoundError) as exc:
+        sys.exit(f"Build stopped: {exc}\nCheck Prepare-CyberLife.bat and close any running development controller.")

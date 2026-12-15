@@ -11,13 +11,28 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
+[assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
+
 internal static class Program {
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern IntPtr GetThreadDpiAwarenessContext();
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern bool AreDpiAwarenessContextsEqual(IntPtr a,IntPtr b);
     [STAThread]
     static int Main(string[] args) {
         string root=AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
         bool portable=File.Exists(Path.Combine(root,"runtime","python.exe"));
         if(!portable) root=Path.GetDirectoryName(root);
         string python=Path.Combine(root,portable?@"runtime\python.exe":@".venv\Scripts\python.exe");
+        if(Array.IndexOf(args,"--dpi-test")>=0){
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            using(var probe=new Host(root,python,Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString()),portable,false,false,true)){
+                var handle=probe.Handle;
+                if(!probe.LayoutFits())return 3;
+                return AreDpiAwarenessContextsEqual(GetThreadDpiAwarenessContext(),new IntPtr(-4))?0:2;
+            }
+        }
         if(Array.IndexOf(args,"--self-test")>=0)
             return File.Exists(python)&&File.Exists(Path.Combine(root,"version.json"))?0:1;
         if(!File.Exists(python)){MessageBox.Show("CyberLife 运行环境不存在。","CyberLife");return 1;}
@@ -71,12 +86,13 @@ internal sealed class Host:Form {
             finally{DestroyIcon(handle);}
         }
     }
-    public Host(string root,string python,string home,bool portable,bool standard,bool background){
+    public Host(string root,string python,string home,bool portable,bool standard,bool background,bool probe=false){
         this.root=root;this.python=python;this.home=home;this.portable=portable;this.standard=standard;this.background=background;
         prefix=portable?"-I -B -m cyberlife ":"-m cyberlife ";
-        Text="CyberLife 桌面控制器";AutoScaleMode=AutoScaleMode.Dpi;AutoScaleDimensions=new SizeF(96,96);
+        SuspendLayout();
+        Text="CyberLife 桌面控制器";AutoScaleDimensions=new SizeF(96,96);AutoScaleMode=AutoScaleMode.Dpi;
         Font=new Font("Microsoft YaHei UI",10);BackColor=Color.White;ForeColor=Color.FromArgb(37,37,59);
-        ClientSize=new Size(404,300);FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;
+        FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;ClientSize=new Size(404,300);
         StartPosition=FormStartPosition.CenterScreen;
         var purple=Color.FromArgb(121,96,244);
         var soft=Color.FromArgb(238,235,255);
@@ -96,7 +112,7 @@ internal sealed class Host:Form {
         startup.Text="登录 Windows 后后台启动";startup.SetBounds(24,189,355,36);startup.Enabled=standard;
         var line=new Panel{BackColor=soft};line.SetBounds(22,240,360,1);
         Controls.AddRange(new Control[]{badge,status,open,hide,notify,startup,line,quit});
-        tray=new NotifyIcon{Icon=Icon,Text="CyberLife",Visible=true};
+        tray=new NotifyIcon{Icon=Icon,Text="CyberLife",Visible=!probe};
         var menu=new ContextMenuStrip{Font=Font,BackColor=Color.White,ForeColor=ForeColor,ShowCheckMargin=true,ShowImageMargin=false};
         var header=new ToolStripLabel();menu.Items.Add(header);
         menu.Items.Add(new ToolStripSeparator());
@@ -118,6 +134,11 @@ internal sealed class Host:Form {
         };
         status.Text="检查本地服务…";
         tray.ContextMenuStrip=menu;tray.DoubleClick+=async (s,e)=>await OpenChat();
+        ResumeLayout(true);
+        if(probe){
+            ApplyPrefs("10|10|480|280|0");
+            return;
+        }
         ReadPrefs();ReadStartup();
         open.Click+=async (s,e)=>await OpenChat();hide.Click+=(s,e)=>Hide();quit.Click+=async (s,e)=>await Quit();
         notify.CheckedChanged+=(s,e)=>SavePrefs();startup.CheckedChanged+=(s,e)=>ChangeStartup();
@@ -130,12 +151,23 @@ internal sealed class Host:Form {
     void ReadPrefs(){
         try{
             if(!File.Exists(PrefPath))return;
-            string[] a=File.ReadAllText(PrefPath).Split('|');
-            int x,y,w,h;if(a.Length!=5||!Int32.TryParse(a[0],out x)||!Int32.TryParse(a[1],out y)||!Int32.TryParse(a[2],out w)||!Int32.TryParse(a[3],out h))return;
-            var r=new Rectangle(x,y,Math.Max(430,Math.Min(1000,w)),Math.Max(260,Math.Min(900,h)));
-            foreach(var screen in Screen.AllScreens)if(screen.WorkingArea.IntersectsWith(r)){StartPosition=FormStartPosition.Manual;Bounds=r;break;}
-            notify.Checked=a[4]=="1";
+            ApplyPrefs(File.ReadAllText(PrefPath));
         }catch(IOException){}catch(UnauthorizedAccessException){}
+    }
+    internal bool LayoutFits(){
+        return !notify.Checked && ClientRectangle.Contains(quit.Bounds) && quit.Top>startup.Bottom
+            && ClientRectangle.Contains(hide.Bounds) && ClientRectangle.Contains(status.Bounds);
+    }
+    void ApplyPrefs(string prefs){
+        string[] a=prefs.Split('|');
+        if(a.Length!=5)return;
+        notify.Checked=a[4]=="1";
+        // Legacy dimensions were physical pixels from an older, shorter layout.
+        int x,y;if(!Int32.TryParse(a[0],out x)||!Int32.TryParse(a[1],out y))return;
+        if(Screen.FromPoint(new Point(x,y)).WorkingArea.Contains(new Rectangle(x,y,Width,Height))){
+            StartPosition=FormStartPosition.Manual;
+            Location=new Point(x,y);
+        }
     }
     void SavePrefs(){
         try{Directory.CreateDirectory(home);var r=WindowState==FormWindowState.Normal?Bounds:RestoreBounds;File.WriteAllText(PrefPath,String.Join("|",new string[]{r.X.ToString(),r.Y.ToString(),r.Width.ToString(),r.Height.ToString(),notify.Checked?"1":"0"}));}catch(IOException){}catch(UnauthorizedAccessException){}

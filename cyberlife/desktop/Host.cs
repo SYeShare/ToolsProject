@@ -69,23 +69,6 @@ internal sealed class Host:Form {
     string runName="CyberLifeDesktop";
     string PrefPath {get{return Path.Combine(home,"desktop-ui.txt");}}
     string StartupCommand {get{return "\""+Application.ExecutablePath+"\" --background";}}
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    static extern bool DestroyIcon(IntPtr icon);
-    static Icon ChatIcon(Color purple){
-        using(var bitmap=new Bitmap(64,64))
-        using(var g=Graphics.FromImage(bitmap))
-        using(var fill=new SolidBrush(purple))
-        using(var pen=new Pen(Color.White,4)){
-            g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            g.FillEllipse(fill,0,0,63,63);
-            g.DrawPolygon(pen,new Point[]{new Point(13,17),new Point(51,17),new Point(51,41),
-                new Point(32,41),new Point(22,49),new Point(22,41),new Point(13,41)});
-            for(int x=20;x<=40;x+=10)g.FillEllipse(Brushes.White,x,27,5,5);
-            var handle=bitmap.GetHicon();
-            try{using(var temp=Icon.FromHandle(handle))return (Icon)temp.Clone();}
-            finally{DestroyIcon(handle);}
-        }
-    }
     public Host(string root,string python,string home,bool portable,bool standard,bool background,bool probe=false){
         this.root=root;this.python=python;this.home=home;this.portable=portable;this.standard=standard;this.background=background;
         prefix=portable?"-I -B -m cyberlife ":"-m cyberlife ";
@@ -97,8 +80,9 @@ internal sealed class Host:Form {
         var purple=Color.FromArgb(121,96,244);
         var soft=Color.FromArgb(238,235,255);
         var red=Color.FromArgb(186,49,69);
-        Icon=ChatIcon(purple);
-        var badge=new PictureBox{Image=Icon.ToBitmap(),SizeMode=PictureBoxSizeMode.Zoom};
+        Icon=new Icon(typeof(Host),"CyberLife.ico");
+        var badge=new PictureBox{SizeMode=PictureBoxSizeMode.Zoom};
+        using(var large=new Icon(Icon,64,64))badge.Image=large.ToBitmap();
         badge.SetBounds(22,22,52,52);
         status.SetBounds(88,12,300,72);status.TextAlign=ContentAlignment.MiddleLeft;
         status.Font=new Font(Font,FontStyle.Bold);
@@ -112,7 +96,7 @@ internal sealed class Host:Form {
         startup.Text="登录 Windows 后后台启动";startup.SetBounds(24,189,355,36);startup.Enabled=standard;
         var line=new Panel{BackColor=soft};line.SetBounds(22,240,360,1);
         Controls.AddRange(new Control[]{badge,status,open,hide,notify,startup,line,quit});
-        tray=new NotifyIcon{Icon=Icon,Text="CyberLife",Visible=!probe};
+        tray=new NotifyIcon{Icon=new Icon(Icon,SystemInformation.SmallIconSize),Text="CyberLife",Visible=!probe};
         var menu=new ContextMenuStrip{Font=Font,BackColor=Color.White,ForeColor=ForeColor,ShowCheckMargin=true,ShowImageMargin=false};
         var header=new ToolStripLabel();menu.Items.Add(header);
         menu.Items.Add(new ToolStripSeparator());

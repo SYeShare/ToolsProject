@@ -7,6 +7,8 @@ import os
 import runpy
 from pathlib import Path
 import shutil
+import re
+import stat
 import struct
 import subprocess
 import sys
@@ -25,6 +27,56 @@ def digest(path):
 
 def ignore(folder,names):
     return [n for n in names if n in ("__pycache__","test","tests",".pytest_cache","site-packages","ensurepip","idlelib","tkinter") or n.endswith((".pyc",".pyo"))]
+
+def prune_releases(out):
+    """Only remove unchanged local build outputs. Never follow Windows junctions."""
+    def linked(path):
+        return bool(path.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+    if linked(out):
+        raise ValueError("Unexpected release root")
+    def fail(error):
+        raise error
+
+    builds=[]
+    for archive in out.glob("CyberLife-v*.zip"):
+        match=re.fullmatch(r"CyberLife-v\d+\.\d+\.\d+(?:-rc\.\d+)?-win64-(\d{8}-\d{6})-[0-9a-f]{6}\.zip",archive.name)
+        checksum=archive.with_suffix(".zip.sha256")
+        if match and checksum.is_file() and not linked(archive) and not linked(checksum):
+            builds.append((match[1],archive,checksum))
+    for _,archive,checksum in sorted(builds,reverse=True)[3:]:
+        folder=archive.with_suffix("")
+        try:
+            if linked(folder) or not folder.is_dir():
+                raise ValueError("Unexpected folder")
+            if checksum.read_text("ascii").split()!=[digest(archive),archive.name]:
+                raise ValueError("Checksum mismatch")
+            files={}
+            directories=[]
+            for base,dirs,names in os.walk(folder,onerror=fail):
+                directories.append(Path(base))
+                for name in dirs+names:
+                    if linked(Path(base)/name):
+                        raise ValueError("Linked entry")
+                for name in names:
+                    path=Path(base)/name
+                    files[path.relative_to(out).as_posix()]=path
+            with zipfile.ZipFile(archive) as z:
+                if folder.name+"/manifest.json" not in files or set(z.namelist())!=files.keys():
+                    raise ValueError("File list changed")
+                for name,path in files.items():
+                    with z.open(name) as stream:
+                        if hashlib.file_digest(stream,"sha256").hexdigest()!=digest(path):
+                            raise ValueError("Modified file")
+            for path in files.values():
+                path.unlink()
+            for directory in reversed(directories):
+                directory.rmdir()
+            archive.unlink()
+            checksum.unlink()
+            print("PRUNED="+folder.name)
+        except (OSError,ValueError,zipfile.BadZipFile) as exc:
+            print("PRUNE_WARNING",folder.name,exc,file=sys.stderr)
 
 def build(frontend_root=None):
     if os.name!="nt" or sys.version_info[:3]!=(3,11,9) or struct.calcsize("P")!=8:
@@ -129,6 +181,7 @@ def build(frontend_root=None):
     print("RELEASE_ZIP="+str(archive))
     print("ZIP_BYTES="+str(archive.stat().st_size))
     print("ZIP_SHA256="+digest(archive))
+    prune_releases(out)
     return package
 
 if __name__=="__main__":

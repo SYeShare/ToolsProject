@@ -54,21 +54,69 @@ internal sealed class Host:Form {
     string runName="CyberLifeDesktop";
     string PrefPath {get{return Path.Combine(home,"desktop-ui.txt");}}
     string StartupCommand {get{return "\""+Application.ExecutablePath+"\" --background";}}
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern bool DestroyIcon(IntPtr icon);
+    static Icon ChatIcon(Color purple){
+        using(var bitmap=new Bitmap(64,64))
+        using(var g=Graphics.FromImage(bitmap))
+        using(var fill=new SolidBrush(purple))
+        using(var pen=new Pen(Color.White,4)){
+            g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.FillEllipse(fill,0,0,63,63);
+            g.DrawPolygon(pen,new Point[]{new Point(13,17),new Point(51,17),new Point(51,41),
+                new Point(32,41),new Point(22,49),new Point(22,41),new Point(13,41)});
+            for(int x=20;x<=40;x+=10)g.FillEllipse(Brushes.White,x,27,5,5);
+            var handle=bitmap.GetHicon();
+            try{using(var temp=Icon.FromHandle(handle))return (Icon)temp.Clone();}
+            finally{DestroyIcon(handle);}
+        }
+    }
     public Host(string root,string python,string home,bool portable,bool standard,bool background){
         this.root=root;this.python=python;this.home=home;this.portable=portable;this.standard=standard;this.background=background;
         prefix=portable?"-I -B -m cyberlife ":"-m cyberlife ";
-        Text="CyberLife 桌面控制器";Size=new Size(480,280);MinimumSize=new Size(430,260);
-        StartPosition=FormStartPosition.CenterScreen;Icon=SystemIcons.Application;
-        var panel=new FlowLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(16),FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true};
-        status.Text="检查本地服务…";status.AutoSize=true;status.MaximumSize=new Size(400,0);
-        open.Text="打开独立聊天窗口";open.AutoSize=true;
-        hide.Text="隐藏到系统托盘";hide.AutoSize=true;
-        quit.Text="退出并停止服务";quit.AutoSize=true;
-        notify.Text="主动消息桌面通知（仅显示数量）";notify.AutoSize=true;notify.Checked=true;
-        startup.Text="登录 Windows 后后台启动";startup.AutoSize=true;startup.Enabled=standard;
-        panel.Controls.Add(status);panel.Controls.Add(open);panel.Controls.Add(hide);panel.Controls.Add(notify);panel.Controls.Add(startup);panel.Controls.Add(quit);Controls.Add(panel);
-        tray=new NotifyIcon{Icon=SystemIcons.Application,Text="CyberLife",Visible=true};
-        var menu=new ContextMenuStrip();menu.Items.Add("打开聊天",null,async (s,e)=>await OpenChat());menu.Items.Add("显示控制器",null,(s,e)=>Reveal());menu.Items.Add("退出并停止服务",null,async (s,e)=>await Quit());
+        Text="CyberLife 桌面控制器";AutoScaleMode=AutoScaleMode.Dpi;AutoScaleDimensions=new SizeF(96,96);
+        Font=new Font("Microsoft YaHei UI",10);BackColor=Color.White;ForeColor=Color.FromArgb(37,37,59);
+        ClientSize=new Size(404,300);FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;
+        StartPosition=FormStartPosition.CenterScreen;
+        var purple=Color.FromArgb(121,96,244);
+        var soft=Color.FromArgb(238,235,255);
+        var red=Color.FromArgb(186,49,69);
+        Icon=ChatIcon(purple);
+        var badge=new PictureBox{Image=Icon.ToBitmap(),SizeMode=PictureBoxSizeMode.Zoom};
+        badge.SetBounds(22,22,52,52);
+        status.SetBounds(88,12,300,72);status.TextAlign=ContentAlignment.MiddleLeft;
+        status.Font=new Font(Font,FontStyle.Bold);
+        open.Text="打开聊天";open.SetBounds(22,94,176,42);open.BackColor=purple;open.ForeColor=Color.White;
+        hide.Text="隐藏到托盘";hide.SetBounds(206,94,176,42);hide.BackColor=soft;
+        quit.Text="退出并停止服务";quit.SetBounds(14,249,158,40);quit.ForeColor=red;quit.TextAlign=ContentAlignment.MiddleLeft;
+        foreach(var button in new[]{open,hide,quit}){
+            button.FlatStyle=FlatStyle.Flat;button.FlatAppearance.BorderSize=0;button.Cursor=Cursors.Hand;
+        }
+        notify.Text="消息通知（仅显示数量）";notify.SetBounds(24,151,355,36);notify.Checked=true;
+        startup.Text="登录 Windows 后后台启动";startup.SetBounds(24,189,355,36);startup.Enabled=standard;
+        var line=new Panel{BackColor=soft};line.SetBounds(22,240,360,1);
+        Controls.AddRange(new Control[]{badge,status,open,hide,notify,startup,line,quit});
+        tray=new NotifyIcon{Icon=Icon,Text="CyberLife",Visible=true};
+        var menu=new ContextMenuStrip{Font=Font,BackColor=Color.White,ForeColor=ForeColor,ShowCheckMargin=true,ShowImageMargin=false};
+        var header=new ToolStripLabel();menu.Items.Add(header);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("打开聊天",null,async (s,e)=>await OpenChat()).ForeColor=purple;
+        menu.Items.Add("显示控制器",null,(s,e)=>Reveal());
+        menu.Items.Add(new ToolStripSeparator());
+        foreach(var box in new[]{notify,startup}){
+            var item=new ToolStripMenuItem(box.Text);
+            item.Click+=(s,e)=>box.Checked=!box.Checked;
+            menu.Opening+=(s,e)=>{item.Checked=box.Checked;item.Enabled=box.Enabled;};
+            menu.Items.Add(item);
+        }
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("退出并停止服务",null,async (s,e)=>await Quit()).ForeColor=red;
+        foreach(ToolStripItem item in menu.Items)if(!(item is ToolStripSeparator))item.Padding=new Padding(6,7,12,7);
+        status.TextChanged+=(s,e)=>{
+            header.Text=status.Text;
+            header.ForeColor=status.ForeColor=status.Text.StartsWith("本地服务已连接")?Color.FromArgb(17,125,83):Color.FromArgb(153,87,15);
+        };
+        status.Text="检查本地服务…";
         tray.ContextMenuStrip=menu;tray.DoubleClick+=async (s,e)=>await OpenChat();
         ReadPrefs();ReadStartup();
         open.Click+=async (s,e)=>await OpenChat();hide.Click+=(s,e)=>Hide();quit.Click+=async (s,e)=>await Quit();

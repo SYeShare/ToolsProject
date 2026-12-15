@@ -149,7 +149,7 @@ try { & .\Start-CyberLife.bat } finally { Remove-Item Env:CYBERLIFE_API_KEY_DEFA
 
 局域网需在 %LOCALAPPDATA%/CyberLife/config.toml（或 CYBERLIFE_HOME 对应目录）中配置 [gateway] trusted_lan_base_urls，填实际 RFC1918 IPv4 字面地址、端口及 API Base URL（非 /keys 管理页），重启后选择预设或填精确地址；默认空白名单。HTTP 明文传输，须在可信网络内使用；不要在 Git 中保存实际地址、密钥或数据。公网固定已验证的 DNS 地址，TLS Host/SNI 仍使用原域名；不跟随重定向。当前只支持 Chat Completions 文本 SSE，未承诺所有模型和协议可用。
 
-DPAPI 密钥与模型地址绑定，修改密钥增加 revision 并停用，改地址须先清除；不会返回明文或密文。旧备份可能保留密文；跨机器/账号迁移须重新设置。此机制不防同 Windows 账户恶意进程。真实供应商尚未请求，详细边界见 doc/design/provider_gateway_design.md。
+DPAPI 密钥与模型地址绑定，修改密钥增加 revision 并停用，改地址须清除或替换旧密钥，可在编辑中一并保存；不会返回明文或密文。旧备份可能保留密文；跨机器/账号迁移须重新设置。此机制不防同 Windows 账户恶意进程。真实供应商尚未请求，详细边界见 doc/design/provider_gateway_design.md。
 
 ## 13. CL-304A 私聊记忆及关系上下文
 

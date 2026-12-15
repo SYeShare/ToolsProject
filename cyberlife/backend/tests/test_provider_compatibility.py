@@ -152,3 +152,26 @@ def test_v5_backup_model_migration(tmp_path):
     with closing(sqlite3.connect(next((target.parent/"backups").glob("schema-v5-*.sqlite3")))) as backup:
         assert backup.execute("PRAGMA user_version").fetchone()[0]==5
         assert backup.execute("SELECT revision FROM model_profiles WHERE id='old-profile'").fetchone()[0]==3
+
+
+@pytest.mark.skipif(os.name!="nt",reason="DPAPI requires Windows")
+def test_edit_endpoint_and_replace_key_atomically(tmp_path):
+    with local_client(tmp_path,lambda req:pytest.fail("editing must stay offline")) as c:
+        auth(c)
+        cfg=draft(secret_ref="")
+        model=c.post("/api/v1/models",json=cfg).json()
+        url="/api/v1/models/"+model["id"]
+        assert c.post(url+"/credential",json={"expected_revision":1,"key":"mock-old"}).status_code==200
+        changed={**cfg,"base_url":"https://other.example.com/v1","enabled":True,"temperature":0.75}
+        patch={"config":changed,"expected_revision":2}
+        assert c.patch(url,json={**patch,"new_key":"invalid key"}).status_code==400
+        assert c.patch(url,json={**patch,"expected_revision":1,"clear_stored_key":True}).status_code==409
+        saved=c.patch(url,json={**patch,"config":{**cfg,"label":"renamed"}}).json()
+        assert saved["credential_status"]=="stored" and saved["base_url"]==cfg["base_url"]
+        result=c.patch(url,json={**patch,"expected_revision":3,"new_key":"mock-new"})
+        assert result.status_code==200 and "mock-new" not in result.text
+        saved=result.json()
+        assert saved["base_url"]==changed["base_url"] and saved["temperature"]==0.75
+        assert saved["credential_status"]=="stored" and not saved["enabled"]
+        cleared=c.patch(url,json={"config":cfg,"expected_revision":4,"clear_stored_key":True}).json()
+        assert cleared["credential_status"]=="none" and not cleared["enabled"]

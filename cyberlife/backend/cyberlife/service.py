@@ -213,6 +213,15 @@ class ChatService:
         ref=current["secret_ref"]
         return os.environ.get(ref,"") if ref else ""
 
+    def _store_model_key(self,mid,key):
+        if not key or len(key)>8192 or not all(33<=ord(c)<=126 for c in key):
+            raise Problem("INVALID_ARGUMENT","密钥格式无效")
+        try:
+            ciphertext=encrypt(key)
+        except SecretError:
+            raise Problem("CREDENTIAL_UNAVAILABLE","Windows 当前用户加密失败，未保存密钥",503) from None
+        self.db.execute("INSERT INTO model_credentials(model_id,ciphertext) VALUES(?,?) ON CONFLICT(model_id) DO UPDATE SET ciphertext=excluded.ciphertext",(mid,ciphertext))
+
     def set_credential(self,mid,revision,key):
         with self.db.tx():
             model=self.model(mid)
@@ -222,13 +231,7 @@ class ChatService:
                 raise Problem("REVISION_CONFLICT","模型配置已修改，请刷新",409)
             if key is not None:
                 self.verify_endpoint(model["base_url"])
-                if not key or len(key)>8192 or not all(33<=ord(c)<=126 for c in key):
-                    raise Problem("INVALID_ARGUMENT","密钥格式无效")
-                try:
-                    ciphertext=encrypt(key)
-                except SecretError:
-                    raise Problem("CREDENTIAL_UNAVAILABLE","Windows 当前用户加密失败，未保存密钥",503) from None
-                self.db.execute("INSERT INTO model_credentials(model_id,ciphertext) VALUES(?,?) ON CONFLICT(model_id) DO UPDATE SET ciphertext=excluded.ciphertext",(mid,ciphertext))
+                self._store_model_key(mid,key)
             else:
                 self.db.execute("DELETE FROM model_credentials WHERE model_id=?",(mid,))
             self.db.execute("UPDATE model_profiles SET secret_source=?,secret_ref='',enabled=0,revision=revision+1 WHERE id=?",("dpapi" if key is not None else "env",mid))
@@ -241,7 +244,7 @@ class ChatService:
                         (mid,OWNER,draft["label"],"openai_compatible",draft["model_name"],draft["context_tokens"],draft["temperature"],draft["max_output_tokens"],0,1,draft["base_url"],draft["secret_ref"],int(draft["include_usage"])))
         return self.model_view(self.model(mid))
 
-    def update_model(self,mid,revision,draft):
+    def update_model(self,mid,revision,draft,*,clear_stored_key=False,new_key=None):
         with self.db.tx():
             old=self.model(mid)
             if old["provider"]=="mock":
@@ -249,8 +252,20 @@ class ChatService:
             if old["revision"]!=revision:
                 raise Problem("REVISION_CONFLICT","模型配置已修改，请刷新",409)
             self.verify_endpoint(draft["base_url"])
-            if old["secret_source"]=="dpapi" and (old["base_url"]!=draft["base_url"] or draft["secret_ref"]):
-                raise Problem("INVALID_ARGUMENT","请先清除本机加密密钥，再修改接口地址或环境变量")
+            if new_key is not None:
+                if clear_stored_key or draft["secret_ref"]:
+                    raise Problem("INVALID_ARGUMENT","新密钥与清除操作或环境变量不能同时设置")
+                self._store_model_key(mid,new_key)
+                self.db.execute("UPDATE model_profiles SET secret_source='dpapi' WHERE id=?",(mid,))
+                draft={**draft,"enabled":False}
+            elif old["secret_source"]=="dpapi" and (old["base_url"]!=draft["base_url"] or draft["secret_ref"]):
+                if not clear_stored_key:
+                    raise Problem("INVALID_ARGUMENT","请先清除本机加密密钥，再修改接口地址或环境变量")
+                self.db.execute("DELETE FROM model_credentials WHERE model_id=?",(mid,))
+                self.db.execute("UPDATE model_profiles SET secret_source='env' WHERE id=?",(mid,))
+                draft={**draft,"enabled":False}
+            elif clear_stored_key:
+                raise Problem("INVALID_ARGUMENT","地址或密钥来源未改变，请核对后保存")
             self.db.execute("UPDATE model_profiles SET label=?,model_name=?,context_tokens=?,temperature=?,max_output_tokens=?,enabled=?,base_url=?,secret_ref=?,include_usage=?,revision=revision+1 WHERE id=?",
                 tuple(draft[k] for k in ("label","model_name","context_tokens","temperature","max_output_tokens","enabled","base_url","secret_ref","include_usage"))+(mid,))
             if old["base_url"]!=draft["base_url"] or old["model_name"]!=draft["model_name"]:

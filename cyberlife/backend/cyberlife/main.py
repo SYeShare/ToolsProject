@@ -644,6 +644,8 @@ class BackfillDraft(StrictModel):
     preview_token: str | None=Field(default=None,pattern="^[0-9a-f]{64}$")
 
 class ModelPatch(StrictModel):
+    new_key: str|None=Field(default=None,min_length=1,max_length=8192,repr=False)
+    clear_stored_key: bool=Field(default=False,strict=True)
     expected_revision: int=Field(ge=1)
     config: ModelDraft
 
@@ -1795,7 +1797,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.patch(prefix+"/models/{mid}")
     async def patch_model(mid:UUID,body:ModelPatch,svc:Auth):
-        return svc.update_model(str(mid),body.expected_revision,body.config.model_dump())
+        return svc.update_model(str(mid),body.expected_revision,body.config.model_dump(),clear_stored_key=body.clear_stored_key,new_key=body.new_key)
 
     @app.delete(prefix+"/models/{mid}")
     async def archive_model(mid:UUID,body:Archive,svc:Auth):

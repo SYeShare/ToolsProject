@@ -67,15 +67,19 @@ export function Models({models,onChange}:{models:ModelProfile[];onChange:(m:Mode
     }catch(e){setError(errorText(e))}finally{setKey('');pending.current=false;setBusy(false)}
   }
   function edit(m:ModelProfile|null){
-    setEditing(m);setError('');setProbe(null)
+    setEditing(m);setKey('');setError('');setProbe(null)
     setDraft(m?{label:m.label,model_name:m.model_name,base_url:m.base_url,secret_ref:m.secret_ref,context_tokens:m.context_tokens,temperature:m.temperature,max_output_tokens:m.max_output_tokens,enabled:!!m.enabled,include_usage:!!m.include_usage}:{...defaults})
   }
+  const clearKey=!key&&editing?.secret_source==='dpapi'&&(
+    draft.base_url.trim().replace(/\/$/,'')!==editing.base_url.replace(/\/$/,'')||!!draft.secret_ref
+  )
   async function save(){
     if(pending.current)return
+    if(draft.max_output_tokens>=draft.context_tokens){setError('最大输出 Token 必须小于上下文上限');return}
     pending.current=true;setBusy(true);setError('')
     try{
-      const result=await api<ModelProfile>(editing?'/models/'+editing.id:'/models',{method:editing?'PATCH':'POST',body:editing?{expected_revision:editing.revision,config:draft}:draft})
-      onChange(result);setEditing(undefined);setProbe(null);setNotice(result.enabled?'模型已保存，可聊天测试。':'模型已保存，填写密钥并获取模型列表后启用。')
+      const result=await api<ModelProfile>(editing?'/models/'+editing.id:'/models',{method:editing?'PATCH':'POST',body:editing?{expected_revision:editing.revision,config:key?{...draft,secret_ref:'',enabled:false}:clearKey?{...draft,enabled:false}:draft,...(key?{new_key:key}:clearKey?{clear_stored_key:true}:{})}:draft})
+      onChange(result);setEditing(undefined);setProbe(null);setKey('');setNotice(key?'新密钥已加密保存，模型已停用，请核对后启用。':clearKey?'模型已保存并停用，旧密钥已清除。请核对新配置后再启用。':result.enabled?'模型已保存，可聊天测试。':'模型已保存，填写密钥并获取模型列表后启用。')
     }catch(e){setError(errorText(e))}finally{pending.current=false;setBusy(false)}
   }
   async function check(m:ModelProfile){
@@ -92,20 +96,26 @@ export function Models({models,onChange}:{models:ModelProfile[];onChange:(m:Mode
     {notice&&<p role="status">{notice}</p>}{diagnostic&&<section className="probe-results"><strong>{diagnostic.model.label} · 聊天测试</strong><p className="muted">{diagnostic.model.base_url}/chat/completions</p><p role="status">{active(diagnostic.run)?"测试中…":diagnostic.run.status==="completed"?"聊天接口测试成功":"聊天测试结束："+diagnostic.run.status+(diagnostic.run.error_code?" · "+diagnostic.run.error_code:"")}</p>{diagnostic.run.diagnostic?.detail&&<p className="chat-error">{diagnostic.run.diagnostic.detail}</p>}{diagnostic.run.diagnostic?.reply&&<p className="diagnostic-reply">{diagnostic.run.diagnostic.reply}</p>}{diagnostic.run.turn_metrics?.map(t=><p key={t.turn_index}>输入 / 输出：{t.input_tokens??"未上报"} / {t.output_tokens??"未上报"} · 估算：{t.estimated_cost===null||t.estimated_cost===undefined?"未知":t.currency+" "+t.estimated_cost}</p>)}{active(diagnostic.run)?<button disabled={busy} onClick={()=>void cancelTest()}>停止测试</button>:<button onClick={()=>setDiagnostic(null)}>关闭测试结果</button>}</section>}{editing===undefined&&!credential&&error&&<p className="chat-error" role="alert">{error}</p>}
     {probe&&<div className="probe-results"><strong>{probe.model.label} · 列表请求成功</strong><p>{probe.found?'列表包含已配置的模型。':'返回的列表中未找到已配置的模型。'} 不代表聊天接口已通过验证。</p><select aria-label="返回的模型列表" size={Math.min(6,Math.max(2,probe.ids.length))} value={picked} onChange={e=>setPicked(e.target.value)}>{probe.ids.map(id=><option key={id}>{id}</option>)}</select><button className="secondary" disabled={busy||!picked} onClick={usePicked}>使用选中模型</button></div>}
     <button className="primary" disabled={busy} onClick={()=>edit(null)}><Plus size={16}/>添加模型</button>
-    {editing!==undefined&&<div className="modal-backdrop"><form className="modal" onSubmit={e=>{e.preventDefault();void save()}}><h2>{editing?'编辑模型':'添加模型'}</h2>
+    {editing!==undefined&&<div className="modal-backdrop"><form className="modal model-editor" onSubmit={e=>{e.preventDefault();void save()}}><h2>{editing?'编辑模型':'添加模型'}</h2>
       {!editing&&<label>供应商预设<select aria-label="供应商预设" defaultValue="custom" disabled={!presets||busy} onChange={e=>template(e.target.value)}><option value="custom">自定义兼容接口</option>{presets?.items.map(p=><option key={p.id} value={p.id}>{p.label}</option>)}<option value="lan">可信局域网网关</option></select></label>}
       <label>显示名称<input required maxLength={64} value={draft.label} onChange={e=>setDraft({...draft,label:e.target.value})}/></label>
       <label>模型名称 / ID<input required={draft.enabled} placeholder="可先留空，保存后获取模型列表" maxLength={160} value={draft.model_name} onChange={e=>setDraft({...draft,model_name:e.target.value})}/></label>
-      <label>API Base URL（含 /v1 等前缀）<input required type="url" disabled={busy||editing?.secret_source==='dpapi'} maxLength={512} value={draft.base_url} onChange={e=>setDraft({...draft,base_url:e.target.value})}/></label>
-      <p className="muted">实际列表请求：{draft.base_url.replace(/\/$/,"")}/models；聊天：{draft.base_url.replace(/\/$/,"")}/chat/completions。常见 OpenAI 兼容服务需要 /v1 前缀，请以供应商说明为准。</p>{/^https?:\/\/[^/]+\/?$/.test(draft.base_url)&&<p className="muted">当前仅填写服务根地址，若供应商使用 /v1，请先添加对应精确白名单。{editing?.secret_source==="dpapi"?"清除密钥后才能修改地址。":<button type="button" disabled={busy} className="secondary" onClick={()=>setDraft({...draft,base_url:draft.base_url.replace(/\/$/,"")+"/v1"})}>补充 /v1</button>}</p>}<label>API Key 环境变量名<input disabled={busy||editing?.secret_source==='dpapi'} maxLength={82} value={draft.secret_ref} onChange={e=>setDraft({...draft,secret_ref:e.target.value})}/></label><p className="muted">这里填 CYBERLIFE_API_KEY_ 开头的变量名，不填真实 Key；也可保存模型后点击“设置密钥”，由 Windows 当前用户加密保存。无密钥留空。已加密密钥需先清除才能修改地址。</p>
+      <label>API Base URL（含 /v1 等前缀）<input required type="url" disabled={busy} maxLength={512} value={draft.base_url} onChange={e=>setDraft({...draft,base_url:e.target.value})}/></label>
+      <p className="muted">实际列表请求：{draft.base_url.replace(/\/$/,"")}/models；聊天：{draft.base_url.replace(/\/$/,"")}/chat/completions。常见 OpenAI 兼容服务需要 /v1 前缀，请以供应商说明为准。</p>{/^https?:\/\/[^/]+\/?$/.test(draft.base_url)&&<p className="muted">当前仅填写服务根地址，若供应商使用 /v1，请先添加对应精确白名单。<button type="button" disabled={busy} className="secondary" onClick={()=>setDraft({...draft,base_url:draft.base_url.replace(/\/$/,"")+"/v1"})}>补充 /v1</button></p>}{editing&&<label>新 API Key（留空不替换）<input type="password" aria-label="新 API Key" disabled={busy||!presets?.local_encryption} autoComplete="new-password" maxLength={8192} value={key} onChange={e=>setKey(e.target.value)} placeholder={editing.secret_source==='dpapi'?'已加密保存，不显示原密钥':'输入新的本机密钥'}/></label>}
+      {editing&&!presets?.local_encryption&&<p className="muted">本机加密暂不可用，可使用环境变量。</p>}
+      <label>API Key 环境变量名<input disabled={busy||!!key} maxLength={82} value={key?'':draft.secret_ref} onChange={e=>setDraft({...draft,secret_ref:e.target.value})}/></label><p className="muted">这里填 CYBERLIFE_API_KEY_ 开头的变量名，不填真实 Key；也可保存模型后点击“设置密钥”，由 Windows 当前用户加密保存。无密钥留空。</p>
       <label>上下文 Token 上限<input required type="number" min={1024} max={2000000} value={draft.context_tokens} onChange={e=>setDraft({...draft,context_tokens:e.target.valueAsNumber})}/></label>
-      <label>温度<input required type="number" min={0} max={2} step={0.1} value={draft.temperature} onChange={e=>setDraft({...draft,temperature:e.target.valueAsNumber})}/></label>
+      <label>温度<input required type="number" min={0} max={2} step="any" value={draft.temperature} onChange={e=>setDraft({...draft,temperature:e.target.valueAsNumber})}/></label>
       <label>最大输出 Token<input required type="number" min={128} max={2048} value={draft.max_output_tokens} onChange={e=>setDraft({...draft,max_output_tokens:e.target.valueAsNumber})}/></label>
-      {editing?<label className="check-label"><input type="checkbox" checked={draft.enabled} onChange={e=>setDraft({...draft,enabled:e.target.checked})}/>启用（发送时仍需授权）</label>:<p className="muted">新增后请编辑确认启用。保存不发送任何请求。</p>}
+      {editing?<label className="check-label"><input type="checkbox" disabled={busy||clearKey||!!key} checked={!key&&!clearKey&&draft.enabled} onChange={e=>setDraft({...draft,enabled:e.target.checked})}/>启用（发送时仍需授权）</label>:<p className="muted">新增后请编辑确认启用。保存不发送任何请求。</p>}
       <label className="check-label"><input type="checkbox" checked={draft.include_usage} disabled={busy} onChange={e=>setDraft({...draft,include_usage:e.target.checked})}/>请求流式用量（不兼容时关闭，不自动重试）</label>
       <p className="muted">局域网仅允许上方可信白名单的精确地址。HTTP 会明文传输密钥和消息；地址修改需重新授权。</p>
       {error&&<p className="chat-error" role="alert">{error}</p>}
-      <div className="modal-actions"><button type="button" disabled={busy} onClick={()=>setEditing(undefined)}>取消</button><button className="primary" disabled={busy}>保存</button></div>
+      <div className="model-save">
+        {key&&<p className="muted">将使用本机加密的新密钥，移除原密钥配置并停用模型，需重新启用。</p>}
+        {clearKey&&<p className="chat-error" role="status">更换地址或密钥来源将清除本机旧密钥并停用模型。旧备份不变，取消可保留原配置。</p>}
+        <div className="modal-actions"><button type="button" disabled={busy} onClick={()=>{setKey('');setEditing(undefined)}}>取消</button><button className="primary" disabled={busy}>{key?'保存配置和新密钥':clearKey?'清除旧密钥并保存':'保存'}</button></div>
+      </div>
     </form></div>}
     {pricing&&<PriceEditor model={pricing} onClose={()=>setPricing(null)}/>}
     {credential&&<div className="modal-backdrop"><form className="modal" onSubmit={e=>{e.preventDefault();void changeKey(credential)}}><h2>设置 API Key</h2><p className="muted">{credential.label} · {credential.base_url}</p><p>仅 Windows 当前用户可解密。保存后停用模型，需重新启用；不会发送网络请求。现有密钥不会回显。</p><label>API Key<input aria-label="API Key" type="password" autoComplete="off" required maxLength={8192} value={key} onChange={e=>setKey(e.target.value)}/></label>{error&&<p role="alert" className="chat-error">{error}</p>}<div className="modal-actions"><button type="button" disabled={busy} onClick={()=>{setKey('');setCredential(null);setError('')}}>取消</button><button className="primary" disabled={busy||!key}>加密保存</button></div></form></div>}

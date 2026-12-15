@@ -512,3 +512,5 @@ v0.9.0-rc.1 / P9-release-candidate，schema46，dist-v46-personal-rc1；后端�
 2026-12-15　源码 .venv 下 --prepare-only 通过 TypeScript、Vite 6.3.6（1621 模块）和控制器编译自检，再次运行均跳过。--build-only 强制编译成功，非法参数返回 2。隔离模拟构建覆盖时间戳、单端变更、改名、图标、产物丢失、篡改和失败重试。开发环境 fastapi、starlette、vite 与声明不同，未安装依赖、未启动服务或打包。
 
 2026-12-15 模型编辑。后端 test_provider_compatibility.py 16 passed，既有 Starlette 警告 1 条。开发环境 TypeScript、Vite 6.3.6 和清单结构通过。Edge --local 首次全部断言后进程未退出，结束该测试进程后复跑，模块完成后显式退出，420 行 PASS、退出码 0，临时浏览器目录清理不完整。未使用真实密钥或调用供应商，未跑全量后端。角色库原布局保留。
+
+2026-12-15　角色库单卡左侧为头像，下方显示名称、简介、状态及模型，右侧纵排六个操作按钮。分组、权限和行为不变。 TypeScript、Vite 构建与 Edge 演示 17 项检查通过，含 1280 和 960 像素窗口。临时浏览器配置目录未完全清理，未做真实数据验收。

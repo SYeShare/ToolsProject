@@ -130,6 +130,12 @@ try{
   await check('document.querySelector(".chat-heading h1")?.textContent.includes("小满")&&document.querySelectorAll(".message").length===1','private chat isolation')
   await click(button('角色库'))
   await check('document.querySelectorAll(".role-card").length===3','role library')
+  const roleLayout='Array.from(document.querySelectorAll(".role-card")).every(card=>{const buttons=card.querySelectorAll("button"),avatar=card.querySelector(".avatar").getBoundingClientRect();const info=card.querySelector(".role-info").getBoundingClientRect();return card.querySelector("h2").getBoundingClientRect().top>=avatar.bottom&&buttons.length===6&&card.scrollWidth<=card.clientWidth+1&&Array.from(buttons).every(b=>b.getBoundingClientRect().left>info.right&&b.getBoundingClientRect().right<=card.getBoundingClientRect().right)})'
+  await check(roleLayout,'role actions to right of avatar')
+  await screenshot('role-layout.png')
+  await size(960,640)
+  await check(roleLayout,'role actions fit narrow window')
+  await size(1280,800)
   await click(button('系统设置'))
   await check('document.querySelector(".page-heading h1")?.textContent==="系统设置"','settings')
   await click('Array.from(document.querySelectorAll(".session")).find(e=>e.textContent.includes("群聊"))')

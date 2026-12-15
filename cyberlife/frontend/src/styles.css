@@ -148,7 +148,14 @@ nav {display:flex;flex-direction:column;gap:2px;overflow:auto;min-height:0;scrol
 .page-heading h1 {font-size:22px}
 .page-heading p {font-size:13px;color:var(--muted);margin-top:7px}
 .role-grid,.settings-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(235px,100%),1fr));gap:14px;align-items:start}
-.role-card {background:#fff;border:1px solid var(--border);border-radius:15px;padding:20px;box-shadow:var(--shadow);display:flex;flex-direction:column;align-items:flex-start;gap:9px;min-width:0}
+.role-grid {grid-template-columns:repeat(auto-fit,minmax(min(315px,100%),1fr))}
+.role-card {background:#fff;border:1px solid var(--border);border-radius:15px;padding:16px;box-shadow:var(--shadow);display:grid;grid-template-columns:minmax(0,1fr) minmax(84px,32%);gap:14px;min-width:0}
+.role-info {display:flex;flex-direction:column;align-items:flex-start;gap:8px;min-width:0}
+.role-info>* {max-width:100%}
+.role-card .role-actions {display:grid;grid-template-columns:minmax(0,1fr);gap:6px;border-left:1px solid var(--border);padding-left:12px;align-content:start}
+.role-card .role-actions button {white-space:normal;padding:6px 3px;min-width:0}
+.role-card .role-actions button:first-child:enabled {background:var(--primary);color:white;border-color:var(--primary)}
+.role-card .role-actions button:first-child:enabled:hover {background:var(--primary-dark)}
 .role-card h2 {font-size:17px;overflow-wrap:anywhere}
 .role-card p {font-size:13px;line-height:1.6;color:#77738b;white-space:pre-wrap;overflow-wrap:anywhere;max-height:126px;overflow:auto}
 .role-card .tags {margin:0}

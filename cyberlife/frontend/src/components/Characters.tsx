@@ -31,7 +31,24 @@ export function Characters({roles,readOnly=false,onSave,onArchive,onChat,models,
   return <section className="page"><div className="page-heading"><div><h1>角色库</h1><p>{readOnly?'演示角色 · 不写入数据库':'配置本地角色人格、语言风格与背景'}</p></div><button className="primary" disabled={readOnly||busy} onClick={()=>edit(null)}><Plus size={17}/>新建角色</button></div>
     {error&&<p className="chat-error" role="alert">{error}</p>}
     {!roles.length&&<Empty title="还没有角色" description="创建一个角色，之后即可开启独立私聊。"/>}
-    <div className="role-grid">{roles.map(r=><article className="role-card" key={r.id}><Avatar role={r} size="large"/><h2>{r.name} <span className="ai-badge">AI</span></h2><p>{r.persona||'暂无简介'}</p><div className="tags"><span>{r.archived_at?'已归档':r.enabled?'已启用':'已停用'}</span><span>{models?.find(m=>m.id===r.model_profile_id)?.label??'Mock'}</span></div><div className="role-actions"><button disabled={busy||!onChat||!r.enabled||!!r.archived_at} onClick={()=>onChat?.(r)}><MessageCircle size={15}/>私聊</button><button disabled={readOnly||busy||!!r.archived_at} onClick={()=>edit(r)}><Edit3 size={15}/>编辑</button><button disabled={readOnly||busy||!!r.archived_at} onClick={()=>setVoiceRole(r.id)}>声音</button><button disabled={readOnly||busy||!!r.archived_at} onClick={()=>archive(r)}><Archive size={15}/>归档</button><button disabled={readOnly||busy||!!r.archived_at||!onPersonaChange} onClick={()=>setPersonaRole(r.id)}>人格版本</button><button disabled={readOnly||busy||!!r.archived_at||!onAvatarChange} onClick={()=>setAvatarRole(r.id)}>头像</button></div></article>)}</div>
+    <div className="role-grid">{roles.map(r=>
+      <article className="role-card" key={r.id}>
+        <div className="role-info">
+          <Avatar role={r} size="large"/>
+          <h2>{r.name} <span className="ai-badge">AI</span></h2>
+          <p>{r.persona||'暂无简介'}</p>
+          <div className="tags"><span>{r.archived_at?'已归档':r.enabled?'已启用':'已停用'}</span><span>{models?.find(m=>m.id===r.model_profile_id)?.label??'Mock'}</span></div>
+        </div>
+        <div className="role-actions">
+          <button disabled={busy||!onChat||!r.enabled||!!r.archived_at} onClick={()=>onChat?.(r)}><MessageCircle size={15}/>私聊</button>
+          <button disabled={readOnly||busy||!!r.archived_at} onClick={()=>edit(r)}><Edit3 size={15}/>编辑</button>
+          <button disabled={readOnly||busy||!!r.archived_at} onClick={()=>setVoiceRole(r.id)}>声音</button>
+          <button disabled={readOnly||busy||!!r.archived_at} onClick={()=>archive(r)}><Archive size={15}/>归档</button>
+          <button disabled={readOnly||busy||!!r.archived_at||!onPersonaChange} onClick={()=>setPersonaRole(r.id)}>人格版本</button>
+          <button disabled={readOnly||busy||!!r.archived_at||!onAvatarChange} onClick={()=>setAvatarRole(r.id)}>头像</button>
+        </div>
+      </article>
+    )}</div>
     {personaRole&&<PersonaHistory key={personaRole} rid={personaRole} onClose={()=>setPersonaRole(null)} onChange={r=>onPersonaChange?.(r)}/>}
     {avatarRole&&<RoleAvatar key={avatarRole} rid={avatarRole} onClose={()=>setAvatarRole(null)} onChange={(rev,id)=>onAvatarChange?.(avatarRole,rev,id)}/>}
     {voiceRole&&<RoleVoice key={voiceRole} rid={voiceRole} onClose={()=>setVoiceRole(null)}/>}

@@ -323,3 +323,7 @@ POST /conversations/{cid}/tool-preview 接收 mode 和 text，返回 chat 或实
 ## 2026-12-16 · 1.0.0-rc.6 预算与联网状态
 
 GET /usage 增加 token_budget_enabled 和 token_budget_revision。PATCH /token-budget 接收 expected_revision、enabled 和 1 至 10 亿整数 daily_limit、monthly_limit，冲突返回 409，成功返回新用量快照。会话模型来源和轮次指标可含 lookup，status 为 completed、failed、skipped 或 declined，可带 kind、source、code。使用现有轮次快照，无数据库迁移。
+
+## 2026-12-16 · 1.0.0-rc.7 预算不足后的重试
+
+预算不足时，可点击聊天提示中的「打开预算设置」。保存后回到原会话，手动重试最近失败的问题。仅当首轮未预留用量、原消息允许联网、原授权仍有效且版本未变时，重试才沿用按需查询。不会自动重发或补查已完成的群聊轮次。继续使用当前记忆授权与原消息，不新增用户消息。

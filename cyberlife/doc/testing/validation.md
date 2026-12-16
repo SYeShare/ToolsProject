@@ -565,3 +565,7 @@ TypeScript、Vite 构建通过。补齐版本日志后，隔离 Edge smoke-ui.mj
 ## 2026-12-16 · 1.0.0-rc.6 预算与联网状态
 
 隔离后端 model_tools、runtime、billing、channel_models、auto_info、info_network、memory_policy 和 dialogue 共 58 项通过，2 个警告。覆盖预算保存、冲突、重启、关闭保护仍计量、并发约束，上海天气同坐标、歧义、空结果、次数为零、撤销、历史裁剪及结果持久化。TypeScript、Vite 和 Edge --local 通过，包含测试额度、关闭及恢复保护、顶部同步和版本日志。未执行真实计费请求或人工验收，未读正式聊天库。
+
+## 2026-12-16 · 1.0.0-rc.7 预算不足后的重试
+
+后端 model_tools、group_gateway、context、auto_info、memory_policy、dialogue 共 49 项通过，2 个警告。模拟上海天气验证预算不足时没有请求、调高预算后手动重试、原授权有效及关闭或变更、原消息离线、重试键重复提交。前端构建及隔离 Edge --local 回归通过。未执行真实外调，新增按钮的完整人工流程待验。

@@ -299,3 +299,54 @@ def test_shanghai_lookup_result(tmp_path,monkeypatch,scenario):
         else:
             assert info=={"status":"completed","kind":"weather","source":"Open-Meteo"}
         assert info["status"] in c.get(path+"/messages").text
+
+
+@pytest.mark.parametrize("mode",["active","revoked","renewed","offline"])
+def test_budget_retry_respects_original_network_scope(tmp_path,monkeypatch,mode):
+    from test_info_network import weather_response
+    from test_group import finish
+    from test_memory_policy import grant
+    from test_context import add_memory
+    monkeypatch.setenv("CYBERLIFE_API_KEY_TEST","mock-model")
+    hosts=[]
+    def handler(req):
+        hosts.append(req.url.host)
+        if req.url.host=="geocoding-api.open-meteo.com":
+            assert req.url.params["name"]=="上海"
+            return httpx.Response(200,json={"results":[{"name":"上海","latitude":31.2,"longitude":121.5}]})
+        if req.url.host=="api.open-meteo.com":
+            return weather_response()
+        assert "PRIVATE_ROLE_FIXTURE" in str(json.loads(req.content))
+        return stream(chunk({"content":"Answer"}),chunk({},"stop"),usage(35,7))
+    with client(tmp_path,handler) as c:
+        model,cid=setup(c)
+        add_memory(c,cid,"上海天气 出门带伞")
+        grant(c,cid)
+        path="/api/v1/conversations/"+cid
+        def policy(revision,on):
+            r=c.patch(path+"/info-policy",json=dict(mode="auto" if on else "off",expected_revision=revision,confirm=True,public_search=on))
+            assert r.status_code==200,r.text
+            return r.json()["revision"]
+        rev=policy(0,True)
+        def budget(n,revision):
+            r=c.patch("/api/v1/token-budget",json=dict(enabled=True,daily_limit=n,monthly_limit=100000,expected_revision=revision))
+            assert r.status_code==200
+        budget(1,0)
+        body=dict(content="上海今天天气怎么样？",auto_context=True,client_message_id=str(uuid4()))
+        if mode!="offline":
+            body["lookup_revision"]=rev
+        failed,_=run(c,cid,body)
+        assert failed["error_code"]=="BUDGET_EXCEEDED" and not hosts
+        if mode in ("revoked","renewed"):
+            rev=policy(rev,False)
+            if mode=="renewed":
+                policy(rev,True)
+        budget(50000,1)
+        url="/api/v1/runs/"+failed["id"]+"/retry"
+        retry=dict(client_request_id=str(uuid4()),auto_context=True)
+        done,_=finish(c,c.post(url,json=retry))
+        assert done["status"]=="completed",done
+        assert done["trigger_message_id"]==failed["trigger_message_id"]
+        assert c.post(url,json=retry).json()["run_id"]==done["id"]
+        assert len(hosts)==(3 if mode=="active" else 1)
+        assert bool(done["turn_metrics"][0]["lookup"])==(mode=="active")

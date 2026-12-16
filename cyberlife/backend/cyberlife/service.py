@@ -1201,6 +1201,18 @@ class ChatService:
                     self.approve(snap,approved_model_id,approved_model_revision)
                 query=require(self.db.one("SELECT content FROM messages WHERE id=?",(old["trigger_message_id"],)))["content"]
                 self.approve_context(cid,plan,["retry",rid,key],query,context_approval)
+            # A rejected reservation never started a lookup. Do not replay a
+            # search from a completed group turn or after a provider failure.
+            if old["error_code"]=="BUDGET_EXCEEDED":
+                original=self.db.one("""SELECT model_snapshot_json FROM turns t
+                    WHERE run_id=? AND turn_index=1 AND status!='completed'
+                    AND NOT EXISTS (SELECT 1 FROM usage WHERE turn_id=t.id)""",(rid,))
+                revision=json.loads(original["model_snapshot_json"]).get("lookup_revision") if original else None
+                if revision:
+                    from .auto_info import AutoInfo
+                    policy=AutoInfo(self,self.get_info_tools()).policy(cid)
+                    if policy.get("public_search") and policy["revision"]==revision:
+                        plan[0]["lookup_revision"]=revision
             new=self.create_run(cid,old["trigger_message_id"],plan,rid,key)
         self.schedule(new)
         return self.accepted(new)

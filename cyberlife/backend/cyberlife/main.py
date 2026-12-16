@@ -571,6 +571,7 @@ class MessageDraft(StrictModel):
     include_group_memory: bool=False
     auto_context: bool=False
     tool_mode: Literal["off","native","native_read","universal","auto"]="off"
+    lookup_revision: int|None=Field(default=None,ge=1,strict=True)
     tool_confirm: bool=False
     tool_revision: int|None=Field(default=None,ge=0,strict=True)
 
@@ -2045,7 +2046,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.post(prefix+"/conversations/{cid}/messages",status_code=202)
     async def send(cid:UUID,body:MessageDraft,svc:Auth):
-        return svc.submit(str(cid),str(body.client_message_id),body.content,body.approved_model_id,body.approved_model_revision,body.max_turns,str(body.mention_ids[0]) if body.mention_ids else None,body.group_approval,body.context_approval,body.include_group_memory,body.auto_context,body.tool_mode,body.tool_confirm,body.tool_revision,[str(a) for a in body.attachment_ids],body.vision_approval)
+        return svc.submit(str(cid),str(body.client_message_id),body.content,body.approved_model_id,body.approved_model_revision,body.max_turns,str(body.mention_ids[0]) if body.mention_ids else None,body.group_approval,body.context_approval,body.include_group_memory,body.auto_context,body.tool_mode,body.tool_confirm,body.tool_revision,[str(a) for a in body.attachment_ids],body.vision_approval,body.lookup_revision)
 
     @app.get(prefix+"/runs/{rid}")
     async def snapshot(rid:UUID,svc:Auth):

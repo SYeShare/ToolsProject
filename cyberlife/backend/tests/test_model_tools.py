@@ -166,3 +166,67 @@ def test_preview_routes_without_external_requests(tmp_path):
         assert preview("https://example.com/a","native_read").json()["route"]=="native_read"
         assert preview("https://example.com/a?key=test","native_read").status_code==400
         assert not calls
+
+
+@pytest.mark.parametrize("question,choose,search",[
+    ("我今天有点累",False,False),("最近有什么电影推荐",True,True),
+    ("最近有什么电影推荐",True,False),("搜索：Qt 版本",False,True)])
+def test_role_lookup(tmp_path,monkeypatch,question,choose,search):
+    monkeypatch.setenv("CYBERLIFE_API_KEY_TEST","mock-model")
+    monkeypatch.setenv("CYBERLIFE_SEARCH_DEEPSEEK_KEY","mock-search")
+    calls=[]
+    def handler(req):
+        data=json.loads(req.content)
+        calls.append(req.url.path)
+        if req.url.path.endswith("/tools/search"):
+            assert data["query"] in (question,"Qt 版本")
+            assert "PRIVATE_ROLE_FIXTURE" not in str(data)
+            return httpx.Response(200,json={"results":[{"title":"Release","url":"https://example.com/qt","snippet":"Public source"}]})
+        assert "PRIVATE_ROLE_FIXTURE" in str(data["messages"])
+        assert ("tools" in data)==(choose and len(calls)==1)
+        if choose and search and len(calls)==1:
+            return function_call("PRIVATE_ROLE_FIXTURE")
+        assert ("Public source" in str(data))==search
+        return stream(chunk({"content":"Answer"}),chunk({},"stop"),usage(35,7))
+    with client(tmp_path,handler) as c:
+        model,cid=setup(c,True)
+        assert config(c).status_code==200
+        path="/api/v1/conversations/"+cid
+        policy=c.patch(path+"/info-policy",json={"mode":"auto","expected_revision":0,"confirm":True,"public_search":True}).json()
+        body=payload(c,model,content=question,tool_mode="off",tool_confirm=False,lookup_revision=policy["revision"])
+        result,events=run(c,cid,body)
+        assert result["status"]=="completed",result
+        assert len(calls)==1+int(search)+int(search and choose)
+        assert ("tool.progress" in events)==search
+        assert "Public source" not in c.get(path+"/messages").text
+
+
+@pytest.mark.parametrize("available",[True,False])
+def test_lookup_memory_and_failure(tmp_path,monkeypatch,available):
+    from test_memory_policy import grant
+    from test_context import add_memory
+    monkeypatch.setenv("CYBERLIFE_API_KEY_TEST","mock-model")
+    monkeypatch.setenv("CYBERLIFE_SEARCH_DEEPSEEK_KEY","mock-search")
+    calls=[]
+    def handler(req):
+        data=json.loads(req.content)
+        calls.append(data)
+        if req.url.path.endswith("/tools/search"):
+            assert "SENTINEL" not in str(data) and data["query"]=="科幻电影推荐"
+            if not available:
+                return httpx.Response(503)
+            return httpx.Response(200,json={"results":[{"title":"Release","url":"https://example.com/film","snippet":"Public source"}]})
+        assert "SENTINEL" in data["messages"][0]["content"]
+        assert ("Public source" if available else "未能获取实时资料") in str(data)
+        return stream(chunk({"content":"Answer"}),chunk({},"stop"),usage(30,7))
+    with client(tmp_path,handler) as c:
+        model,cid=setup(c)
+        assert config(c).status_code==200
+        add_memory(c,cid,"科幻电影 SENTINEL")
+        grant(c,cid)
+        path="/api/v1/conversations/"+cid
+        p=c.patch(path+"/info-policy",json={"mode":"auto","expected_revision":0,"confirm":True,"public_search":True}).json()
+        body={"client_message_id":str(uuid4()),"content":"科幻电影推荐","auto_context":True,"lookup_revision":p["revision"]}
+        result,_=run(c,cid,body)
+        assert result["status"]=="completed" and result["context_memory_count"]==1,result
+        assert len(calls)==2

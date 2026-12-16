@@ -1069,7 +1069,7 @@ class ChatService:
         self.db.event(rid,"run.queued",status="queued")
         return rid
 
-    def submit(self,cid,client_id,content,approved_model_id=None,approved_model_revision=None,max_turns=None,mention=None,group_approval=None,context_approval=None,include_memory=False,auto_context=False,tool_mode="off",tool_confirm=False,tool_revision=None,attachment_ids=(),vision_approval=None):
+    def submit(self,cid,client_id,content,approved_model_id=None,approved_model_revision=None,max_turns=None,mention=None,group_approval=None,context_approval=None,include_memory=False,auto_context=False,tool_mode="off",tool_confirm=False,tool_revision=None,attachment_ids=(),vision_approval=None,lookup_revision=None):
         conv=self.conversation(cid)
         from .vision import Vision
         vision=Vision(self)
@@ -1085,7 +1085,7 @@ class ChatService:
                 if [a["asset_id"] for a in vision.saved(previous["id"])]!=attachment_ids:
                     raise Problem("IDEMPOTENCY_CONFLICT","相同消息ID的图片不同",409)
                 previous_snap=json.loads(self.db.one("SELECT model_snapshot_json FROM turns WHERE run_id=? AND turn_index=1",(previous["run_id"],))["model_snapshot_json"])
-                if previous_snap.get("requested_tool_mode","off")!=tool_mode:
+                if previous_snap.get("requested_tool_mode","off")!=tool_mode or previous_snap.get("lookup_revision")!=lookup_revision:
                     raise Problem("IDEMPOTENCY_CONFLICT","相同消息ID的联网模式不同",409)
                 return self.accepted(previous["run_id"])
             self.check_capacity(cid)
@@ -1122,6 +1122,10 @@ class ChatService:
                 for snap in plan:
                     self.approve(snap,approved_model_id,approved_model_revision)
                 self.approve_context(cid,plan,["send",client_id,content,mention],content,context_approval)
+            if lookup_revision is not None:
+                if attachment_ids or tool_mode!="off":
+                    raise Problem("INVALID_ARGUMENT","仅普通文字聊天可按需联网")
+                plan[0]["lookup_revision"]=lookup_revision
             mid=uid()
             self.db.execute("INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?,?,?)",(mid,cid,self.next_seq(cid),"user",None,"我",content,"committed",client_id,None,now()))
             for position,aid in enumerate(attachment_ids):
@@ -1377,6 +1381,10 @@ class ChatService:
                         history.pop(remove)
                     if estimate()>model["context_tokens"] and snap.get("tool_mode","off")=="off":
                         raise Problem("CONTEXT_LIMIT","角色或当前消息超过上下文限制",422)
+                    lookup=None
+                    if snap.get("lookup_revision") and index==1:
+                        from .auto_info import lookup_plan
+                        lookup=lookup_plan(self,cid,trigger["content"],snap["lookup_revision"],model,estimate())
                     tool_mode=snap.get("tool_mode","off")
                     if tool_mode!="off":
                         if self.tool_guard(cid)!=snap["tool_guard"] or self.paused:
@@ -1394,7 +1402,7 @@ class ChatService:
                         if tool_mode in ("native","native_read"):
                             self.get_info_tools().reserve_native(rid)
                     else:
-                        reservation=estimate()
+                        reservation=lookup["reserve"] if lookup else estimate()
                     if "vision_guard" in snap:
                         from .vision import Vision
                         Vision(self).verify(cid,run["trigger_message_id"],snap["vision_guard"])
@@ -1432,7 +1440,14 @@ class ChatService:
                 def guard():
                     if self.run(rid)["status"]!="running" or self.run(rid)["execution_token"]!=token or self.tool_guard(cid)!=snap.get("tool_guard") or self.paused or self.closing or self.storage_fault:
                         raise Problem("APPROVAL_REQUIRED","联网运行已取消或授权变化",403)
-                if tool_mode!="off":
+                if lookup:
+                    from .auto_info import role_reply
+                    def live_lookup():
+                        live=self.run(rid)
+                        if live["status"]!="running" or live["execution_token"]!=token or self.paused or self.closing or self.storage_fault:
+                            raise Problem("APPROVAL_REQUIRED","本次查询已停止",403)
+                    stream=role_reply(self,adapter,request,cid,trigger["content"],lookup,live_lookup)
+                elif tool_mode!="off":
                     from .tool_runtime import execute
                     guard()
                     stream=execute(self,request,guard)
@@ -1446,9 +1461,10 @@ class ChatService:
                             finished=True
                         elif event.kind=="usage":
                             usage=event.usage
-                        elif event.kind=="tool_progress" and tool_mode!="off":
+                        elif event.kind=="tool_progress" and (tool_mode!="off" or lookup):
                             with self.db.tx():
-                                guard()
+                                if lookup:live_lookup()
+                                else:guard()
                                 self.db.event(rid,"tool.progress",phase=event.data["phase"],turn_index=index)
                         elif event.kind=="tool_summary" and tool_mode!="off":
                             tool_summary=event.data

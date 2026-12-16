@@ -9,6 +9,9 @@ const defaults:ModelDraft={label:'',model_name:'',base_url:'https://api.example.
 type Preset={id:string;label:string;base_url:string;secret_ref:string;include_usage:boolean}
 type Presets={items:Preset[];trusted_lan_base_urls:string[];local_encryption:boolean}
 const credentialLabels={stored:'本机加密密钥已保存',available:'环境变量已配置',missing:'密钥尚未配置',none:'未使用密钥'}
+function sameOrigin(a:string,b:string){
+  try{return new URL(a).origin===new URL(b).origin}catch{return false}
+}
 export function Models({models,onChange}:{models:ModelProfile[];onChange:(m:ModelProfile)=>void}){
   const [editing,setEditing]=useState<ModelProfile|null|undefined>(undefined)
   const [draft,setDraft]=useState<ModelDraft>(defaults)
@@ -37,12 +40,12 @@ export function Models({models,onChange}:{models:ModelProfile[];onChange:(m:Mode
     try{await api('/models/'+m.id,{method:'DELETE',body:{expected_revision:m.revision}});onChange({...m,enabled:false,archived_at:new Date().toISOString()});setProbe(null);setNotice('模型已删除，历史记录保留。')}catch(e){setError(errorText(e))}finally{pending.current=false;setBusy(false)}
   }
   async function enableModel(m:ModelProfile){
-    if(pending.current||!m.model_name||!window.confirm('启用 '+m.label+'？启用不会联网；首次发送或聊天测试仍需要授权。'))return
+    if(pending.current||!m.model_name)return
     pending.current=true;setBusy(true);setError('');setNotice('')
     try{const config:ModelDraft={label:m.label,model_name:m.model_name,base_url:m.base_url,secret_ref:m.secret_ref,context_tokens:m.context_tokens,temperature:m.temperature,max_output_tokens:m.max_output_tokens,include_usage:!!m.include_usage,enabled:true};onChange(await api<ModelProfile>('/models/'+m.id,{method:'PATCH',body:{expected_revision:m.revision,config}}));setProbe(null);setNotice('模型已启用，可进行聊天测试。')}catch(e){setError(errorText(e))}finally{pending.current=false;setBusy(false)}
   }
   async function testChat(m:ModelProfile){
-    if(pending.current||active(diagnostic?.run??null)||!window.confirm('向 '+m.base_url+'/chat/completions 发送固定短消息（模型 '+m.model_name+'，最多128输出Token）？会使用已配置密钥、计入用量和费用，不发送个人角色、历史或记忆。'))return
+    if(pending.current||active(diagnostic?.run??null))return
     pending.current=true;setBusy(true);setError('');setNotice('')
     try{const a=await api<Accepted>('/models/'+m.id+'/chat-test',{method:'POST',body:{approved_revision:m.revision}});setDiagnostic({model:m,run:{id:a.run_id,conversation_id:'',status:a.status,max_turns:1,current_turn:0,error_code:null}})}catch(e){setError(errorText(e))}finally{pending.current=false;setBusy(false)}
   }
@@ -71,7 +74,7 @@ export function Models({models,onChange}:{models:ModelProfile[];onChange:(m:Mode
     setDraft(m?{label:m.label,model_name:m.model_name,base_url:m.base_url,secret_ref:m.secret_ref,context_tokens:m.context_tokens,temperature:m.temperature,max_output_tokens:m.max_output_tokens,enabled:!!m.enabled,include_usage:!!m.include_usage}:{...defaults})
   }
   const clearKey=!key&&editing?.secret_source==='dpapi'&&(
-    draft.base_url.trim().replace(/\/$/,'')!==editing.base_url.replace(/\/$/,'')||!!draft.secret_ref
+    !sameOrigin(draft.base_url,editing.base_url)||!!draft.secret_ref
   )
   async function save(){
     if(pending.current)return
@@ -83,16 +86,16 @@ export function Models({models,onChange}:{models:ModelProfile[];onChange:(m:Mode
     }catch(e){setError(errorText(e))}finally{pending.current=false;setBusy(false)}
   }
   async function check(m:ModelProfile){
-    if(pending.current||!window.confirm('向 '+m.base_url+' 请求模型列表，可能发送配置的 API Key，不发送聊天历史。'+(m.base_url.startsWith('http:')?'HTTP 明文传输，仅限已信任局域网。':'')+'确认？'))return
-    pending.current=true;setBusy(true);setError('');setProbe(null)
+    if(pending.current)return
+    pending.current=true;setBusy(true);setError('');setNotice('');setProbe(null)
     try{
       const result=await api<{model_ids:string[];configured_model_found:boolean}>('/models/'+m.id+'/probe',{method:'POST',body:{approved_revision:m.revision}})
       setProbe({model:m,ids:result.model_ids,found:result.configured_model_found});setPicked(result.model_ids[0]??'')
     }catch(e){setError(errorText(e))}finally{pending.current=false;setBusy(false)}
   }
   function usePicked(){if(!probe||!picked)return;const m=models.find(x=>x.id===probe.model.id);if(!m||m.revision!==probe.model.revision){setError('模型配置已变化，请重新获取列表');setProbe(null);return}edit(m);setDraft(d=>({...d,model_name:picked}))}
-  return <section className="detail-card model-manager"><h2><Box size={20}/>模型管理</h2><p className="muted">默认 Mock。新增配置先停用；外部模型发送前会显示授权提示。支持公网 HTTPS OpenAI 兼容文本接口及精确配置的可信局域网接口。</p>
-    <LanSettings onChange={refreshLan}/><div className="model-list">{models.map(m=><article className="model-row" key={m.id}><div><strong>{m.label}</strong><p>{m.model_name} · {m.provider==='mock'?'离线 Mock':m.enabled?'已启用':'已停用'}</p>{m.base_url&&<><p className="muted">{m.base_url}</p><p className="muted">{credentialLabels[m.credential_status??'none']} · {m.include_usage?'请求流式用量':'兼容模式（不请求流式用量）'}</p></>}<VisionCapability modelId={m.id} provider={m.provider} revision={m.revision}/></div>{m.provider!=='mock'&&<div className="role-actions"><button className="secondary" disabled={busy} onClick={()=>edit(m)}><Edit3 size={15}/>编辑</button>{!m.enabled&&<button className="secondary" disabled={busy||!m.model_name} onClick={()=>void enableModel(m)}>启用</button>}<button className="secondary" disabled={busy||!m.enabled||!m.model_name||active(diagnostic?.run??null)} onClick={()=>void testChat(m)}>聊天测试</button><button className="secondary danger-action" disabled={busy} onClick={()=>void removeModel(m)}>删除模型</button><button className="secondary" disabled={busy} onClick={()=>setPricing(m)}>计费配置</button><button className="secondary" disabled={busy} onClick={()=>void check(m)}>连接测试 / 模型列表</button><button className="secondary" disabled={busy||!presets?.local_encryption} onClick={()=>{setCredential(m);setKey('');setError('')}}>设置密钥</button>{(m.secret_source==='dpapi'||m.secret_ref)&&<button className="secondary" disabled={busy} onClick={()=>void changeKey(m,true)}>清除密钥配置</button>}</div>}</article>)}</div>
+  return <section className="detail-card model-manager"><h2><Box size={20}/>模型管理</h2><p className="muted">新增配置默认停用。点击测试将使用已配置的密钥。模型列表只查询可用模型，聊天测试发送固定短消息，最多输出 128 Token，可能计费。均不发送个人聊天记录。</p>
+    <LanSettings onChange={refreshLan}/><div className="model-list">{models.map(m=><article className="model-row" key={m.id}><div><strong>{m.label}</strong><p>{m.model_name} · {m.provider==='mock'?'离线 Mock':m.enabled?'已启用':'已停用'}</p>{m.base_url&&<><p className="muted">{m.base_url}{m.base_url.startsWith('http:')?' · 局域网 HTTP 明文传输':''}</p><p className="muted">{credentialLabels[m.credential_status??'none']} · {m.include_usage?'请求流式用量':'兼容模式（不请求流式用量）'}</p></>}<VisionCapability modelId={m.id} provider={m.provider} revision={m.revision}/></div>{m.provider!=='mock'&&<div className="role-actions"><button className="secondary" disabled={busy} onClick={()=>edit(m)}><Edit3 size={15}/>编辑</button>{!m.enabled&&<button className="secondary" disabled={busy||!m.model_name} onClick={()=>void enableModel(m)}>启用</button>}<button className="secondary" disabled={busy||!m.enabled||!m.model_name||active(diagnostic?.run??null)} onClick={()=>void testChat(m)}>聊天测试</button><button className="secondary danger-action" disabled={busy} onClick={()=>void removeModel(m)}>删除模型</button><button className="secondary" disabled={busy} onClick={()=>setPricing(m)}>计费配置</button><button className="secondary" disabled={busy} onClick={()=>void check(m)}>连接测试 / 模型列表</button><button className="secondary" disabled={busy||!presets?.local_encryption} onClick={()=>{setCredential(m);setKey('');setError('')}}>设置密钥</button>{(m.secret_source==='dpapi'||m.secret_ref)&&<button className="secondary" disabled={busy} onClick={()=>void changeKey(m,true)}>清除密钥配置</button>}</div>}</article>)}</div>
     {notice&&<p role="status">{notice}</p>}{diagnostic&&<section className="probe-results"><strong>{diagnostic.model.label} · 聊天测试</strong><p className="muted">{diagnostic.model.base_url}/chat/completions</p><p role="status">{active(diagnostic.run)?"测试中…":diagnostic.run.status==="completed"?"聊天接口测试成功":"聊天测试结束："+diagnostic.run.status+(diagnostic.run.error_code?" · "+diagnostic.run.error_code:"")}</p>{diagnostic.run.diagnostic?.detail&&<p className="chat-error">{diagnostic.run.diagnostic.detail}</p>}{diagnostic.run.diagnostic?.reply&&<p className="diagnostic-reply">{diagnostic.run.diagnostic.reply}</p>}{diagnostic.run.turn_metrics?.map(t=><p key={t.turn_index}>输入 / 输出：{t.input_tokens??"未上报"} / {t.output_tokens??"未上报"} · 估算：{t.estimated_cost===null||t.estimated_cost===undefined?"未知":t.currency+" "+t.estimated_cost}</p>)}{active(diagnostic.run)?<button disabled={busy} onClick={()=>void cancelTest()}>停止测试</button>:<button onClick={()=>setDiagnostic(null)}>关闭测试结果</button>}</section>}{editing===undefined&&!credential&&error&&<p className="chat-error" role="alert">{error}</p>}
     {probe&&<div className="probe-results"><strong>{probe.model.label} · 列表请求成功</strong><p>{probe.found?'列表包含已配置的模型。':'返回的列表中未找到已配置的模型。'} 不代表聊天接口已通过验证。</p><select aria-label="返回的模型列表" size={Math.min(6,Math.max(2,probe.ids.length))} value={picked} onChange={e=>setPicked(e.target.value)}>{probe.ids.map(id=><option key={id}>{id}</option>)}</select><button className="secondary" disabled={busy||!picked} onClick={usePicked}>使用选中模型</button></div>}
     <button className="primary" disabled={busy} onClick={()=>edit(null)}><Plus size={16}/>添加模型</button>
@@ -113,7 +116,7 @@ export function Models({models,onChange}:{models:ModelProfile[];onChange:(m:Mode
       {error&&<p className="chat-error" role="alert">{error}</p>}
       <div className="model-save">
         {key&&<p className="muted">将使用本机加密的新密钥，移除原密钥配置并停用模型，需重新启用。</p>}
-        {clearKey&&<p className="chat-error" role="status">更换地址或密钥来源将清除本机旧密钥并停用模型。旧备份不变，取消可保留原配置。</p>}
+        {clearKey&&<p className="chat-error" role="status">更换协议、主机、端口或密钥来源将清除本机旧密钥并停用模型。旧备份不变，取消可保留原配置。</p>}
         <div className="modal-actions"><button type="button" disabled={busy} onClick={()=>{setKey('');setEditing(undefined)}}>取消</button><button className="primary" disabled={busy}>{key?'保存配置和新密钥':clearKey?'清除旧密钥并保存':'保存'}</button></div>
       </div>
     </form></div>}

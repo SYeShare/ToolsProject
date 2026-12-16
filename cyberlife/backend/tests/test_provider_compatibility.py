@@ -175,3 +175,37 @@ def test_edit_endpoint_and_replace_key_atomically(tmp_path):
         assert saved["credential_status"]=="stored" and not saved["enabled"]
         cleared=c.patch(url,json={"config":cfg,"expected_revision":4,"clear_stored_key":True}).json()
         assert cleared["credential_status"]=="none" and not cleared["enabled"]
+
+
+def test_deepseek_proxy_dns_only_official_model_endpoint(monkeypatch):
+    async def run():
+        async def resolve(*args,**kwargs):
+            return [(socket.AF_INET,socket.SOCK_STREAM,6,"",("198.18.1.233",443))]
+        monkeypatch.setattr(asyncio.get_running_loop(),"getaddrinfo",resolve)
+        gateway=OpenAICompatible()
+        for path in ("","/v1"):
+            url,headers,ext=await gateway.endpoint(draft(base_url="https://api.deepseek.com"+path,secret_ref=""))
+            assert url=="https://198.18.1.233"+path
+            assert headers["Host"]==ext["sni_hostname"]=="api.deepseek.com"
+        for domain in ("api.example.com","api.deepseek.com.example.com","api.deepseek.com/other"):
+            with pytest.raises(GatewayError,match="ENDPOINT_BLOCKED"):
+                await gateway.endpoint(draft(base_url="https://"+domain,secret_ref=""))
+    asyncio.run(run())
+
+
+@pytest.mark.skipif(os.name!="nt",reason="DPAPI requires Windows")
+def test_model_path_change_keeps_key_and_enabled_state(tmp_path):
+    def handler(request):
+        assert request.headers["authorization"]=="Bearer fixture-only"
+        return httpx.Response(200,json={"data":[]})
+    with local_client(tmp_path,handler) as c:
+        auth(c)
+        cfg=draft(base_url="https://api.deepseek.com/v1",secret_ref="")
+        root="/api/v1/models/"+c.post("/api/v1/models",json=cfg).json()["id"]
+        rev=c.post(root+"/credential",json={"expected_revision":1,"key":"fixture-only"}).json()["revision"]
+        for path in ("/v1","","/v1"):
+            config={**cfg,"base_url":"https://api.deepseek.com"+path,"enabled":True}
+            result=c.patch(root,json={"expected_revision":rev,"config":config}).json()
+            assert result["credential_status"]=="stored" and result["enabled"]
+            rev=result["revision"]
+            assert c.post(root+"/probe",json={"approved_revision":rev}).status_code==200

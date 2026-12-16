@@ -8,6 +8,7 @@ import os
 from time import monotonic
 from .storage import Store, OWNER, MOCK, ACTIVE, TERMINAL, uid, now, encode
 from .providers import ModelRequest, MockProvider, runtime_context
+from urllib.parse import urlsplit
 from .gateway import OpenAICompatible, GatewayError, allowed_url
 from .credentials import encrypt, decrypt, SecretError
 from .memory import candidate, relevant, normalize
@@ -252,13 +253,16 @@ class ChatService:
             if old["revision"]!=revision:
                 raise Problem("REVISION_CONFLICT","模型配置已修改，请刷新",409)
             self.verify_endpoint(draft["base_url"])
+            previous=urlsplit(old["base_url"])
+            target=urlsplit(draft["base_url"])
+            same_origin=(previous.scheme,previous.netloc)==(target.scheme,target.netloc)
             if new_key is not None:
                 if clear_stored_key or draft["secret_ref"]:
                     raise Problem("INVALID_ARGUMENT","新密钥与清除操作或环境变量不能同时设置")
                 self._store_model_key(mid,new_key)
                 self.db.execute("UPDATE model_profiles SET secret_source='dpapi' WHERE id=?",(mid,))
                 draft={**draft,"enabled":False}
-            elif old["secret_source"]=="dpapi" and (old["base_url"]!=draft["base_url"] or draft["secret_ref"]):
+            elif old["secret_source"]=="dpapi" and (not same_origin or draft["secret_ref"]):
                 if not clear_stored_key:
                     raise Problem("INVALID_ARGUMENT","请先清除本机加密密钥，再修改接口地址或环境变量")
                 self.db.execute("DELETE FROM model_credentials WHERE model_id=?",(mid,))

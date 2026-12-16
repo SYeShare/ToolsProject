@@ -28,7 +28,7 @@ CL-304B1 新增 draft_jobs(run_id,conversation_id,kind,request_key,outcome,resul
 
 CL-304A 无 schema 变更。私聊 POST /conversations/{cid}/preview、POST /runs/{rid}/retry/preview 返回 context_approval、context_text、base_url、model_name、model_id、model_revision；原群聊契约不变。发送/重试可选 context_approval（64位十六进制 HMAC），仍必须确认模型 ID 与 revision。绑定正文/重试目标、幂等键、历史尾序号、角色/模型快照和资料版本。turn 快照 context_guard 保存相关记忆/关系 ID 与 revision、角色 revision、member_epoch 与资料摘要；执行前重算并检查，变化拒绝。只对外部私聊生效，资料作为 JSON 参考数据加到系统提示且计入预算；未提供授权则不增加额外资料。
 
-CL-303A：model_profiles 增加 include_usage（默认1）、secret_source（env/dpapi，默认 env）；model_credentials 独立保存 model_id、ciphertext（Windows DPAPI BLOB）。GET /model-presets 返回公网模板、当前本机可信 LAN 地址、local_encryption；模型 API 仅增加来源、配置状态，不返回 Key 或密文。POST /models/{mid}/credential（expected_revision、key），DELETE 同路径（expected_revision）；修改/清除停用模型并增加 revision。修改地址或环境变量时可同步清除或替换原加密密钥。GET 模型列表允许停用且未填写模型 ID 的配置，启用时必填模型 ID。POST /models/{mid}/probe 仍需批准 revision，仅 GET /models；不支持列表返回 MODELS_UNSUPPORTED；402 聊天返回 PROVIDER_BALANCE；LAN 非白名单 ENDPOINT_BLOCKED。配置 [gateway] trusted_lan_base_urls 默认空列表，启动时规范化，每次请求校验。v5→v6 备份迁移，旧配置保留。
+CL-303A：model_profiles 增加 include_usage（默认1）、secret_source（env/dpapi，默认 env）；model_credentials 独立保存 model_id、ciphertext（Windows DPAPI BLOB）。GET /model-presets 返回公网模板、当前本机可信 LAN 地址、local_encryption；模型 API 仅增加来源、配置状态，不返回 Key 或密文。POST /models/{mid}/credential（expected_revision、key），DELETE 同路径（expected_revision）；修改/清除停用模型并增加 revision。同源路径变化保留密钥，跨来源或改用环境变量时可同步清除或替换原加密密钥。GET 模型列表允许停用且未填写模型 ID 的配置，启用时必填模型 ID。POST /models/{mid}/probe 仍需批准 revision，仅 GET /models；不支持列表返回 MODELS_UNSUPPORTED；402 聊天返回 PROVIDER_BALANCE；LAN 非白名单 ENDPOINT_BLOCKED。配置 [gateway] trusted_lan_base_urls 默认空列表，启动时规范化，每次请求校验。v5→v6 备份迁移，旧配置保留。
 
 CL-302 新增 relations（id、owner_id、conversation_id、character_id、target、member_epoch、target_epoch、label、affinity、note、enabled、revision、updated_at）与 diaries（id、owner_id、conversation_id、character_id、member_epoch、title、content、status、source_message_id、revision、created_at、updated_at）。GET /conversations/{cid}/social/{rid} 返回 relations/diaries，POST/DELETE /relations/{target}（相对于该路径；target 为 user 或同群其他角色ID）；新增关系 expected_revision=0，更新/删除校验版本。POST /diaries、POST /diaries/extract、PATCH/DELETE /diaries/{did}；草稿 pending，审核可 approved/rejected。关系方向独立，成员入群 epoch 限制范围；旧 scope 不在当前列表显示。没有自动提示注入或模型请求。v4→v5 自动备份迁移。
 
@@ -276,4 +276,8 @@ privacy_audit(id PK,cid FK,action delete/revoke/import,counts_json,created_at)�
 沿用schema46，不新增迁移或授权。旧schema39逐级迁移保留schema-v39至45一致备份；恢复保持原授权撤销，旧版回退使用匹配备份及独立目录。
 
 ## 模型地址与密钥编辑
-PATCH /models/{id} 可选 clear_stored_key，默认 false。仅在已加密模型切换地址或环境变量且明确选择清除时，同一事务清除本机密钥并停用，保留旧备份。普通编辑保留密钥，旧客户端规则不变。可选 new_key 仅在用户提供新密钥时提交，替换后停用，失败整笔回滚，密钥不回显。无数据库迁移，回退前后端即可，清除的密钥需重新配置。验证取消、版本冲突、字段回显、密钥替换和窄屏。
+PATCH /models/{id} 可选 clear_stored_key，默认 false。仅在已加密模型切换协议、主机、端口或环境变量且明确选择清除时，同一事务清除本机密钥并停用，保留旧备份。普通编辑保留密钥，旧客户端规则不变。可选 new_key 仅在用户提供新密钥时提交，替换后停用，失败整笔回滚，密钥不回显。无数据库迁移，回退前后端即可，清除的密钥需重新配置。验证取消、版本冲突、字段回显、密钥替换和窄屏。
+
+## 2026-12-16 模型连接和编辑
+
+DeepSeek 官方 HTTPS 根地址与 /v1 支持代理 198.18.0.0/16 映射，仍校验原域名证书，不跟随重定向。其他非公网解析返回明确的 DNS 提示。同协议、主机、端口的路径编辑保留加密密钥，跨来源仍需替换或明确移除。启用、模型列表和固定短消息测试由按钮直接触发，保留版本校验、费用提示和删除确认。无迁移，回退同步还原前后端。验证模拟解析、保留密钥和无弹窗操作。

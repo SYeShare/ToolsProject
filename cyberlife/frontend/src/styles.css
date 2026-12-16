@@ -341,5 +341,3 @@ nav {display:flex;flex-direction:column;gap:2px;overflow:auto;min-height:0;scrol
 }
 
 .more-panel .auto-speech .chat-error{margin:4px 0 0;padding:8px 10px;min-width:0}
-.more-panel .auto-speech .chat-error button{width:auto;flex:none;color:#9b3855;border:1px solid #f0c1d1;padding:4px 8px}
-.more-panel .auto-speech .chat-error button:hover{background:#ffe3eb}

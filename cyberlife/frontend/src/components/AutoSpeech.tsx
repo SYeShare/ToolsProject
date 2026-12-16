@@ -7,6 +7,7 @@ type Preview={preview_id:string;roles:{name:string;provider:string;voice_id:stri
 type Next={state:'idle'|'exhausted'|'ready';seq?:number;clip?:{id:string;character_id:string;message_id:string;provider:string;voice_id:string}}
 type Phase='idle'|'generating'|'playing'|'waiting'
 export function AutoSpeech({onActive,onAttention,cid,group,disabled,blocked,wake,onRecord}:{onActive:(v:boolean)=>void;onAttention:(v:string)=>void;cid:string;group:boolean;disabled:boolean;blocked:boolean;wake:string;onRecord:()=>void}){
+  const enableButton=useRef<HTMLButtonElement>(null)
   const [continuous,setContinuous]=useState(false),[grant,setGrant]=useState<Grant|null>(null)
   const [phase,setPhase]=useState<Phase>('idle'),[note,setNote]=useState(''),[error,setError]=useState(''),[starting,setStarting]=useState(false),[nextRecord,setNextRecord]=useState(false)
   useEffect(()=>onActive(!!grant),[!!grant,onActive])
@@ -27,7 +28,7 @@ export function AutoSpeech({onActive,onAttention,cid,group,disabled,blocked,wake
   function stop(message='',failure=false){
     const old=g.current;g.current=null;workPending.current=false;epoch.current++
     nextAbort.current?.abort();startAbort.current?.abort();release();changePhase('idle')
-    if(alive.current){setGrant(null);setNextRecord(false);setStarting(false);if(failure)setError(message);else if(message)setNote(message)}
+    if(alive.current){setGrant(null);setNextRecord(false);setStarting(false);setNote(failure?'':message);setError(failure?message:'')}
     if(old)void api(root+'/voice-policy',{method:'DELETE',body:{grant_id:old.grant_id}}).catch(()=>{})
   }
   useEffect(()=>{
@@ -123,13 +124,20 @@ export function AutoSpeech({onActive,onAttention,cid,group,disabled,blocked,wake
     catch(e){if(g.current?.grant_id===id){changePhase('waiting');setNote('播放未启动，请使用播放器的播放按钮。')}}
   }
   return <div className="auto-speech" aria-label="会话语音模式">
-    {!grant?<>{!group&&<label><Headphones size={18}/><input type="checkbox" aria-label="连续语音模式" checked={continuous&&!group} disabled={group||starting||disabled} onChange={e=>setContinuous(e.target.checked)}/>连续模式（手动录音）</label>}<button className="secondary" disabled={starting||disabled||blocked} onClick={()=>void start()}><Volume2 size={18}/>{starting?'授权中…':'启用自动朗读'}</button></>:<>
+    {!grant?<>{!group&&<label><Headphones size={18}/><input type="checkbox" aria-label="连续语音模式" checked={continuous&&!group} disabled={group||starting||disabled} onChange={e=>setContinuous(e.target.checked)}/>连续模式（手动录音）</label>}<button ref={enableButton} className="secondary" disabled={starting||disabled||blocked} onClick={()=>void start()}><Volume2 size={18}/>{starting?'授权中…':'启用自动朗读'}</button></>:<>
       <span role="status">自动朗读已启用 · 剩余 {grant.remaining} 次 / {Math.ceil(grant.seconds_left/60)} 分钟</span><button className="secondary" onClick={()=>stop('已停止自动朗读')}>停止朗读</button>
       {phase==='generating'&&<span>正在准备语音…</span>}
       {phase==='waiting'&&<button onClick={()=>void resume()}>继续播放</button>}
       {grant.continuous&&nextRecord&&phase==='idle'&&<button disabled={blocked||disabled} onClick={()=>{setNextRecord(false);onRecord()}}>下一轮录音</button>}
     </>}
     <audio ref={audio} controls hidden={phase==='idle'||phase==='generating'} onEnded={ended} onError={()=>{if(g.current&&url.current)stop('语音播放失败，已停止自动朗读',true)}}/>
-    {note&&<span className="muted">{note}</span>}{error&&<span role="alert" className="chat-error">{error}</span>}
+    {note&&<span className="muted">{note}</span>}
+    {error&&<div className="chat-error">
+      <span role="alert">{error}</span>
+      <button type="button" aria-label="关闭朗读异常提示" onClick={()=>{
+        setError('')
+        enableButton.current?.focus()
+      }}>关闭</button>
+    </div>}
   </div>
 }

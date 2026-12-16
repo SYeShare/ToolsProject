@@ -203,6 +203,25 @@ try{
     await check('document.querySelector(".more-panel")?.hidden&&!document.querySelector(".mention-button,.stop")&&!document.querySelector(".attachment-picker")?.offsetHeight','private composer hides idle tools')
     await click('document.querySelector(".more-toggle")')
     await check('!!document.querySelector(".add-picture")?.offsetHeight&&!!document.querySelector(".auto-speech")?.offsetHeight','more exposes image and speech controls')
+    await evaluate(`(()=>{
+      window.savedSpeechFetch=window.fetch
+      window.previewCount=0
+      window.fetch=(url,opts)=>{
+        if(String(url).endsWith('/voice-policy/preview')){
+          window.previewCount++
+          return Promise.resolve(Response.json({error:{code:'INVALID_ARGUMENT',message:'模拟 TTS 未启用或额度为0'}},{status:400}))
+        }
+        return window.savedSpeechFetch(url,opts)
+      }
+      return true
+    })()`)
+    await click(button('启用自动朗读'))
+    await check('document.querySelector(".auto-speech [role=alert]")?.textContent.includes("模拟 TTS")&&!!document.querySelector(".reading-status")','failed speech enable shows warning')
+    await click('document.querySelector(".more-toggle")')
+    await click('document.querySelector(".reading-status")')
+    await click('document.querySelector("[aria-label=关闭朗读异常提示]")')
+    await check('!document.querySelector(".auto-speech [role=alert],.reading-status")&&window.previewCount===1&&!'+button('启用自动朗读')+'?.disabled','dismiss clears speech warning without retry')
+    await evaluate('window.fetch=window.savedSpeechFetch;true')
     await evaluate('document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape"}))')
     await check('document.querySelector(".more-panel").hidden','escape closes more')
     await evaluate('(()=>{const dt=new DataTransfer();dt.items.add(new File(["test"],"a.png",{type:"image/png"}));document.querySelector(".composer textarea").dispatchEvent(new DragEvent("dragover",{bubbles:true,cancelable:true,dataTransfer:dt}));return true})()')

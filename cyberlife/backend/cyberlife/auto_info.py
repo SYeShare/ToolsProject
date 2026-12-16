@@ -23,12 +23,14 @@ def intent(text):
     forecast=any(x in v for x in ("明天","后天","昨天","前天","下周","未来","预报"))
     city=r"([\u4e00-\u9fff]{2,10}?|[A-Za-z][A-Za-z .-]{1,40}?)"
     suffix=r"(?:的)?(?:实时|当前)?天气(?:怎么样|如何|情况|是多少)?"
+    if re.search(r"今天|现在|当前|实时|气温",v) and not re.search(r"体温|水温|室温|酒精|空调|家里|室内",v):
+        suffix=r"(?:"+suffix+r"|(?:的)?(?:(?:气温|温度)(?:是?多少度?|怎么样|如何)?|多少度))"
     for pattern in (r"(?:请问|查询|查一下|帮我查)?(?:今天|现在|当前|实时)?"+city+r"(?:市)?(?:今天|现在|当前|实时)?"+suffix,):
         m=re.fullmatch(pattern,v)
         if m and not forecast:
             q=m[1]
             q=re.sub(r"(?:今天|现在|当前|实时)$","",q).removesuffix("市")
-            if len(q)>=2 and not any(x in q for x in ("我","你","他","她","这里","那里","附近","家","公司","地址","天气","查询","帮忙")):
+            if len(q)>=2 and not any(x in q for x in ("我","你","他","她","这里","那里","附近","家","公司","地址","天气","查询","帮忙","明晚","今晚","下午","早上","昨天","明天","室内","水温","体温")):
                 return {"kind":"weather","query":q}
     # General public queries may be diverse; explicit temporal/lookup cues only.
     # Never infer a query from personal conversational context.

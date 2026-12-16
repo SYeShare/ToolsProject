@@ -569,3 +569,7 @@ TypeScript、Vite 构建通过。补齐版本日志后，隔离 Edge smoke-ui.mj
 ## 2026-12-16 · 1.0.0-rc.7 预算不足后的重试
 
 后端 model_tools、group_gateway、context、auto_info、memory_policy、dialogue 共 49 项通过，2 个警告。模拟上海天气验证预算不足时没有请求、调高预算后手动重试、原授权有效及关闭或变更、原消息离线、重试键重复提交。前端构建及隔离 Edge --local 回归通过。未执行真实外调，新增按钮的完整人工流程待验。
+
+## 2026-12-17 · 1.0.0-rc.8 天气与手动语音
+
+后端 model_tools、auto_info、info_network、search_providers 共 41 项通过，2 个警告。覆盖苏州天气问法、排除无关温度、系统代理缺失及天气域名排除，检查不发网络请求。TypeScript、Vite 与隔离 Edge --local 通过，覆盖多气泡无播放按钮、更多功能内打开手动语音、生成与历史音频复用。未接入真实网络、模型、语音服务。代理跳转和手选早期消息的人工验收待执行。

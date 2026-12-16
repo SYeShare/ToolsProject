@@ -156,3 +156,10 @@ def test_binding_and_public_lookup(tmp_path,monkeypatch):
         switch(2,"mock-default")
         for name in ("memory","info"):
             assert not c.get(path+"/"+name+"-policy").json()["valid"]
+
+
+def test_suzhou_current_temperature():
+    for text in ("苏州今天的天气怎么样","苏州今天多少度？","今天苏州气温是多少","苏州现在的温度"):
+        assert intent(text)=={"kind":"weather","query":"苏州"}
+    for text in ("我家今天多少度","我的体温多少度","附近温度","白酒多少度","电脑温度","空调现在多少度"):
+        assert intent(text) is None

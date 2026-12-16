@@ -198,8 +198,19 @@ class InfoTools:
     def recent_requests(self):
         return self.svc.db.all("SELECT d.*,c.created_at FROM info_request_details d JOIN info_calls c ON c.id=d.call_id ORDER BY c.created_at DESC,c.id DESC LIMIT 100")
 
+    def weather_proxy_issue(self):
+        # Reuse routing checks without contacting either endpoint or exposing proxy URLs.
+        settings=self.settings()
+        if settings["mode"]=="system":
+            for host in ("geocoding-api.open-meteo.com","api.open-meteo.com"):
+                try:
+                    self.proxy_for(host,settings)
+                except Problem as exc:
+                    return exc.code
+        return None
+
     def status(self):
-        return {"request_stats":self.request_stats(),"revision":self.settings()["revision"],"native_limit":self.native_limit(),"native_used":self.native_used(),"fetch_preference":self.fetch_preference(),"provider":self.provider(),"provider_name":self.search_name(),"fetch_enabled":self.fetch_enabled(),"search_max_chars":128 if self.provider()=="deepseek" else 200,"providers":[{"id":k,"name":v[0],"key_env":v[1]} for k,v in SEARCH_PROVIDERS.items()],"limits":self.limits(),"used":{k:self.usage(k) for k in self.limits()},"day_utc":now()[:10]}
+        return {"weather_proxy_issue":self.weather_proxy_issue(),"request_stats":self.request_stats(),"revision":self.settings()["revision"],"native_limit":self.native_limit(),"native_used":self.native_used(),"fetch_preference":self.fetch_preference(),"provider":self.provider(),"provider_name":self.search_name(),"fetch_enabled":self.fetch_enabled(),"search_max_chars":128 if self.provider()=="deepseek" else 200,"providers":[{"id":k,"name":v[0],"key_env":v[1]} for k,v in SEARCH_PROVIDERS.items()],"limits":self.limits(),"used":{k:self.usage(k) for k in self.limits()},"day_utc":now()[:10]}
 
     def require_provider(self,expected):
         if self.provider()=="off":

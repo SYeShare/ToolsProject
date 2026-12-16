@@ -134,3 +134,20 @@ def test_v13_migration(tmp_path):
     assert db.one("SELECT mode,proxy,revision FROM info_network")=={"mode":"direct","proxy":"","revision":0}
     assert not db.all("PRAGMA foreign_key_check")
     db.close()
+
+
+def test_weather_proxy_diagnosis_without_requests(tmp_path,monkeypatch):
+    requests=[]
+    monkeypatch.setattr(info,"getproxies",lambda:{})
+    with client(tmp_path,lambda req:requests.append(req)) as c:
+        auth(c)
+        def status():
+            return c.get("/api/v1/info/status").json()["weather_proxy_issue"]
+        assert status() is None
+        assert c.patch("/api/v1/info/settings",json=dict(mode="system",confirm=True,expected_revision=0)).is_success
+        assert status()=="INFO_PROXY_REQUIRED"
+        monkeypatch.setattr(info,"getproxies",lambda:{"https":"http://127.0.0.1:7890"})
+        monkeypatch.setattr(info,"proxy_bypass",lambda host:host=="api.open-meteo.com")
+        assert status()=="INFO_PROXY_REQUIRED"
+        monkeypatch.setattr(info,"proxy_bypass",lambda host:False)
+        assert status() is None and not requests

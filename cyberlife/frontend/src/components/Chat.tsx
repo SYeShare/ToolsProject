@@ -21,14 +21,15 @@ const lookupErrors:Record<string,string>={
   APPROVAL_REQUIRED:'授权已变化，请重新开启地球开关',TOKEN_LIMIT:'剩余 Token 不足以加入资料',
   CONTEXT_LIMIT:'本轮上下文没有足够空间',ENDPOINT_BLOCKED:'服务地址不可用'
 }
-function LookupResult({item}:{item:NonNullable<TurnMetrics['lookup']>}){
+function LookupResult({item,onNetwork}:{onNetwork?:()=>void;item:NonNullable<TurnMetrics['lookup']>}){
   const label=item.kind==='weather'?'天气':'网页搜索'
   return <div className={'lookup-result '+item.status}>
     {item.status==='declined'?'角色选择直接回复，未搜索':item.status==='skipped'?'未联网':label+(item.status==='completed'?'查询成功':'查询失败')}
     {item.source&&' · '+item.source}{item.code&&' · '+(lookupErrors[item.code]??'未获取到实时资料')}
+    {onNetwork&&item.code?.startsWith('INFO_PROXY_')&&<button className="secondary" onClick={onNetwork}>检查联网设置</button>}
   </div>
 }
-type Props={onBudget?:()=>void;querying?:boolean;onRevokeText?:()=>void;attachments?:Attachment[];onAttachments?:(v:Attachment[])=>void;toolPhase?:string;conversation:Conversation;roles:Character[];messages:Message[];run:Run|null;draft:string;onDraft:(text:string)=>void;onSend:()=>void;onStop:()=>void;busy:boolean;disabled?:boolean;pending?:boolean;partial:string;speaker?:Character;demo?:boolean;error?:string;onRetry?:()=>void;failedImage?:boolean;onReconnect?:()=>void;onExport?:()=>void;onOlder?:()=>void;hasOlder?:boolean;onMention?:(id:string)=>void;mention?:string;maxTurns?:number;onTurns?:(n:number)=>void;external?:boolean;onManageMembers?:()=>void;onExchange?:()=>void;memoryPolicy?:MemoryPolicy;onMemoryPolicy?:(v:MemoryMode)=>void;infoPolicy?:InfoPolicy;infoAudit?:InfoAudit[];onInfoPolicy?:(v:MemoryMode)=>void}
+type Props={onNetwork?:()=>void;onBudget?:()=>void;querying?:boolean;onRevokeText?:()=>void;attachments?:Attachment[];onAttachments?:(v:Attachment[])=>void;toolPhase?:string;conversation:Conversation;roles:Character[];messages:Message[];run:Run|null;draft:string;onDraft:(text:string)=>void;onSend:()=>void;onStop:()=>void;busy:boolean;disabled?:boolean;pending?:boolean;partial:string;speaker?:Character;demo?:boolean;error?:string;onRetry?:()=>void;failedImage?:boolean;onReconnect?:()=>void;onExport?:()=>void;onOlder?:()=>void;hasOlder?:boolean;onMention?:(id:string)=>void;mention?:string;maxTurns?:number;onTurns?:(n:number)=>void;external?:boolean;onManageMembers?:()=>void;onExchange?:()=>void;memoryPolicy?:MemoryPolicy;onMemoryPolicy?:(v:MemoryMode)=>void;infoPolicy?:InfoPolicy;infoAudit?:InfoAudit[];onInfoPolicy?:(v:MemoryMode)=>void}
 const time=(date:string)=>new Date(date).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false})
 export function Chat(p:Props){
   const viewport=useRef<HTMLDivElement>(null)
@@ -44,7 +45,7 @@ export function Chat(p:Props){
   const toggle=useRef<HTMLButtonElement>(null)
   const editor=useRef<HTMLTextAreaElement>(null)
   useEffect(()=>{
-    setMore(false);setPickerOpen(false);setReading(false);setAttention('');setMentionOpen(false)
+    setMore(false);setSpeechId('');setPickerOpen(false);setReading(false);setAttention('');setMentionOpen(false)
   },[p.conversation.id])
   useEffect(()=>{
     if(!more)return
@@ -81,6 +82,9 @@ export function Chat(p:Props){
   const hint=p.querying?'正在获取联网资料…':online?'按需联网已开启，点击关闭':p.infoPolicy?.mode==='auto'?'联网授权需更新，点击重新开启':'开启按需联网，角色可查询天气和公开资料'
   const [voiceOpen,setVoiceOpen]=useState(false)
   const [attachmentBusy,setAttachmentBusy]=useState(false)
+  const [speechId,setSpeechId]=useState('')
+  const spoken=p.messages.filter(m=>m.sender_kind==='character'&&m.character_id).reverse()
+  const selectedSpeech=spoken.find(m=>m.id===speechId)??spoken[0]
   const [speech,setSpeech]=useState<{cid:string;mid:string;rid:string}|null>(null)
   const group=p.conversation.kind==='group'
   const members=p.conversation.member_ids.map(id=>p.roles.find(r=>r.id===id)).filter((r):r is Character=>!!r)
@@ -115,12 +119,12 @@ export function Chat(p:Props){
       {!p.messages.length&&!running&&<Empty title="开始新的对话" description="输入一条消息，与当前角色开始交流。"/>}
       {p.messages.map(m=><div className={'message '+(m.sender_kind==='user'?'user-message':'ai-message')} key={m.id}>
         <Avatar role={p.roles.find(r=>r.id===m.character_id)} name={m.display_name_snapshot} historical snapshotId={m.avatar_asset_id}/>
-        <div className="message-body"><div className="message-meta"><strong>{m.display_name_snapshot}</strong>{m.sender_kind==='system'&&<span className="ai-badge">主动任务</span>}{m.sender_kind==='character'&&<span className="ai-badge">{!p.demo&&!m.run_id?"定时":"AI"}</span>}{m.model_source&&<span className="model-source" title={(m.model_source.model_name||m.model_source.model_label)+" · "+(m.model_source.base_url||"本地 Mock")}>{m.model_source.provider==="mock"?"Mock":m.model_source.model_label}</span>}<time>{time(m.created_at)}</time></div>{m.model_source?.lookup&&<LookupResult item={m.model_source.lookup}/>}{(()=>{
+        <div className="message-body"><div className="message-meta"><strong>{m.display_name_snapshot}</strong>{m.sender_kind==='system'&&<span className="ai-badge">主动任务</span>}{m.sender_kind==='character'&&<span className="ai-badge">{!p.demo&&!m.run_id?"定时":"AI"}</span>}{m.model_source&&<span className="model-source" title={(m.model_source.model_name||m.model_source.model_label)+" · "+(m.model_source.base_url||"本地 Mock")}>{m.model_source.provider==="mock"?"Mock":m.model_source.model_label}</span>}<time>{time(m.created_at)}</time></div>{m.model_source?.lookup&&<LookupResult onNetwork={p.onNetwork} item={m.model_source.lookup}/>}{(()=>{
           const chunks=pace.enabled&&m.sender_kind==='character'&&m.run_id&&!m.model_source?.tool_summary?parts(m.content):[m.content]
           const visible=pace.latestId===m.id?pace.shown:3
           return chunks.slice(0,visible).map((text,i)=><div className="bubble" key={i}>
             {m.sender_kind==="character"?<Markdown text={text}/>:text}
-            {i===chunks.length-1&&<>{!!m.attachments?.length&&<div className="attachment-list">{m.attachments.map(a=><AttachmentThumb key={a.asset_id} asset={a}/>)}</div>}{!p.demo&&m.sender_kind==="character"&&m.character_id&&<button className="secondary speech-message-button" disabled={p.busy||running||!!p.pending||voiceOpen} onClick={()=>setSpeech({cid:p.conversation.id,mid:m.id,rid:m.character_id!})}>语音播放</button>}{m.model_source?.tool_summary&&<details className="used-context"><summary>{m.model_source.tool_summary.mode.startsWith('native')?'原生联网':'通用联网'} · {m.model_source.tool_summary.counts===null?'次数未知':'搜索 '+(m.model_source.tool_summary.counts.tool_search??0)+' 次 · 抓取 '+(m.model_source.tool_summary.counts.tool_fetch??0)+' 次'}</summary>{m.model_source.tool_summary.sources.map((s,i)=><p key={i}>{s.title} · {s.url}</p>)}<p className="muted">外部资料仅供参考。</p></details>}</>}
+            {i===chunks.length-1&&<>{!!m.attachments?.length&&<div className="attachment-list">{m.attachments.map(a=><AttachmentThumb key={a.asset_id} asset={a}/>)}</div>}{m.model_source?.tool_summary&&<details className="used-context"><summary>{m.model_source.tool_summary.mode.startsWith('native')?'原生联网':'通用联网'} · {m.model_source.tool_summary.counts===null?'次数未知':'搜索 '+(m.model_source.tool_summary.counts.tool_search??0)+' 次 · 抓取 '+(m.model_source.tool_summary.counts.tool_fetch??0)+' 次'}</summary>{m.model_source.tool_summary.sources.map((s,i)=><p key={i}>{s.title} · {s.url}</p>)}<p className="muted">外部资料仅供参考。</p></details>}</>}
           </div>)
         })()}</div>
       </div>)}
@@ -141,6 +145,19 @@ export function Chat(p:Props){
           {Object.entries(speeds).map(([value,title])=><option key={value} value={value}>{title}</option>)}
         </select>
       </label>
+      <button className="speech-message-button" disabled={!selectedSpeech||p.busy||running||!!p.pending||voiceOpen||!!speech}
+        title={selectedSpeech?'播放所选角色回复，默认最新一条':'暂无可播放的角色回复'}
+        onClick={()=>{
+          if(!selectedSpeech?.character_id)return
+          setMore(false)
+          setSpeech({cid:p.conversation.id,mid:selectedSpeech.id,rid:selectedSpeech.character_id})
+          setSpeechId('')
+        }}><Volume2 size={18}/>语音播放</button>
+      {more&&spoken.length>1&&<label className="pace-choice">播放内容
+        <select aria-label="播放内容" value={selectedSpeech.id} onChange={e=>setSpeechId(e.target.value)}>
+          {spoken.map((m,i)=><option key={m.id} value={m.id}>{i===0?'最新 · ':''}{m.display_name_snapshot} · {time(m.created_at)} · {m.content.slice(0,32)}</option>)}
+        </select>
+      </label>}
       <AutoSpeech onActive={setReading} onAttention={setAttention} key={p.conversation.id} cid={p.conversation.id} group={group} disabled={!!p.disabled} blocked={!!(p.busy||running||p.pending||voiceOpen||speech||attachmentBusy)} wake={(p.run?.id??'')+':'+(p.run?.status??'')+':'+(p.messages.at(-1)?.seq??0)} onRecord={()=>{setMore(false);setVoiceOpen(true)}}/>
     </div>}
     <div className="composer">

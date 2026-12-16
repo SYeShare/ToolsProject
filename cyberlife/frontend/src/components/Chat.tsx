@@ -1,5 +1,5 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react'
-import {Globe,Mic,LoaderCircle,AtSign,Send,Square,Users,RefreshCw,Download,ArrowDown,ChevronUp} from 'lucide-react'
+import {Plus,ImagePlus,Volume2,Globe,Mic,LoaderCircle,AtSign,Send,Square,Users,RefreshCw,Download,ArrowDown,ChevronUp} from 'lucide-react'
 import {Avatar,Empty} from './Shell'
 import {Markdown} from './Markdown'
 import {InfoTools} from './InfoTools'
@@ -19,6 +19,47 @@ export function Chat(p:Props){
   const prepend=useRef<number|null>(null)
   const [newBelow,setNewBelow]=useState(false)
   const [mentionOpen,setMentionOpen]=useState(false)
+  const [more,setMore]=useState(false)
+  const [pickerOpen,setPickerOpen]=useState(false)
+  const [reading,setReading]=useState(false)
+  const [attention,setAttention]=useState('')
+  const panel=useRef<HTMLDivElement>(null)
+  const toggle=useRef<HTMLButtonElement>(null)
+  const editor=useRef<HTMLTextAreaElement>(null)
+  useEffect(()=>{
+    setMore(false);setPickerOpen(false);setReading(false);setAttention('');setMentionOpen(false)
+  },[p.conversation.id])
+  useEffect(()=>{
+    if(!more)return
+    panel.current?.querySelector<HTMLElement>('button:not(:disabled),input:not(:disabled)')?.focus({preventScroll:true})
+    function outside(e:PointerEvent){
+      if(e.target instanceof Node&&!panel.current?.contains(e.target)&&!toggle.current?.contains(e.target))setMore(false)
+    }
+    function escape(e:KeyboardEvent){
+      if(e.key==='Escape'){setMore(false);toggle.current?.focus()}
+    }
+    document.addEventListener('pointerdown',outside)
+    document.addEventListener('keydown',escape)
+    return ()=>{document.removeEventListener('pointerdown',outside);document.removeEventListener('keydown',escape)}
+  },[more])
+  useLayoutEffect(()=>{
+    const el=editor.current
+    if(!el)return
+    function fit(){
+      if(!el)return
+      el.style.height='auto'
+      el.style.height=Math.min(150,el.scrollHeight+2)+'px'
+      if(follow.current&&viewport.current)viewport.current.scrollTop=viewport.current.scrollHeight
+    }
+    fit()
+    let width=el.clientWidth
+    const observer=new ResizeObserver(()=>{
+      if(width!==el.clientWidth){width=el.clientWidth;fit()}
+    })
+    observer.observe(el)
+    return ()=>observer.disconnect()
+  },[p.draft])
+
   const toolsOn=!!p.toolMode&&p.toolMode!=='off'
   const online=toolsOn||p.infoPolicy?.mode==='confirm'||!!p.infoPolicy?.valid
   const hint=p.querying?'正在联网查询':online?'关闭联网查询':'开启联网查询'
@@ -40,7 +81,7 @@ export function Chat(p:Props){
   useEffect(()=>{if(!p.hasOlder)prepend.current=null},[p.hasOlder])
   useEffect(()=>{if(p.disabled||p.busy||p.pending||running)setVoiceOpen(false)},[p.disabled,p.busy,p.pending,running])
   const canSend=!attachmentBusy&&!p.disabled&&!p.busy&&!running&&(p.pending||!!p.draft.trim())
-  function send(){if(canSend&&!voiceOpen&&!speech)p.onSend()}
+  function send(){if(canSend&&!voiceOpen&&!speech){setMore(false);setMentionOpen(false);p.onSend()}}
   return <section className="chat" onDragOver={e=>{if(e.dataTransfer.types.includes("Files"))e.preventDefault()}} onDrop={e=>{if(e.dataTransfer.types.includes("Files"))e.preventDefault()}}>
     <div className="chat-header">
       <div className="chat-heading"><span className="group-avatar large">{group?<Users size={23}/>:<Avatar role={members[0]} size="small"/>}</span><h1>{group?'群聊':'私聊'} · {p.conversation.title}</h1><div className="member-pills">{members.map(r=><span key={r.id}><Avatar role={r} size="small"/>{r.name}</span>)}</div>
@@ -73,12 +114,21 @@ export function Chat(p:Props){
     </div>
     {newBelow&&<button className="jump" onClick={()=>{follow.current=true;const el=viewport.current;if(el)el.scrollTop=el.scrollHeight;setNewBelow(false)}}><ArrowDown size={14}/>最新消息</button>}
     {p.error&&<div className="chat-error" role="alert"><span>{p.error}</span>{p.onReconnect&&<button onClick={p.onReconnect} disabled={p.busy}><RefreshCw size={14}/>重新同步</button>}</div>}
-    {!p.demo&&<AutoSpeech key={p.conversation.id} cid={p.conversation.id} group={group} disabled={!!p.disabled} blocked={!!(p.busy||running||p.pending||voiceOpen||speech||infoOpen||attachmentBusy)} wake={(p.run?.id??'')+':'+(p.run?.status??'')+':'+(p.messages.at(-1)?.seq??0)} onRecord={()=>setVoiceOpen(true)}/>}
-    {!p.demo&&!group&&p.onAttachments&&<AttachmentPicker key={'attachment-'+p.conversation.id} selected={p.attachments??[]} onChange={p.onAttachments} onBusy={setAttachmentBusy} disabled={!!(p.busy||p.pending||running||p.disabled)}/>}
+    <div className="composer-stack">
+    {!p.demo&&!group&&p.onAttachments&&<AttachmentPicker open={pickerOpen} setOpen={setPickerOpen} key={'attachment-'+p.conversation.id} selected={p.attachments??[]} onChange={p.onAttachments} onBusy={setAttachmentBusy} disabled={!!(p.busy||p.pending||running||p.disabled)}/>}
+    {!p.demo&&<div className="more-panel" role="group" aria-label="更多功能" ref={panel} hidden={!more}>
+      {!group&&p.onAttachments&&<button className="add-picture" disabled={!!(p.busy||p.pending||running||p.disabled||attachmentBusy||(p.attachments?.length??0)>=4)}
+        onClick={()=>{setPickerOpen(true);setMore(false)}}><ImagePlus size={18}/>图片附件</button>}
+      <AutoSpeech onActive={setReading} onAttention={setAttention} key={p.conversation.id} cid={p.conversation.id} group={group} disabled={!!p.disabled} blocked={!!(p.busy||running||p.pending||voiceOpen||speech||infoOpen||attachmentBusy)} wake={(p.run?.id??'')+':'+(p.run?.status??'')+':'+(p.messages.at(-1)?.seq??0)} onRecord={()=>{setMore(false);setVoiceOpen(true)}}/>
+    </div>}
     <div className="composer">
-      <div className="mention-wrap"><button className="icon-button mention-button" title={group?'指定首位发言者':'私聊无需 @'} disabled={!group||!p.onMention||running||p.busy||p.pending} onClick={()=>setMentionOpen(v=>!v)}><AtSign size={20}/></button>
-        {mentionOpen&&group&&<div className="mention-menu"><button onClick={()=>{p.onMention?.('');setMentionOpen(false)}}>自动轮转</button>{members.map(r=><button key={r.id} onClick={()=>{p.onMention?.(r.id);setMentionOpen(false)}}>{r.name}</button>)}</div>}
-      </div>
+      {!p.demo&&<button ref={toggle} className="icon-button more-toggle" aria-label="更多功能" title="更多功能" aria-expanded={more}
+        onClick={()=>{setMentionOpen(false);setMore(v=>!v)}}><Plus size={20}/></button>}
+      {!p.demo&&(reading||attention)&&<button className="icon-button reading-status" aria-label={attention||'自动朗读已启用'} title={attention||'自动朗读已启用，点击管理'} onClick={()=>{setMentionOpen(false);setMore(true)}}>
+        <Volume2 size={18}/>{attention&&<span aria-hidden="true" data-hint={attention}/>}</button>}
+      {group&&<div className="mention-wrap"><button className="icon-button mention-button" title="指定首位发言者" aria-label="指定首位发言者" disabled={!p.onMention||running||p.busy||p.pending} onClick={()=>{setMore(false);setMentionOpen(v=>!v)}}><AtSign size={20}/></button>
+        {mentionOpen&&<div className="mention-menu"><button onClick={()=>{p.onMention?.('');setMentionOpen(false)}}>自动轮转</button>{members.map(r=><button key={r.id} onClick={()=>{p.onMention?.(r.id);setMentionOpen(false)}}>{r.name}</button>)}</div>}
+      </div>}
       {!p.demo&&<button className="secondary info-button" title={hint} aria-label="联网查询" aria-pressed={online} aria-busy={p.querying}
         disabled={!p.infoPolicy||p.busy||running||p.pending||p.disabled}
         onClick={()=>{
@@ -86,10 +136,11 @@ export function Chat(p:Props){
           if(!toolsOn||p.infoPolicy?.mode!=='off')p.onInfoPolicy?.(online?'off':'auto')
         }}>{p.querying?<LoaderCircle className="query-spin" size={19}/>:<Globe size={19}/>}</button>}
       {!p.demo&&!group&&<button className="secondary voice-button" title="录音转文字" aria-label="录音转文字" disabled={p.busy||running||p.pending||p.disabled} onClick={()=>setVoiceOpen(true)}><Mic size={19}/></button>}
-      <textarea aria-label="输入消息" placeholder={p.mention?'@'+members.find(r=>r.id===p.mention)?.name+' 输入消息…':'输入消息…（Enter 发送，Shift + Enter 换行）'} value={p.draft} maxLength={8000} disabled={p.pending} onChange={e=>p.onDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing&&e.keyCode!==229){e.preventDefault();send()}}}/>
+      <textarea ref={editor} rows={1} aria-label="输入消息" placeholder={p.mention?'@'+members.find(r=>r.id===p.mention)?.name+' 输入消息…':'输入消息…（Enter 发送，Shift + Enter 换行）'} value={p.draft} maxLength={8000} disabled={p.pending} onChange={e=>p.onDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing&&e.keyCode!==229){e.preventDefault();send()}}}/>
       {p.onRetry&&<button className="secondary" disabled={p.busy||running} onClick={p.onRetry}><RefreshCw size={14}/>重试</button>}
-      <button className="secondary stop" disabled={!running||p.busy} onClick={p.onStop}><Square size={14} fill="currentColor"/>停止</button>
-      <button className="primary" disabled={!canSend} onClick={send}><Send size={16}/>{p.pending?'确认发送':'发送'}</button>
+      {running?<button className="secondary stop" disabled={p.busy} onClick={p.onStop}><Square size={14} fill="currentColor"/>停止</button>:
+      <button className="primary" disabled={!canSend} onClick={send}><Send size={16}/>{p.pending?'确认发送':'发送'}</button>}
+    </div>
     </div>
     {speech&&speech.cid===p.conversation.id&&<SpeechPlayer key={speech.mid} rid={speech.rid} cid={speech.cid} mid={speech.mid} onClose={()=>setSpeech(null)}/>}
     {voiceOpen&&<VoiceInput key={p.conversation.id} cid={p.conversation.id} onClose={()=>setVoiceOpen(false)} onInsert={value=>{const next=(p.draft?p.draft+"\n":"")+value;if(next.length>8000)return false;p.onDraft(next);return true}}/>}

@@ -8,12 +8,15 @@ export function AttachmentThumb({asset}:{asset:Attachment}){
  useEffect(()=>{const c=new AbortController();let u='';setSrc('');setFailed(false);void apiImage('/media/images/'+asset.asset_id+'/original',c.signal).then(b=>{if(c.signal.aborted)return;u=URL.createObjectURL(b);setSrc(u)}).catch(()=>{if(!c.signal.aborted)setFailed(true)});return()=>{c.abort();if(u)URL.revokeObjectURL(u)}},[asset.asset_id])
  return <span className="attachment-thumb">{src&&!failed?<img src={src} alt={'图片 '+asset.width+'×'+asset.height} onError={()=>setFailed(true)}/>:<span>{failed?'图片不可用':'加载图片…'}</span>}<small>{asset.width}×{asset.height}</small></span>
 }
-export function AttachmentPicker({selected,onChange,disabled,onBusy}:{selected:Attachment[];onChange:(v:Attachment[])=>void;disabled:boolean;onBusy:(v:boolean)=>void}){
- const [open,setOpen]=useState(false),[page,setPage]=useState<ImagePage|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('')
+export function AttachmentPicker({open,setOpen,selected,onChange,disabled,onBusy}:{open:boolean;setOpen:(v:boolean)=>void;selected:Attachment[];onChange:(v:Attachment[])=>void;disabled:boolean;onBusy:(v:boolean)=>void}){
+ const [dragging,setDragging]=useState(false),[page,setPage]=useState<ImagePage|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('')
  const lock=useRef(false),alive=useRef(true),request=useRef<AbortController|null>(null),host=useRef<HTMLDivElement>(null)
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;request.current?.abort();onBusy(false)}},[])
  async function action(fn:(signal:AbortSignal)=>Promise<void>){if(lock.current||disabled)return;lock.current=true;setBusy(true);onBusy(true);setError('');const c=new AbortController();request.current=c;try{await fn(c.signal)}catch(e){if(!c.signal.aborted&&alive.current)setError(errorText(e))}finally{lock.current=false;if(alive.current){setBusy(false);onBusy(false)}}}
- function load(){setOpen(true);void action(async signal=>{const p=await api<ImagePage>('/media/images?library_only=true',{signal});if(!signal.aborted)setPage(p)})}
+ useEffect(()=>{
+  if(!open)return
+  host.current?.querySelector<HTMLInputElement>('input[type=file]')?.focus()
+  void action(async signal=>{const p=await api<ImagePage>('/media/images?library_only=true',{signal});if(!signal.aborted)setPage(p)})},[open])
  function importFile(file?:File){if(!file||lock.current||selected.length>=4||disabled||!window.confirm('导入本地图片库并选择为附件？此操作仅保存本地图片；发送另行确认。'))return;void action(async signal=>{
    const normalized=await normalizeImage(file,signal)
    const a=await uploadAvatar<ImagePage['items'][number]>('/media/images',normalized,signal)
@@ -35,17 +38,41 @@ export function AttachmentPicker({selected,onChange,disabled,onBusy}:{selected:A
   chat.addEventListener('paste',paste)
   return()=>chat.removeEventListener('paste',paste)
  },[selected,disabled])
- return <div ref={host} className="attachment-picker" onDragOver={e=>{if(e.dataTransfer.types.includes('Files')){e.preventDefault();e.dataTransfer.dropEffect=disabled||busy?'none':'copy'}}} onDrop={e=>{
-  if(!e.dataTransfer.types.includes('Files'))return
-  e.preventDefault()
-  if(disabled||busy||lock.current)return
-  const files=Array.from(e.dataTransfer.files)
-  if(files.length!==1){setError('请每次拖入一张图片');return}
-  if(selected.length>=4){setError('最多选择4张图片');return}
-  importFile(files[0])
- }}>
+ useEffect(()=>{
+  const area=host.current?.closest<HTMLElement>('.composer-stack')
+  if(!area)return
+  function over(e:DragEvent){
+   if(!e.dataTransfer?.types.includes('Files'))return
+   e.preventDefault()
+   e.dataTransfer.dropEffect=disabled||lock.current?'none':'copy'
+   setDragging(!disabled&&!lock.current)
+  }
+  function leave(e:DragEvent){
+   if(!(e.relatedTarget instanceof Node)||!area?.contains(e.relatedTarget))setDragging(false)
+  }
+  function drop(e:DragEvent){
+   setDragging(false)
+   if(!e.dataTransfer?.types.includes('Files'))return
+   e.preventDefault()
+   if(disabled||lock.current)return
+   const files=Array.from(e.dataTransfer.files)
+   if(files.length!==1){setError('请每次拖入一张图片');return}
+   if(selected.length>=4){setError('最多选择4张图片');return}
+   importFile(files[0])
+  }
+  area.addEventListener('dragover',over)
+  area.addEventListener('dragleave',leave)
+  area.addEventListener('drop',drop)
+  return()=>{
+   area.removeEventListener('dragover',over)
+   area.removeEventListener('dragleave',leave)
+   area.removeEventListener('drop',drop)
+  }
+ },[selected,disabled])
+ return <div ref={host} className="attachment-picker">
+ {dragging&&<div className="drop-hint">松开添加图片</div>}
  {selected.length>0&&<div className="attachment-list">{selected.map(a=><div key={a.asset_id}><AttachmentThumb asset={a}/><button disabled={disabled||busy} onClick={()=>onChange(selected.filter(b=>b.asset_id!==a.asset_id))}>移除附件</button></div>)}</div>}
- <button className="secondary" disabled={disabled||busy||selected.length>=4} onClick={load}>图片附件</button><span className="muted"> 可拖入此处或在消息输入框粘贴图片</span>
+ {busy&&<span role="status">正在处理图片…</span>}
  {open&&<div className="attachment-menu"><p>最多4张，PNG/JPEG/静态WebP；转换为本地PNG，移除附件不删除库图。</p><label>导入并选择图片<input type="file" accept={IMAGE_ACCEPT} aria-label="上传聊天图片" disabled={busy||disabled} onChange={e=>{importFile(e.target.files?.[0]);e.target.value=''}}/></label>
  {page?.items.map(a=><button key={a.id} disabled={disabled||busy||selected.length>=4||selected.some(b=>b.asset_id===a.id)} onClick={()=>{onChange([...selected,{asset_id:a.id,width:a.width,height:a.height,sha256:a.sha256}]);setOpen(false)}}>{a.generated?(a.generation_provider==='comfyui'?'ComfyUI生成图 · ':a.generation_provider==='openai_compatible'?'AI生成图 · ':'Mock生成图 · '):''}{a.width}×{a.height} · {a.id.slice(0,8)}</button>)}
  {page?.next_offset!=null&&<button disabled={disabled||busy} onClick={()=>void action(async signal=>{const p=await api<ImagePage>('/media/images?library_only=true&offset='+page.next_offset,{signal});if(!signal.aborted)setPage({...p,items:[...page.items,...p.items.filter(a=>!page.items.some(b=>b.id===a.id))]})})}>更多图片</button>}

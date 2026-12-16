@@ -1,13 +1,18 @@
 import {useEffect,useRef,useState} from 'react'
+import {Volume2,Headphones} from 'lucide-react'
 import {api,apiBlob,errorText} from '../api/client'
 
 type Grant={active:boolean;grant_id:string;continuous:boolean;seconds_left:number;remaining:number}
 type Preview={preview_id:string;roles:{name:string;provider:string;voice_id:string;rate:number}[];max_seconds:number;max_calls:number;per_run_limit:number}
 type Next={state:'idle'|'exhausted'|'ready';seq?:number;clip?:{id:string;character_id:string;message_id:string;provider:string;voice_id:string}}
 type Phase='idle'|'generating'|'playing'|'waiting'
-export function AutoSpeech({cid,group,disabled,blocked,wake,onRecord}:{cid:string;group:boolean;disabled:boolean;blocked:boolean;wake:string;onRecord:()=>void}){
+export function AutoSpeech({onActive,onAttention,cid,group,disabled,blocked,wake,onRecord}:{onActive:(v:boolean)=>void;onAttention:(v:string)=>void;cid:string;group:boolean;disabled:boolean;blocked:boolean;wake:string;onRecord:()=>void}){
   const [continuous,setContinuous]=useState(false),[grant,setGrant]=useState<Grant|null>(null)
   const [phase,setPhase]=useState<Phase>('idle'),[note,setNote]=useState(''),[error,setError]=useState(''),[starting,setStarting]=useState(false),[nextRecord,setNextRecord]=useState(false)
+  useEffect(()=>onActive(!!grant),[!!grant,onActive])
+  useEffect(()=>{
+    onAttention(error?'朗读异常':phase==='waiting'?'继续播放':grant?.continuous&&nextRecord&&phase==='idle'?'下一轮录音':'')
+  },[error,phase,grant?.continuous,nextRecord,onAttention])
   const g=useRef<Grant|null>(null),alive=useRef(true),epoch=useRef(0),startLock=useRef(false),pollLock=useRef(false),nextLock=useRef(false)
   const state=useRef<Phase>('idle'),audio=useRef<HTMLAudioElement>(null),url=useRef(''),nextAbort=useRef<AbortController|null>(null),startAbort=useRef<AbortController|null>(null)
   const blockedRef=useRef(blocked),disabledRef=useRef(disabled),workPending=useRef(false),lastWake=useRef(wake),lastBeat=useRef(0)
@@ -118,7 +123,7 @@ export function AutoSpeech({cid,group,disabled,blocked,wake,onRecord}:{cid:strin
     catch(e){if(g.current?.grant_id===id){changePhase('waiting');setNote('播放未启动，请使用播放器的播放按钮。')}}
   }
   return <div className="auto-speech" aria-label="会话语音模式">
-    {!grant?<><label><input type="checkbox" aria-label="连续语音模式" checked={continuous&&!group} disabled={group||starting||disabled} onChange={e=>setContinuous(e.target.checked)}/>连续模式（手动录音）</label><button className="secondary" disabled={starting||disabled||blocked} onClick={()=>void start()}>{starting?'授权中…':'启用自动朗读'}</button></>:<>
+    {!grant?<>{!group&&<label><Headphones size={18}/><input type="checkbox" aria-label="连续语音模式" checked={continuous&&!group} disabled={group||starting||disabled} onChange={e=>setContinuous(e.target.checked)}/>连续模式（手动录音）</label>}<button className="secondary" disabled={starting||disabled||blocked} onClick={()=>void start()}><Volume2 size={18}/>{starting?'授权中…':'启用自动朗读'}</button></>:<>
       <span role="status">自动朗读已启用 · 剩余 {grant.remaining} 次 / {Math.ceil(grant.seconds_left/60)} 分钟</span><button className="secondary" onClick={()=>stop('已停止自动朗读')}>停止朗读</button>
       {phase==='generating'&&<span>正在准备语音…</span>}
       {phase==='waiting'&&<button onClick={()=>void resume()}>继续播放</button>}

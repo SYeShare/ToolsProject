@@ -316,3 +316,26 @@ nav {display:flex;flex-direction:column;gap:2px;overflow:auto;min-height:0;scrol
 .query-spin{animation:query-spin .9s linear infinite}
 @keyframes query-spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.query-spin{animation:none}}
+
+.composer-stack{container-type:inline-size;position:relative;flex:none;min-width:0}
+.composer-stack .attachment-picker:empty{display:none}
+.composer-stack .attachment-picker{max-height:35vh;overflow:auto}
+.drop-hint{position:absolute;inset:0 9px 8px;display:grid;place-items:center;border:2px dashed #7455d8;background:#f5f1ffef;color:#51449a;border-radius:14px;pointer-events:none;z-index:6}
+.more-panel{position:absolute;bottom:calc(100% + 6px);left:10px;width:min(280px,calc(100% - 20px));max-height:min(48vh,360px);overflow:auto;padding:7px;background:white;border:1px solid var(--border);border-radius:15px;box-shadow:0 8px 28px #33206b24;z-index:5}
+.more-panel .auto-speech{display:grid;gap:4px;padding:4px 0 0;border:0}
+.more-panel button,.more-panel label{display:flex;align-items:center;justify-content:flex-start;gap:10px;width:100%;padding:10px;font-size:13px;border:0;background:transparent;color:#443c68;border-radius:9px;cursor:pointer}
+.more-panel button:hover,.more-panel label:hover{background:#f3f0ff}
+.more-panel label input{order:1;margin-left:auto;accent-color:#6246cd}
+.more-panel [role=status],.more-panel .muted{padding:5px 10px}
+.composer-stack .composer{align-items:center;flex-wrap:nowrap}
+.composer-stack textarea{resize:none;min-height:43px;flex:1 1 0;overflow-y:auto}
+.composer .more-toggle[aria-expanded=true],.composer .reading-status{background:#6246cd;color:white}
+.composer .reading-status{width:auto;min-width:36px;padding:8px;gap:4px}
+.reading-status span:after{content:attr(data-hint);font-size:11px;white-space:nowrap}
+@container (max-width:520px){
+ .composer-stack .composer{gap:4px;padding:5px;margin:0 4px 5px}
+ .composer-stack .composer :is(.icon-button,.secondary.info-button,.secondary.voice-button){width:29px;min-width:29px;height:32px;padding:3px}
+ .composer-stack .composer :is(.primary,.secondary){padding:5px 7px;font-size:12px}
+ .composer-stack .composer :is(.primary,.secondary:not(.info-button,.voice-button)) svg,.reading-status span{display:none}
+ .composer-stack textarea{padding:9px 6px}
+}

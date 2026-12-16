@@ -86,6 +86,32 @@ export function Local({onMode}:{onMode:(m:'demo'|'local')=>void}){
   function navigate(id:string){if(lockNav||id===page)return;setRun(null);setPage(id)}
   async function save(draft:CharacterDraft,existing:Character|null){
     const result=await api<Character>(existing?'/characters/'+existing.id:'/characters',{method:existing?'PATCH':'POST',body:existing?{expected_revision:existing.revision,changed_fields:draft}:draft})
+    if(existing&&existing.model_profile_id!==result.model_profile_id&&
+      existing.name===result.name&&existing.persona===result.persona&&existing.style===result.style&&
+      existing.background===result.background&&existing.boundaries===result.boundaries&&!!existing.enabled===!!result.enabled){
+      const before=models.find(m=>m.id===existing.model_profile_id)
+      const after=models.find(m=>m.id===result.model_profile_id)
+      if(before?.enabled&&after?.enabled&&before.provider===after.provider&&before.base_url===after.base_url){
+        for(const c of conversations.filter(c=>c.member_ids.includes(result.id))){
+          try{
+            const key='cyberlife.text.v1.'+c.id
+            const value=localStorage.getItem(key)
+            if(!value)continue
+            const split=value.indexOf('|')
+            const scope=JSON.parse(value.slice(0,split))
+            const member=scope[2].find(([id]:[string])=>id===result.id)
+            if(member?.[1]!==existing.revision||scope[1]!== (c.revision??null))continue
+            if(c.kind==='private'||scope[3]===before.id){
+              if(scope[3]!==before.id||scope[4]!==before.revision)continue
+              scope[3]=after.id
+              scope[4]=after.revision
+            }
+            member[1]=result.revision
+            localStorage.setItem(key,JSON.stringify(scope)+value.slice(split))
+          }catch{ /* Unavailable or obsolete local grant: confirm on next send. */ }
+        }
+      }
+    }
     setRoles(old=>existing?old.map(r=>r.id===result.id?result:r):[...old,result])
   }
   async function archive(role:Character){

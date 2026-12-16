@@ -651,6 +651,7 @@ class ModelPatch(StrictModel):
 
 
 class AutoInfoPolicy(StrictModel):
+    public_search: bool = False
     mode: Literal["off","confirm","auto"]
     expected_revision: int=Field(ge=0,strict=True)
     confirm: Literal[True]
@@ -1257,7 +1258,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
             merged=CharacterDraft.model_validate({**{k:old[k] for k in allowed},**body.changed_fields}).model_dump()
         except ValueError:
             raise Problem("INVALID_ARGUMENT","角色字段无效")
-        return svc.update_character(str(cid),body.expected_revision,merged)
+        return svc.update_character(str(cid),body.expected_revision,merged,auto_info(svc))
 
     @app.get(prefix+"/characters/{cid}/persona-history")
     async def persona_history(cid:UUID,svc:Auth):
@@ -1294,7 +1295,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.patch(prefix+"/conversations/{cid}/info-policy")
     async def set_info_policy(cid:UUID,body:AutoInfoPolicy,svc:Auth):
-        return auto_info(svc).save(str(cid),body.mode,body.expected_revision)
+        return auto_info(svc).save(str(cid),body.mode,body.expected_revision,body.public_search)
 
     @app.post(prefix+"/conversations/{cid}/info-preview")
     async def info_preview(cid:UUID,body:AutoInfoPlan,svc:Auth):

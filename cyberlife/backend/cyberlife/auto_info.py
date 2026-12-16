@@ -34,8 +34,10 @@ def intent(text):
     # Never infer a query from personal conversational context.
     if not 2<=len(v)<=200 or re.search(r"[\r\n\x00-\x1f]|https?://|[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}|\b(?:\d{7,}|sk-|Bearer\s)|(?:密码|密钥|账号|身份证|住址|我的|我家|我公司|我们公司|附近|定位|聊天记录|内部|私有|保密)",v,re.I):
         return None
+    if re.search(r"我|你|心情|开心|累了|好累|在干嘛|吃饭|过得|睡得",v) and not re.search(r"搜索|查一下|查询|帮我查|帮我找|新闻|价格|天气|官网|文档|推荐",v):
+        return None
     cues=r"最新|近期|最近|实时|当前|现在|今天|今年|本周|本月|新闻|发布|更新|价格|报价|行情|官网|文档|资料|教程|版本|政策|开源|推荐|查一下|查询|帮我查|帮我找|查找|搜索|联网|\blatest\b|\bcurrent\b|\bnews\b|\bsearch\b|\bfind\b|\bdocs\b"
-    public_cue=r"新闻|发布|更新|价格|报价|行情|官网|文档|资料|教程|版本|政策|开源|推荐|比赛|赛事|汇率|股价|电影|产品|上市|历史|百科|是什么|有哪些|怎么样|如何|多少|是否|几点|什么时候|为什么|[？?]|\blatest\b|\bnews\b|\bdocs\b"
+    public_cue=r"天气|新闻|发布|更新|价格|报价|行情|官网|文档|资料|教程|版本|政策|开源|推荐|比赛|赛事|汇率|股价|电影|产品|上市|历史|百科|赛事|气温|指数|票价|油价|金价|比分|票房|放假|节假日|\blatest\b|\bnews\b|\bdocs\b"
     lookup=r"^(?:请问|请|帮我|麻烦你)?(?:联网搜索|网页搜索|搜索|查一下|查询|查找|找一下|找|查查)|帮我查|帮我找|\bsearch\b|\bfind\b"
     if (forecast and "天气" in v) or re.search(lookup,v,re.I) or (re.search(cues,v,re.I) and re.search(public_cue,value,re.I)):
         q=re.sub(r"^(?:请问|请|帮我|麻烦你)?(?:联网搜索|网页搜索|搜索|查一下|查询|查找|找一下|找)\s*[：:]?\s*","",v).strip()
@@ -59,17 +61,19 @@ class AutoInfo:
             return {"mode":"off","revision":0,"valid":False,"expires_at":None}
         valid=False
         if row["mode"]=="auto" and row["expires_at"] and row["expires_at"]>now():
-            try:valid=row["guard"]==self.guard(cid)
+            try:
+                guard=self.guard(cid)
+                valid=row["guard"] in (guard,"public:"+guard)
             except Problem:pass
-        return {"mode":row["mode"],"revision":row["revision"],"valid":valid,"expires_at":row["expires_at"]}
+        return {"public_search":valid and row["guard"].startswith("public:"),"mode":row["mode"],"revision":row["revision"],"valid":valid,"expires_at":row["expires_at"]}
 
-    def save(self,cid,mode,revision):
+    def save(self,cid,mode,revision,public_search=False):
         if cid in self.pending:
             raise Problem("RUN_BUSY","查询正在执行",409)
         with self.db.tx():
             if self.policy(cid)["revision"]!=revision:
                 raise Problem("REVISION_CONFLICT","联网授权已变化",409)
-            guard=self.guard(cid) if mode=="auto" else None
+            guard=(("public:" if public_search else "")+self.guard(cid)) if mode=="auto" else None
             expires=(datetime.now(timezone.utc)+timedelta(days=7)).isoformat() if guard else None
             self.db.execute("INSERT INTO info_policies VALUES(?,?,?,?,?) ON CONFLICT(conversation_id) DO UPDATE SET mode=excluded.mode,revision=excluded.revision,guard=excluded.guard,expires_at=excluded.expires_at",(cid,mode,revision+1,guard,expires))
         return self.policy(cid)
@@ -95,7 +99,7 @@ class AutoInfo:
     async def execute(self,cid,text,token,confirmed,expected_provider="brave"):
         record=self.previews.pop(token,None)
         policy=self.policy(cid)
-        if not record or record[0]<monotonic() or record[1:5]!=(cid,policy["revision"],self.guard(cid),text) or policy["mode"]=="off" or (policy["mode"]=="auto" and not policy["valid"]) or ((policy["mode"]=="confirm" or record[5].get("natural")) and not confirmed):
+        if not record or record[0]<monotonic() or record[1:5]!=(cid,policy["revision"],self.guard(cid),text) or policy["mode"]=="off" or (policy["mode"]=="auto" and not policy["valid"]) or ((policy["mode"]=="confirm" or (record[5].get("natural") and not policy.get("public_search"))) and not confirmed):
             raise Problem("APPROVAL_REQUIRED","需要确认准确查询范围",403)
         if cid in self.pending:
             raise Problem("RUN_BUSY","已有查询",409)
@@ -123,7 +127,7 @@ class AutoInfo:
                 revalidate()
                 place=exact[0]
                 result=await self.tools.weather(place["latitude"],place["longitude"])
-                content=place["label"]+" · "+result["text"]+"\n获取时间 UTC："+result["retrieved_at"]+("（缓存）" if result.get("cached") else "")
+                content=place["label"]+" · "+result["text"]+"\n获取时间 UTC："+result["retrieved_at"]+("（缓存）" if result.get("cached") else "")+"\nhttps://open-meteo.com/"
             else:
                 result=await self.tools.search(query)
                 content="网页摘要（未核实全文） · "+result["retrieved_at"]+"\n"+"\n".join(x["title"]+"\n"+x["description"]+"\n"+x["url"] for x in result["items"])

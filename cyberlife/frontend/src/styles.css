@@ -298,3 +298,11 @@ nav {display:flex;flex-direction:column;gap:2px;overflow:auto;min-height:0;scrol
 .model-editor>* {flex-shrink:0}
 .model-save {position:sticky;bottom:-22px;background:#fdfcff;padding:12px 0;border-top:1px solid var(--border)}
 .settings-grid .model-save .modal-actions {justify-content:flex-end}
+
+.network-settings summary{cursor:pointer;font-size:12px;color:inherit}
+.network-settings[open]{display:grid;gap:6px}
+.composer .secondary:is(.info-button,.voice-button){display:inline-flex;align-items:center;justify-content:center;padding:0;width:36px;height:36px;min-width:36px;border-radius:11px;color:#626579}
+.composer .info-button[aria-pressed=true]{background:#6246cd;color:white;border-color:#6246cd}
+.query-spin{animation:query-spin .9s linear infinite}
+@keyframes query-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.query-spin{animation:none}}

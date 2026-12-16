@@ -518,3 +518,8 @@ v0.9.0-rc.1 / P9-release-candidate，schema46，dist-v46-personal-rc1；后端�
 2026-12-16　官网 DNS 本机复核通过网关地址准备，保留 Host 和 TLS 域名，未读取真实密钥或请求供应商。test_provider_compatibility 和 test_gateway 共 31 passed，既有 Starlette 警告。开发环境 TypeScript/Vite 6.3.6 构建、263 项清单结构及 Edge --local 423 行 PASS，测试按钮请求使用前端夹具，临时浏览器配置目录清理不完整。未实测付费聊天。
 
 2026-12-16 普通文字授权。test_group_gateway、test_memory_policy、test_gateway 共 22 passed，既有 Starlette 警告。开发环境 TypeScript 和 Vite 6.3.6 构建通过。Edge --local 425 行 PASS，浏览器临时目录清理不完整；外部消息提交由测试夹具拦截，核对私聊和群聊首次确认、连续发送、撤销。清单 263 项结构通过。未使用真实模型，未跑全量后端。
+
+
+## 2026-12-16 模型绑定及联网开关
+
+前端 npm run build 通过。test_auto_info、test_memory_policy、test_group_gateway、test_info_network 共 20 项通过。隔离 Edge smoke-ui.mjs --local 全流程通过，覆盖地球开关、手动查询、私聊语音、文字授权及撤销。模型切换由后端模拟接口验证。未进行真实调用或人工验收。

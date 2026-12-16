@@ -120,3 +120,39 @@ def test_general_search_natural_confirmation_and_scope(tmp_path,monkeypatch):
         assert "公开摘要" in r.json()["text"] and len(calls)==1
         assert "PRIVATE_PERSONA" not in str(calls[0].url)
         assert c.post(path+"/info-preview",json={"text":"最近好累"}).json()["plan"] is None
+
+def test_binding_and_public_lookup(tmp_path,monkeypatch):
+    from test_gateway import draft
+    from test_memory_policy import grant
+    monkeypatch.setenv("CYBERLIFE_SEARCH_BRAVE_KEY","fixture")
+    calls=[]
+    def handler(req):
+        calls.append(req.url.host)
+        return httpx.Response(200,json={"web":{"results":[{"title":"新闻","description":"摘要","url":"https://example.com"}]}})
+    with client(tmp_path,handler) as c:
+        model,cid=configure(c)
+        path="/api/v1/conversations/"+cid
+        role="/api/v1/characters/"+c.get(path).json()["member_ids"][0]
+        grant(c,cid)
+        network=c.patch(path+"/info-policy",json={"mode":"auto","expected_revision":0,"confirm":True,"public_search":True}).json()
+        assert network["valid"] and network["public_search"]
+        for text in ("你今天心情怎么样？","最近过得如何？","今天好吗？","我最近失眠怎么办？","晚安"):
+            assert c.post(path+"/info-preview",json={"text":text}).json()["plan"] is None
+        assert not calls
+        cfg=draft(label="模型二",model_name="second")
+        mid=c.post("/api/v1/models",json=cfg).json()["id"]
+        assert c.patch("/api/v1/models/"+mid,json={"expected_revision":1,"config":{**cfg,"enabled":True}}).status_code==200
+        def switch(revision,target):
+            r=c.patch(role,json={"expected_revision":revision,"changed_fields":{"model_profile_id":target}})
+            assert r.status_code==200,r.text
+        switch(1,mid)
+        assert c.get(path+"/memory-policy").json()["valid"]
+        assert c.get(path+"/info-policy").json()==network
+        body={"text":"最近有什么科技新闻？"}
+        plan=c.post(path+"/info-preview",json=body).json()
+        result=c.post(path+"/info-execute",json={**body,"approval_token":plan["approval_token"]})
+        assert result.status_code==200 and "https://example.com" in result.json()["text"]
+        assert calls==["api.search.brave.com"]
+        switch(2,"mock-default")
+        for name in ("memory","info"):
+            assert not c.get(path+"/"+name+"-policy").json()["valid"]

@@ -324,18 +324,38 @@ class ChatService:
             (cid,OWNER,draft["name"],draft["persona"],draft["style"],draft["background"],draft["boundaries"],draft["model_profile_id"],int(draft["enabled"]),None,1,stamp,stamp))
         return self.character(cid)
 
-    def update_character(self,cid,revision,fields):
+    def update_character(self,cid,revision,fields,info=None):
         with self.db.tx():
             old = self.character(cid)
             if old["archived_at"] or old["revision"] != revision:
                 raise Problem("REVISION_CONFLICT","角色已修改或归档",409)
             merged = {**old,**fields}
-            self.model(merged["model_profile_id"])
+            target=self.model(merged["model_profile_id"])
+            carry=[]
+            if target["enabled"] and {k for k in fields if old[k]!=merged[k]}=={"model_profile_id"}:
+                previous=self.model(old["model_profile_id"])
+                if all(previous[k]==target[k] for k in ("provider","base_url")):
+                    for member in self.db.all("SELECT conversation_id FROM members WHERE character_id=? AND left_at IS NULL",(cid,)):
+                        conv=member["conversation_id"]
+                        try:
+                            memory=self.memory_policy(conv)["valid"]
+                            network=info.policy(conv) if info else {}
+                        except Problem:
+                            continue
+                        if memory or network.get("valid"):
+                            carry.append((conv,memory,network))
             if sum(len(merged[k]) for k in ("persona","style","background","boundaries"))>12000:
                 raise Problem("INVALID_ARGUMENT","角色配置无效")
             self.personas.record(cid,old,merged,"手工编辑角色设定","manual")
             self.db.execute("UPDATE characters SET name=?,persona=?,style=?,background=?,boundaries=?,model_profile_id=?,enabled=?,revision=revision+1,updated_at=? WHERE id=?",
                 tuple(merged[k] for k in ("name","persona","style","background","boundaries","model_profile_id","enabled"))+(now(),cid))
+            # Retain only active grants. Pending requests still bind to exact revisions.
+            for conv,memory,network in carry:
+                if memory:
+                    self.db.execute("UPDATE conversation_memory_policies SET grant_json=? WHERE conversation_id=?",(encode(self.policy_guard(conv)),conv))
+                if network.get("valid"):
+                    prefix="public:" if network.get("public_search") else ""
+                    self.db.execute("UPDATE info_policies SET guard=? WHERE conversation_id=?",(prefix+info.guard(conv),conv))
         return self.character(cid)
 
     def archive_character(self,cid,revision):
@@ -954,7 +974,9 @@ class ChatService:
                 "model_name":s["model"]["model_name"],"base_url":s["model"]["base_url"],
                 "model_revision":s["model"]["revision"],"history_from_seq":s["history_from_seq"],
                 "max_output_tokens":min(s["model"]["max_output_tokens"],self.settings.max_output_tokens)} for s in plan]
-        text_scope=hashlib.sha256(encode([cid,guard,turns]).encode()).hexdigest()
+        # Reuse browser consent for the same recipients, history and output limits.
+        recipients=[{k:v for k,v in turn.items() if k not in ("model_id","model_revision","model_label","model_name")} for turn in turns]
+        text_scope=hashlib.sha256(encode([cid,guard["revision"],recipients]).encode()).hexdigest()
         for turn,(text,context) in zip(turns,contexts):
             turn["context_text"]=text
             turn["memory_count"]=len(context["memories"]) if context else 0

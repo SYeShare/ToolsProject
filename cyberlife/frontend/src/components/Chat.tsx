@@ -1,3 +1,4 @@
+import type {TurnMetrics} from '../types'
 import {useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {Plus,ImagePlus,Volume2,Globe,Mic,LoaderCircle,AtSign,Send,Square,Users,RefreshCw,Download,ArrowDown,ChevronUp} from 'lucide-react'
 import {Avatar,Empty} from './Shell'
@@ -11,6 +12,22 @@ import type {Character,Conversation,Message,Run,MemoryPolicy,MemoryMode} from '.
 import {active} from '../types'
 import type {InfoPolicy,InfoAudit} from '../pages/LocalChat'
 
+const lookupErrors:Record<string,string>={
+  INFO_NO_RESULTS:'未找到匹配的资料',INFO_CITY_NOT_FOUND:'未找到城市，请确认名称',
+  INFO_LOCATION_AMBIGUOUS:'城市未唯一匹配，请明确城市名称',INFO_DNS_ERROR:'域名解析失败',
+  INFO_PROXY_REQUIRED:'未找到可用代理',INFO_PROXY_ERROR:'代理连接失败',INFO_TLS_ERROR:'安全连接失败',
+  INFO_NETWORK_ERROR:'网络连接失败',NETWORK_TIMEOUT:'查询超时',SEARCH_KEY_REQUIRED:'未配置搜索密钥',
+  INFO_PROVIDER_ERROR:'服务异常或返回无效数据',BUDGET_EXCEEDED:'查询次数已用完或未启用',
+  APPROVAL_REQUIRED:'授权已变化，请重新开启地球开关',TOKEN_LIMIT:'剩余 Token 不足以加入资料',
+  CONTEXT_LIMIT:'本轮上下文没有足够空间',ENDPOINT_BLOCKED:'服务地址不可用'
+}
+function LookupResult({item}:{item:NonNullable<TurnMetrics['lookup']>}){
+  const label=item.kind==='weather'?'天气':'网页搜索'
+  return <div className={'lookup-result '+item.status}>
+    {item.status==='declined'?'角色选择直接回复，未搜索':item.status==='skipped'?'未联网':label+(item.status==='completed'?'查询成功':'查询失败')}
+    {item.source&&' · '+item.source}{item.code&&' · '+(lookupErrors[item.code]??'未获取到实时资料')}
+  </div>
+}
 type Props={querying?:boolean;onRevokeText?:()=>void;attachments?:Attachment[];onAttachments?:(v:Attachment[])=>void;toolPhase?:string;conversation:Conversation;roles:Character[];messages:Message[];run:Run|null;draft:string;onDraft:(text:string)=>void;onSend:()=>void;onStop:()=>void;busy:boolean;disabled?:boolean;pending?:boolean;partial:string;speaker?:Character;demo?:boolean;error?:string;onRetry?:()=>void;failedImage?:boolean;onReconnect?:()=>void;onExport?:()=>void;onOlder?:()=>void;hasOlder?:boolean;onMention?:(id:string)=>void;mention?:string;maxTurns?:number;onTurns?:(n:number)=>void;external?:boolean;onManageMembers?:()=>void;onExchange?:()=>void;memoryPolicy?:MemoryPolicy;onMemoryPolicy?:(v:MemoryMode)=>void;infoPolicy?:InfoPolicy;infoAudit?:InfoAudit[];onInfoPolicy?:(v:MemoryMode)=>void}
 const time=(date:string)=>new Date(date).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false})
 export function Chat(p:Props){
@@ -98,7 +115,7 @@ export function Chat(p:Props){
       {!p.messages.length&&!running&&<Empty title="开始新的对话" description="输入一条消息，与当前角色开始交流。"/>}
       {p.messages.map(m=><div className={'message '+(m.sender_kind==='user'?'user-message':'ai-message')} key={m.id}>
         <Avatar role={p.roles.find(r=>r.id===m.character_id)} name={m.display_name_snapshot} historical snapshotId={m.avatar_asset_id}/>
-        <div className="message-body"><div className="message-meta"><strong>{m.display_name_snapshot}</strong>{m.sender_kind==='system'&&<span className="ai-badge">主动任务</span>}{m.sender_kind==='character'&&<span className="ai-badge">{!p.demo&&!m.run_id?"定时":"AI"}</span>}{m.model_source&&<span className="model-source" title={(m.model_source.model_name||m.model_source.model_label)+" · "+(m.model_source.base_url||"本地 Mock")}>{m.model_source.provider==="mock"?"Mock":m.model_source.model_label}</span>}<time>{time(m.created_at)}</time></div>{(()=>{
+        <div className="message-body"><div className="message-meta"><strong>{m.display_name_snapshot}</strong>{m.sender_kind==='system'&&<span className="ai-badge">主动任务</span>}{m.sender_kind==='character'&&<span className="ai-badge">{!p.demo&&!m.run_id?"定时":"AI"}</span>}{m.model_source&&<span className="model-source" title={(m.model_source.model_name||m.model_source.model_label)+" · "+(m.model_source.base_url||"本地 Mock")}>{m.model_source.provider==="mock"?"Mock":m.model_source.model_label}</span>}<time>{time(m.created_at)}</time></div>{m.model_source?.lookup&&<LookupResult item={m.model_source.lookup}/>}{(()=>{
           const chunks=pace.enabled&&m.sender_kind==='character'&&m.run_id&&!m.model_source?.tool_summary?parts(m.content):[m.content]
           const visible=pace.latestId===m.id?pace.shown:3
           return chunks.slice(0,visible).map((text,i)=><div className="bubble" key={i}>
@@ -108,8 +125,8 @@ export function Chat(p:Props){
         })()}</div>
       </div>)}
       {running&&(p.run?.status==='queued'||p.run?.completed_turns===undefined||p.run.current_turn>p.run.completed_turns)&&<div className="message ai-message"><Avatar role={p.speaker??members[0]}/><div className="message-body"><div className="message-meta"><strong>{p.speaker?.name??members[0]?.name??'角色'}</strong><span className="ai-badge">AI</span></div>{p.partial?(pace.enabled?parts(p.partial):[p.partial]).slice(0,pace.shown).map((text,i)=><div className="bubble typing" key={i}>{text}</div>):<div className="bubble typing"><><span className="typing-dots"><i/><i/><i/></span>{p.run?.status==='queued'?'等待运行…':p.toolPhase||'正在输入…'}</></div>}</div></div>}
-      {p.run&&!running&&!pace.waiting&&<div className="run-note">{p.run.status==='completed'?'本轮交流结束':p.run.status==='cancelled'?'已停止 · 未完成回复不会保存':p.run.status==='interrupted'?'运行已中断':'运行失败'}{p.run.error_code&&p.run.status!=='cancelled'?' · '+p.run.error_code:''}{p.run.status==='completed'&&p.run.context_memory_count!==undefined?' · 已发送记忆 '+p.run.context_memory_count+' 条'+(p.run.context_relation_included?'、关系设定':''):''}{p.run.status==='completed'&&p.run.group_memory_deliveries!==undefined?' · 记忆发送合计 '+p.run.group_memory_deliveries+' 条次':''}{p.failedImage&&' · 请重新选择图片并确认发送'}</div>}
-      {!!p.infoAudit?.length&&<details className="used-context info-audit"><summary>联网调用记录（最近 {p.infoAudit.length} 条）</summary>{p.infoAudit.map(a=><p key={a.id}>{a.kind==="weather"?"天气":"搜索"} · {a.query} · {a.source} · {a.status==="completed"?"成功":a.error_code||a.status} · {a.elapsed_ms===null?"—":(a.elapsed_ms/1000).toFixed(2)+"s"} · {new Date(a.created_at).toLocaleString()}</p>)}</details>}
+      {p.run&&!running&&!pace.waiting&&<div className="run-note">{p.run.status==='completed'?'本轮交流结束':p.run.status==='cancelled'?'已停止 · 未完成回复不会保存':p.run.status==='interrupted'?'运行已中断':'运行失败'}{p.run.error_code&&p.run.status!=='cancelled'?' · '+(p.run.error_code==='BUDGET_EXCEEDED'?'本轮预算不足，请到系统设置检查 Token 预算和查询额度':p.run.error_code):''}{p.run.status==='completed'&&p.run.context_memory_count!==undefined?' · 已发送记忆 '+p.run.context_memory_count+' 条'+(p.run.context_relation_included?'、关系设定':''):''}{p.run.status==='completed'&&p.run.group_memory_deliveries!==undefined?' · 记忆发送合计 '+p.run.group_memory_deliveries+' 条次':''}{p.failedImage&&' · 请重新选择图片并确认发送'}</div>}
+      {!!p.infoAudit?.length&&<details className="used-context info-audit"><summary>联网调用记录（最近 {p.infoAudit.length} 条）</summary>{p.infoAudit.map(a=><p key={a.id}>{a.kind==="weather"?"天气":"搜索"} · {a.query} · {a.source} · {a.status==="completed"?"成功":(a.error_code&&lookupErrors[a.error_code])||a.error_code||a.status} · {a.elapsed_ms===null?"—":(a.elapsed_ms/1000).toFixed(2)+"s"} · {new Date(a.created_at).toLocaleString()}</p>)}</details>}
       {!running&&!!p.run?.used_contexts?.length&&<details className="used-context"><summary>查看本次使用记忆与关系</summary>{p.run.used_contexts.map(x=><section key={x.turn_index}><strong>第{x.turn_index}轮 · {x.character_name}</strong><pre className="context-preview">{[x.text,x.local_memories.join('\n')].filter(Boolean).join('\n\n')||'无额外资料'}</pre></section>)}<p className="muted">已完成轮次的实际资料快照（含虚构状态，如有）；删除原记忆不会删除历史快照。</p></details>}
     </div>
     {newBelow&&<button className="jump" onClick={()=>{follow.current=true;const el=viewport.current;if(el)el.scrollTop=el.scrollHeight;setNewBelow(false)}}><ArrowDown size={14}/>最新消息</button>}

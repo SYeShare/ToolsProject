@@ -319,3 +319,7 @@ POST /conversations/{cid}/tool-preview 接收 mode 和 text，返回 chat 或实
 ## 2026-12-16 · 1.0.0-rc.5 角色按需联网
 
 聊天只保留地球开关，按会话授权 7 天，关闭后停止新查询。普通文字消息沿用角色设定、历史与已授权记忆。天气和明确搜索优先直接查询，闲聊不外查。对本地识别的部分开放问题，官方 DeepSeek Flash 可选择直接回答或调用一次搜索，再结合资料回复。其他模型按本地意图判断。仅当前消息中的公开问题或城市可提交查询，模型不能指定外发文本。查询失败时提示角色说明无法核实。图片不参与联网。保留现有供应商、授权范围和预算保护。 消息提交可携带 lookup_revision，绑定会话联网授权版本。原始消息用于上下文审核和召回，摘要仅加入当轮模型请求。
+
+## 2026-12-16 · 1.0.0-rc.6 预算与联网状态
+
+GET /usage 增加 token_budget_enabled 和 token_budget_revision。PATCH /token-budget 接收 expected_revision、enabled 和 1 至 10 亿整数 daily_limit、monthly_limit，冲突返回 409，成功返回新用量快照。会话模型来源和轮次指标可含 lookup，status 为 completed、failed、skipped 或 declined，可带 kind、source、code。使用现有轮次快照，无数据库迁移。

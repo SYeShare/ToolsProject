@@ -130,7 +130,7 @@ export function LocalChat({input,onDraft,conversation,role,roles,model,groupRead
           const key=id+':'+turn
           if(event.name==='tool.progress'){
             const searching=event.phase==='searching'
-            setToolPhase(searching?'正在获取联网资料…':'正在组织回复…')
+            setToolPhase(searching?'正在获取联网资料…':event.phase==='failed'?'查询未完成，正在回复…':'已获取资料，正在回复…')
             if(!searching)void api<{items:InfoAudit[]}>(root+'/info-audit',{signal:c.signal})
               .then(a=>{if(valid())setInfoAudit(a.items)}).catch(()=>{})
           }

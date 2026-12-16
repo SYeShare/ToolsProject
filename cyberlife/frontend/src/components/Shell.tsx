@@ -53,14 +53,14 @@ function City(){
 type Props={mode:'demo'|'local';onMode:(m:'demo'|'local')=>void;connected:boolean;usage:Usage|null;paused?:boolean;onPause?:()=>void;conversations:Conversation[];roles:Character[];selected:string;page:string;onSelect:(id:string)=>void;onPage:(id:string)=>void;onNew:()=>void;children:ReactNode;details?:ReactNode;modelLabel?:string}
 export function Shell(p:Props){
   const today=p.usage?.global_daily_reserved??p.usage?.daily_reserved??0
-  const rate=p.usage?percentage(today,p.usage.daily_limit):0
+  const rate=p.usage&&p.usage.token_budget_enabled!==false?percentage(today,p.usage.daily_limit):0
   return <div className="app">
     <header className="topbar">
       <div className="brand"><span className="brand-mark"><i/><i/><i/></span><strong>CyberLife <span>赛博生活</span></strong></div>
       <div className="top-controls">
         <button className={'mode-switch '+(p.mode==='local'?'is-local':'')} onClick={()=>p.onMode(p.mode==='demo'?'local':'demo')} title="切换独立工作模式"><Power size={15}/>{p.mode==='demo'?'演示模式':'本地私聊'}<ChevronDown size={13}/></button>
         <span className="top-chip model-chip"><Box size={17}/>模型：{p.modelLabel??'Mock'}</span>
-        <div className="top-chip budget-chip"><Database size={17}/><div><span>{p.mode==='demo'?'演示预算':'今日占用 / 预算'}：{p.usage?number(today)+' / '+number(p.usage.daily_limit):'—'}{p.usage?'（'+rate+'%）':''}</span><div className="progress"><i style={{width:rate+'%'}}/></div></div></div>
+        <div className="top-chip budget-chip"><Database size={17}/><div><span>{p.mode==='demo'?'演示预算':'今日占用 / 预算'}：{p.usage?number(today)+' / '+(p.usage.token_budget_enabled===false?'不限':number(p.usage.daily_limit)):'—'}{p.usage&&p.usage.token_budget_enabled!==false?'（'+rate+'%）':''}</span><div className="progress"><i style={{width:rate+'%'}}/></div></div></div>
         <button className="pause-button" role="switch" aria-checked={!!p.paused} disabled={!p.onPause} onClick={p.onPause} title={p.onPause?(p.mode==='demo'?'仅暂停演示':'暂停新任务并停止主动运行，普通聊天继续'):'暂停暂不可用'}>全局暂停 <span className={'switch '+(p.paused?'on':'')}/></button>
         <button className="top-chip" onClick={()=>p.onPage('settings')}><Settings size={17}/>设置</button>
       </div>

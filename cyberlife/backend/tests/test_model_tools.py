@@ -230,3 +230,72 @@ def test_lookup_memory_and_failure(tmp_path,monkeypatch,available):
         result,_=run(c,cid,body)
         assert result["status"]=="completed" and result["context_memory_count"]==1,result
         assert len(calls)==2
+
+
+def test_budget_switch_persistence_and_conflict(tmp_path,monkeypatch):
+    monkeypatch.setenv("CYBERLIFE_API_KEY_TEST","mock-model")
+    def handler(req):
+        return stream(chunk({"content":"Answer"}),chunk({},"stop"),usage(35,7))
+    path="/api/v1/token-budget"
+    limits=dict(enabled=True,daily_limit=10,monthly_limit=200,expected_revision=0)
+    with client(tmp_path,handler) as c:
+        model,cid=setup(c)
+        assert c.patch(path,json={**limits,"daily_limit":0}).status_code in (400,422)
+        assert c.patch(path,json=limits).json()["daily_limit"]==10
+        assert c.patch(path,json=limits).status_code==409
+        def send():
+            return run(c,cid,payload(c,model,tool_mode="off",tool_confirm=False))[0]
+        assert send()["error_code"]=="BUDGET_EXCEEDED"
+        assert c.patch(path,json={**limits,"enabled":False,"expected_revision":1}).status_code==200
+        assert send()["status"]=="completed"
+    with client(tmp_path,handler) as c:
+        auth(c)
+        current=c.get("/api/v1/usage").json()
+        assert current["token_budget_enabled"] is False and current["daily_limit"]==10
+        assert current["global_daily_reserved"]>0
+        assert c.patch(path,json={**limits,"expected_revision":2}).json()["token_budget_enabled"]
+
+
+@pytest.mark.parametrize("scenario",["success","ambiguous","skipped","trim","unknown","quota"])
+def test_shanghai_lookup_result(tmp_path,monkeypatch,scenario):
+    from test_info_network import weather_response
+    monkeypatch.setenv("CYBERLIFE_API_KEY_TEST","mock-model")
+    calls=[]
+    def handler(req):
+        calls.append(req.url.host)
+        if req.url.host=="geocoding-api.open-meteo.com":
+            assert req.url.params["name"]=="上海"
+            if scenario=="unknown":
+                return httpx.Response(200,json={"results":[]})
+            place={"name":"上海市","latitude":31.2,"longitude":121.5}
+            return httpx.Response(200,json={"results":[place,{**place,"name":"上海","latitude":32 if scenario=="ambiguous" else 31.2}]})
+        if req.url.host=="api.open-meteo.com":
+            return weather_response()
+        return stream(chunk({"content":"Answer"}),chunk({},"stop"),usage(35,7))
+    with client(tmp_path,handler) as c:
+        model,cid=setup(c)
+        path="/api/v1/conversations/"+cid
+        p=c.patch(path+"/info-policy",json={"mode":"auto","expected_revision":0,"confirm":True,"public_search":True}).json()
+        if scenario=="quota":
+            assert config(c,daily_weather_limit=0).status_code==200
+            p=c.patch(path+"/info-policy",json={"mode":"auto","expected_revision":p["revision"],"confirm":True,"public_search":True}).json()
+        if scenario=="trim":
+            run(c,cid,payload(c,model,content="前文"*1000,tool_mode="off",tool_confirm=False))
+            assert c.patch("/api/v1/token-budget",json=dict(enabled=True,daily_limit=6000,monthly_limit=100000,expected_revision=0)).status_code==200
+        if scenario=="skipped":
+            c.patch(path+"/info-policy",json={"mode":"off","expected_revision":p["revision"],"confirm":True})
+        body=payload(c,model,content="上海今天天气怎么样？",tool_mode="off",tool_confirm=False,lookup_revision=p["revision"])
+        result,_=run(c,cid,body)
+        assert result["status"]=="completed",result
+        info=result["turn_metrics"][0]["lookup"]
+        if scenario=="ambiguous":
+            assert info["code"]=="INFO_LOCATION_AMBIGUOUS"
+        elif scenario=="unknown":
+            assert info["code"]=="INFO_CITY_NOT_FOUND"
+        elif scenario=="quota":
+            assert info["status"]=="failed" and info["code"]=="BUDGET_EXCEEDED"
+        elif scenario=="skipped":
+            assert info["status"]=="skipped" and len(calls)==1
+        else:
+            assert info=={"status":"completed","kind":"weather","source":"Open-Meteo"}
+        assert info["status"] in c.get(path+"/messages").text

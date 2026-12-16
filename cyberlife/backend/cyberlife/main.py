@@ -633,6 +633,12 @@ class PricePatch(StrictModel):
     model_revision: int=Field(ge=1,strict=True)
     price: PriceDraft | None
 
+class TokenBudgetPatch(StrictModel):
+    expected_revision: int=Field(ge=0,strict=True)
+    enabled: bool=Field(strict=True)
+    daily_limit: int=Field(ge=1,le=10**9,strict=True)
+    monthly_limit: int=Field(ge=1,le=10**9,strict=True)
+
 class MoneyBudgetPatch(StrictModel):
     expected_revision: int=Field(ge=0,strict=True)
     daily_nanos: MoneyLimit | None
@@ -2098,13 +2104,19 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
                     await asyncio.sleep(0.25)
         return StreamingResponse(stream(),media_type="text/event-stream",headers={"X-Accel-Buffering":"no"})
 
+    @app.patch(prefix+"/token-budget")
+    async def token_budget(body:TokenBudgetPatch,svc:Auth):
+        svc.billing.save_limits(body)
+        return await usage(svc)
+
     @app.get(prefix+"/usage")
     async def usage(svc:Auth):
         stamp=now()
         totals=svc.billing.token_usage(stamp)
         actual=svc.db.one("SELECT COALESCE(SUM(input_tokens),0) AS input_tokens, COALESCE(SUM(output_tokens),0) AS output_tokens, COUNT(*) AS reported_count FROM usage WHERE status='reported' AND created_at LIKE ?",(stamp[:10]+"%",))
         return {**totals,**actual,
-                "daily_limit":svc.settings.daily_token_limit,"monthly_limit":svc.settings.monthly_token_limit,
+                "daily_limit":svc.billing.limits["daily_limit"],"monthly_limit":svc.billing.limits["monthly_limit"],
+                "token_budget_enabled":svc.billing.limits["enabled"],"token_budget_revision":svc.billing.limits["revision"],
                 "unit":"mixed_estimate_and_reported" if svc.db.one("SELECT 1 FROM model_profiles WHERE provider='openai_compatible' LIMIT 1") else "mock_utf8_estimate",
                 "cost":None,"estimated_costs":svc.billing.summarize(svc.billing.rows("today"))}
 

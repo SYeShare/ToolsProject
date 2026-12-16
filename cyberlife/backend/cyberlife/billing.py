@@ -1,5 +1,7 @@
 """Local estimates, never a provider invoice. Integer nanos avoid float accumulation."""
 import csv
+import tempfile
+from pathlib import Path
 import io
 import json
 import hashlib
@@ -38,6 +40,43 @@ class Billing:
     def __init__(self,svc):
         self.svc=svc
         self.db=svc.db
+        self.limit_file=svc.settings.data_dir/"token-budget.json"
+        self.limits=dict(enabled=True,daily_limit=svc.settings.daily_token_limit,
+                         monthly_limit=svc.settings.monthly_token_limit,revision=0)
+        if self.limit_file.exists():
+            saved=json.loads(self.limit_file.read_text(encoding="utf8"))
+            if (not isinstance(saved,dict) or saved.keys()!=self.limits.keys()
+                    or type(saved["enabled"]) is not bool
+                    or type(saved["revision"]) is not int or saved["revision"]<1
+                    or any(type(saved[k]) is not int or not 1<=saved[k]<=10**9
+                           for k in ("daily_limit","monthly_limit"))):
+                raise ValueError("Invalid token-budget.json")
+            self.limits=saved
+
+    def save_limits(self,body):
+        if body.expected_revision!=self.limits["revision"]:
+            raise Problem("REVISION_CONFLICT","预算已更新，请重新载入设置",409)
+        updated=dict(enabled=body.enabled,daily_limit=body.daily_limit,
+                     monthly_limit=body.monthly_limit,revision=body.expected_revision+1)
+        tmp=None
+        try:
+            with tempfile.NamedTemporaryFile(dir=self.limit_file.parent,delete=False) as f:
+                tmp=Path(f.name)
+                f.write(json.dumps(updated).encode())
+            tmp.replace(self.limit_file)
+        except OSError:
+            raise Problem("STORAGE_ERROR","未能保存预算，原设置仍有效",500) from None
+        finally:
+            if tmp is not None:tmp.unlink(missing_ok=True)
+        self.limits=updated
+
+    def remaining(self,stamp):
+        if not self.limits["enabled"]:
+            return float("inf")
+        totals=self.token_usage(stamp)
+        return min(self.limits["daily_limit"]-totals["global_daily_reserved"],
+                   self.limits["monthly_limit"]-totals["global_monthly_reserved"])
+
 
     def lan(self):
         row=self.db.one("SELECT * FROM lan_settings WHERE owner_id=?",(OWNER,))
@@ -104,9 +143,7 @@ class Billing:
         return totals
 
     def check_token_budget(self,amount,stamp,message):
-        totals=self.token_usage(stamp)
-        if (totals["global_daily_reserved"]+amount>self.svc.settings.daily_token_limit or
-                totals["global_monthly_reserved"]+amount>self.svc.settings.monthly_token_limit):
+        if amount>self.remaining(stamp):
             raise Problem("BUDGET_EXCEEDED",message,429)
 
     def reserve(self,usage_id,turn,amount,stamp):

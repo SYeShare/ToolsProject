@@ -121,8 +121,12 @@ class AutoInfo:
                 found=(await self.tools.geocode(query))["items"]
                 # Never silently choose one of several plausible places.
                 exact=[x for x in found if x["label"].split(" · ")[0].removesuffix("市").casefold()==query.casefold()]
+                # Identical city/district coordinates are one location; distinct matches stay ambiguous.
+                exact=list({(x["latitude"],x["longitude"]):x for x in exact}.values())
+                if not found:
+                    raise Problem("INFO_CITY_NOT_FOUND","未找到城市，请确认名称",404)
                 if len(exact)!=1:
-                    raise Problem("INFO_LOCATION_AMBIGUOUS","城市不明确，请通过手动联网查询选择地点")
+                    raise Problem("INFO_LOCATION_AMBIGUOUS","城市未唯一匹配，请明确城市名称")
                 # Revalidate authorization between the two outbound calls.
                 revalidate()
                 place=exact[0]
@@ -130,6 +134,8 @@ class AutoInfo:
                 content=place["label"]+" · "+result["text"]+"\n获取时间 UTC："+result["retrieved_at"]+("（缓存）" if result.get("cached") else "")+"\nhttps://open-meteo.com/"
             else:
                 result=await self.tools.search(query)
+                if not result["items"]:
+                    raise Problem("INFO_NO_RESULTS","未找到匹配的公开资料",404)
                 content="网页摘要（未核实全文） · "+result["retrieved_at"]+"\n"+"\n".join(x["title"]+"\n"+x["description"]+"\n"+x["url"] for x in result["items"])
             revalidate()
             self.db.execute("UPDATE info_audit SET status='completed',elapsed_ms=? WHERE id=?",(round((monotonic()-started)*1000),rid))
@@ -152,10 +158,8 @@ def lookup_plan(svc,cid,text,revision,model,base):
         return None
     policy=AutoInfo(svc,svc.get_info_tools()).policy(cid)
     if not policy.get("public_search") or policy["revision"]!=revision:
-        return None
-    totals=svc.billing.token_usage(now())
-    left=min(svc.settings.daily_token_limit-totals["global_daily_reserved"],
-             svc.settings.monthly_token_limit-totals["global_monthly_reserved"])
+        return dict(skip="APPROVAL_REQUIRED",reserve=base)
+    left=svc.billing.remaining(now())
     room=model["context_tokens"]-base
     # Explicit requests need just one generation. For ambiguous questions let
     # Flash decline the tool. Never let generated arguments control the query.
@@ -165,7 +169,7 @@ def lookup_plan(svc,cid,text,revision,model,base):
     overhead=2*base+2560 if choice else base+384
     capacity=min(2400,left-overhead,room-(1536 if choice else 384))
     if capacity<256:
-        return None
+        return dict(skip="TOKEN_LIMIT" if left-overhead<256 else "CONTEXT_LIMIT",reserve=base)
     return dict(revision=revision,choice=choice,capacity=capacity,reserve=overhead+capacity)
 
 
@@ -190,11 +194,14 @@ async def role_reply(svc,adapter,request,cid,text,plan,live):
                 elif event.kind!="finish":
                     yield event
         if not call:
+            plan["result"]={"status":"declined"}
             if first is not None:
                 yield ModelEvent("usage",usage=first)
             yield ModelEvent("finish")
             return
     live()
+    kind=intent(text)["kind"]
+    source="Open-Meteo" if kind=="weather" else info.tools.search_name()
     yield ModelEvent("tool_progress",data={"phase":"searching"})
     try:
         preview=info.preview(cid,text)
@@ -203,10 +210,12 @@ async def role_reply(svc,adapter,request,cid,text,plan,live):
             raise Problem("APPROVAL_REQUIRED","联网授权已变化",403)
         result=await info.execute(cid,text,preview["approval_token"],False,preview["plan"].get("provider","brave"))
         note=result["text"].encode()[:plan["capacity"]].decode("utf8","ignore")
-    except Problem:
+        plan["result"]={"status":"completed","kind":kind,"source":result["source"]}
+    except Problem as exc:
+        plan["result"]={"status":"failed","kind":kind,"source":source,"code":exc.code}
         note="本次未能获取实时资料，请告知用户，勿编造查询结果。"
     live()
-    yield ModelEvent("tool_progress",data={"phase":"completed"})
+    yield ModelEvent("tool_progress",data={"phase":plan["result"]["status"]})
     if call:
         followup=[{"role":"assistant","content":None,"tool_calls":[{"id":call["id"],"type":"function","function":{"name":"web_search","arguments":"{}"}}]},
                   {"role":"tool","tool_call_id":call["id"],"content":note}]

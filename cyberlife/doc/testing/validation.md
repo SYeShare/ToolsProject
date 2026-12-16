@@ -561,3 +561,7 @@ TypeScript 和 Vite 构建通过。隔离 Edge 451 项通过，含三气泡共�
 ## 2026-12-16 · 1.0.0-rc.5 角色按需联网
 
 TypeScript、Vite 构建通过。补齐版本日志后，隔离 Edge smoke-ui.mjs --local 通过（退出码 0），覆盖版本说明、单开关、取消授权、开关切换及附件隔离。test_model_tools、test_auto_info、test_info_network、test_dialogue、test_memory_policy 共 32 项通过。模拟网关覆盖闲聊、模型放弃查询、模型请求搜索、固定公开查询、角色身份、已授权记忆及搜索失败回退。未调用真实计费服务，人工验收待执行。
+
+## 2026-12-16 · 1.0.0-rc.6 预算与联网状态
+
+隔离后端 model_tools、runtime、billing、channel_models、auto_info、info_network、memory_policy 和 dialogue 共 58 项通过，2 个警告。覆盖预算保存、冲突、重启、关闭保护仍计量、并发约束，上海天气同坐标、歧义、空结果、次数为零、撤销、历史裁剪及结果持久化。TypeScript、Vite 和 Edge --local 通过，包含测试额度、关闭及恢复保护、顶部同步和版本日志。未执行真实计费请求或人工验收，未读正式聊天库。

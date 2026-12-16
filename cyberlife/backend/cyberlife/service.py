@@ -88,7 +88,7 @@ class ChatService:
         snap=json.loads(t["model_snapshot_json"])
         model=snap["model"]
         from .billing import money
-        return {"turn_index":t["turn_index"],"character_name":snap["character"]["name"],"provider":model["provider"],"model_label":model["label"],"model_name":model["model_name"],"base_url":model.get("base_url",""),"status":t["status"],"elapsed_ms":snap.get("elapsed_ms"),"input_tokens":usage["input_tokens"] if usage and usage["status"]=="reported" else None,"output_tokens":usage["output_tokens"] if usage and usage["status"]=="reported" else None,"usage_status":usage["status"] if usage else None,"estimated_cost":money(usage["cost_nanos"]) if usage else None,"currency":usage["currency"] if usage else None,"cached_tokens":usage["cached_tokens"] if usage else None,"tool_mode":snap.get("tool_mode","off"),"tool_summary":snap.get("tool_summary")}
+        return {"turn_index":t["turn_index"],"character_name":snap["character"]["name"],"provider":model["provider"],"model_label":model["label"],"model_name":model["model_name"],"base_url":model.get("base_url",""),"status":t["status"],"elapsed_ms":snap.get("elapsed_ms"),"input_tokens":usage["input_tokens"] if usage and usage["status"]=="reported" else None,"output_tokens":usage["output_tokens"] if usage and usage["status"]=="reported" else None,"usage_status":usage["status"] if usage else None,"estimated_cost":money(usage["cost_nanos"]) if usage else None,"currency":usage["currency"] if usage else None,"cached_tokens":usage["cached_tokens"] if usage else None,"tool_mode":snap.get("tool_mode","off"),"tool_summary":snap.get("tool_summary"),"lookup":snap.get("lookup")}
 
     def message_view(self,row):
         row=dict(row)
@@ -1374,7 +1374,14 @@ class ChatService:
                     if dialogue and estimate()>model["context_tokens"]:
                         base-=size(dialogue)+1
                         dialogue=""
-                    while len(history)>1 and estimate()>model["context_tokens"]:
+                    target=model["context_tokens"]
+                    if not exchange and "vision_guard" not in snap and snap.get("tool_mode","off")=="off":
+                        target=min(target,self.billing.remaining(now()))
+                        if snap.get("lookup_revision") and index==1:
+                            from .auto_info import intent
+                            if intent(trigger["content"]):
+                                target-=1408  # Leave room for the current lookup before trimming history.
+                    while len(history)>1 and estimate()>target:
                         remove=next((i for i,m in enumerate(history) if m["seq"]!=trigger["seq"]),None)
                         if remove is None:
                             break
@@ -1385,6 +1392,9 @@ class ChatService:
                     if snap.get("lookup_revision") and index==1:
                         from .auto_info import lookup_plan
                         lookup=lookup_plan(self,cid,trigger["content"],snap["lookup_revision"],model,estimate())
+                        if lookup and lookup.get("skip"):
+                            snap["lookup"]={"status":"skipped","code":lookup["skip"]}
+                            lookup=None
                     tool_mode=snap.get("tool_mode","off")
                     if tool_mode!="off":
                         if self.tool_guard(cid)!=snap["tool_guard"] or self.paused:
@@ -1492,6 +1502,7 @@ class ChatService:
                     if "context_guard" in snap or "group_context_guard" in snap or memories or extra_context:
                         snap["used_context"]={"text":extra_context,"local_memories":list(memories)}
                     if tool_summary is not None:snap["tool_summary"]=tool_summary
+                    if lookup:snap["lookup"]=lookup["result"]
                     snap["elapsed_ms"]=round((monotonic()-started)*1000)
                     self.db.execute("UPDATE turns SET model_snapshot_json=? WHERE id=?",(encode(snap),turn["id"]))
                     self.db.execute("UPDATE turns SET status='completed',message_id=? WHERE id=?",(mid,turn["id"]))

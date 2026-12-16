@@ -295,3 +295,8 @@ PATCH info-policy 新增可选 public_search 布尔值，默认 false。仅新�
 ## 2026-12-16 · 1.0.0-rc.2 源码候选
 
 build-info.json 增加 revision，值为项目 Git 短提交号，构建时存在未提交改动则追加 -dirty。无 Git 信息时为 null。数据库仍为 schema46。
+
+
+## 2026-12-16 · 角色模型切换与自动记忆
+
+conversation_memory_policies.grant_json 兼容原单个计划对象，新写入为完整计划数组。无需改表，关闭或逐次确认置空。旧版不能匹配新数组，回退时需重新确认。

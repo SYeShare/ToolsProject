@@ -331,31 +331,45 @@ class ChatService:
                 raise Problem("REVISION_CONFLICT","角色已修改或归档",409)
             merged = {**old,**fields}
             target=self.model(merged["model_profile_id"])
+            changed={k for k in fields if old[k]!=merged[k]}
+            if not changed:
+                return old
             carry=[]
-            if target["enabled"] and {k for k in fields if old[k]!=merged[k]}=={"model_profile_id"}:
-                previous=self.model(old["model_profile_id"])
-                if all(previous[k]==target[k] for k in ("provider","base_url")):
-                    for member in self.db.all("SELECT conversation_id FROM members WHERE character_id=? AND left_at IS NULL",(cid,)):
-                        conv=member["conversation_id"]
+            if target["enabled"] and changed=={"model_profile_id"}:
+                for member in self.db.all("SELECT conversation_id FROM members WHERE character_id=? AND left_at IS NULL",(cid,)):
+                    conv=member["conversation_id"]
+                    grants=self.memory_grants(self.policy_row(conv))
+                    # Advance only the binding edit. Never merge separate group plans.
+                    for grant in grants:
+                        for entry,dest in zip(grant["plan"]["members"],grant["destinations"]):
+                            if entry[:2]!=[cid,revision]:
+                                continue
+                            entry[1]+=1
+                            if (dest[3],dest[1])==(target["provider"],target["base_url"]):
+                                if entry[2]==target["id"] and entry[3]!=target["revision"]:
+                                    continue
+                                entry[2:4]=[target["id"],target["revision"]]
+                                dest[:]=[target["id"],target["base_url"],target["model_name"],target["provider"]]
+                    if grants:
+                        self.db.execute("UPDATE conversation_memory_policies SET grant_json=? WHERE conversation_id=?",(encode(grants),conv))
+                    if info:
                         try:
-                            memory=self.memory_policy(conv)["valid"]
-                            network=info.policy(conv) if info else {}
+                            previous=self.model(old["model_profile_id"])
+                            if all(previous[k]==target[k] for k in ("provider","base_url")):
+                                network=info.policy(conv)
+                                if network.get("valid"):
+                                    carry.append((conv,network))
                         except Problem:
                             continue
-                        if memory or network.get("valid"):
-                            carry.append((conv,memory,network))
             if sum(len(merged[k]) for k in ("persona","style","background","boundaries"))>12000:
                 raise Problem("INVALID_ARGUMENT","角色配置无效")
             self.personas.record(cid,old,merged,"手工编辑角色设定","manual")
             self.db.execute("UPDATE characters SET name=?,persona=?,style=?,background=?,boundaries=?,model_profile_id=?,enabled=?,revision=revision+1,updated_at=? WHERE id=?",
                 tuple(merged[k] for k in ("name","persona","style","background","boundaries","model_profile_id","enabled"))+(now(),cid))
             # Retain only active grants. Pending requests still bind to exact revisions.
-            for conv,memory,network in carry:
-                if memory:
-                    self.db.execute("UPDATE conversation_memory_policies SET grant_json=? WHERE conversation_id=?",(encode(self.policy_guard(conv)),conv))
-                if network.get("valid"):
-                    prefix="public:" if network.get("public_search") else ""
-                    self.db.execute("UPDATE info_policies SET guard=? WHERE conversation_id=?",(prefix+info.guard(conv),conv))
+            for conv,network in carry:
+                prefix="public:" if network.get("public_search") else ""
+                self.db.execute("UPDATE info_policies SET guard=? WHERE conversation_id=?",(prefix+info.guard(conv),conv))
         return self.character(cid)
 
     def archive_character(self,cid,revision):
@@ -627,6 +641,14 @@ class ChatService:
     def policy_guard(self,cid):
         return {"plan":self.group_guard(cid),"destinations":[[s["model"]["id"],s["model"]["base_url"],s["model"]["model_name"],s["model"]["provider"]] for s in [self.snapshot(cid,m["character_id"]) for m in self.members(cid)]]}
 
+    @staticmethod
+    def memory_grants(row):
+        if not row or row["mode"]!="auto" or not row["grant_json"]:
+            return []
+        saved=json.loads(row["grant_json"])
+        # Earlier builds stored a single plan.
+        return saved if isinstance(saved,list) else [saved]
+
     def memory_policy(self,cid):
         row=self.policy_row(cid)
         if not row:
@@ -634,7 +656,7 @@ class ChatService:
         valid=False
         if row["mode"]=="auto" and row["grant_json"]:
             try:
-                valid=json.loads(row["grant_json"])==self.policy_guard(cid)
+                valid=self.policy_guard(cid) in self.memory_grants(row)
             except Problem:
                 pass
         return {"mode":row["mode"],"revision":row["revision"],"valid":valid,"configured":True}
@@ -657,7 +679,13 @@ class ChatService:
                 preview=self.policy_preview(cid)
                 if not token or not hmac.compare_digest(token,preview["approval_token"]):
                     raise Problem("APPROVAL_REQUIRED","请重新确认会话自动授权",403)
-                grant=encode(self.policy_guard(cid))
+                current=self.policy_guard(cid)
+                def scope(g):
+                    plan=g["plan"]
+                    return plan["revision"],[(m[0],m[1],m[4]) for m in plan["members"]]
+                grants=[g for g in self.memory_grants(self.policy_row(cid))
+                        if scope(g)==scope(current) and g!=current]
+                grant=encode(grants+[current])
             self.db.execute("INSERT INTO conversation_memory_policies VALUES(?,?,?,?,?) ON CONFLICT(conversation_id) DO UPDATE SET mode=excluded.mode,revision=excluded.revision,grant_json=excluded.grant_json,updated_at=excluded.updated_at",(cid,mode,revision+1,grant,now()))
         return self.memory_policy(cid)
 

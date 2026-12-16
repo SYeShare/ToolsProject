@@ -125,3 +125,38 @@ def test_default_preference_model_change_and_retry(tmp_path):
         assert not c.get(root(new)+"/memory-policy").json()["valid"]
         assert submit(c,new,{**b1,"client_message_id":str(uuid4())}).status_code==403
         assert len(calls)==2
+
+
+def test_remember_approved_bindings_across_restart(tmp_path):
+    calls=[]
+    def handler(req):
+        calls.append(req.url.host)
+        return response("fixture")
+    with client(tmp_path,handler) as c:
+        group,ids,models=setup_group(c)
+        cid=create(c,[ids[1]],"private")["id"]
+        path=root(cid)+"/memory-policy"
+        def bind(c,revision,i):
+            r=c.patch("/api/v1/characters/"+ids[1],json={"expected_revision":revision,"changed_fields":{"model_profile_id":models[i][0]["id"]}})
+            assert r.status_code==200,r.text
+            return r.json()["revision"]
+        def send_auto(c):
+            return submit(c,cid,{"client_message_id":str(uuid4()),"content":"测试","auto_context":True})
+        grant(c,cid)
+        grant(c,group)
+        assert bind(c,2,0)==2
+        assert bind(c,2,1)==3
+        assert send_auto(c).status_code==403 and not calls
+        policy=grant(c,cid)
+        assert not c.get(root(group)+"/memory-policy").json()["valid"]
+        assert bind(c,3,0)==4
+        assert c.get(root(group)+"/memory-policy").json()["valid"]
+        assert finish(c,send_auto(c))[0]["status"]=="completed"
+    with client(tmp_path,handler) as c:
+        c.headers["X-Session-Token"]=c.get("/api/v1/session").json()["token"]
+        assert bind(c,4,1)==5
+        assert finish(c,send_auto(c))[0]["status"]=="completed"
+        assert calls==["alpha.example.com","beta.example.com"]
+        assert c.patch(path,json={"mode":"off","expected_revision":policy["revision"]}).status_code==200
+        bind(c,5,0)
+        assert send_auto(c).status_code==403 and len(calls)==2

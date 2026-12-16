@@ -41,21 +41,28 @@ export function LocalChat({input,onDraft,conversation,role,roles,model,groupRead
   const [policy,setPolicy]=useState<MemoryPolicy>({mode:'off',revision:0,valid:false,configured:false})
   const useContext=policy.mode==='confirm'
   const automatic=policy.mode==='auto'&&(conversation.kind==='group'?!!groupExternal:model?.provider==='openai_compatible')
-  async function changePolicy(mode:MemoryMode){
+  async function changePolicy(mode:MemoryMode,forSend=false){
     if(busyRef.current||pendingRef.current||active(run))return
     setWorking(true);onNavLock(true);setError('')
     try{
       const current=await api<MemoryPolicy>(root+'/memory-policy')
+      if(forSend){
+        setPolicy(current)
+        if(current.mode!=='auto'){setError('记忆策略已变更，请核对后发送');return false}
+        if(current.valid)return true
+      }
       let approval_token:string|undefined
       if(mode==='auto'){
         const preview=await api<{approval_token:string;revision:number;targets:{character:string;model:string;base_url:string;provider:string;history_from_seq:number}[]}>(root+'/memory-policy/preview',{method:'POST',body:{}})
         const targets=preview.targets.map(t=>t.character+' → '+t.model+' · '+(t.base_url||'本地 Mock')+' · 历史起点 '+t.history_from_seq).join('\n')
-        if(!window.confirm('启用本会话自动授权？以后由你点击发送或重试时，无需再次确认。\n'+targets+'\n\n授权包括当前及以后已审核的本会话记忆'+(group?'（按成员可见范围），本次群聊前序回复':'与启用的用户关系设定')+'、角色设定、可见聊天历史及当前消息。回复可能转述资料。每次群聊最多10轮，仍受模型预算限制。HTTP 地址为明文，可能产生费用。授权跨重启保留，可切换策略撤销；仅切换同服务地址的模型可沿用；角色内容、服务地址或成员改变后失效。不会授权主动任务或外部渠道。'))return
+        if(!window.confirm((forSend?'确认后将继续本次发送或重试。\n':'')+'启用本会话自动授权？以后由你点击发送或重试时，无需再次确认。\n'+targets+'\n\n授权包括当前及以后已审核的本会话记忆'+(group?'（按成员可见范围），本次群聊前序回复':'与启用的用户关系设定')+'、角色设定、可见聊天历史及当前消息。回复可能转述资料。每次群聊最多10轮，仍受模型预算限制。HTTP 地址为明文，可能产生费用。授权跨重启保留，可切换策略撤销；本会话会记住已确认的服务地址和群聊组合，切回时无需再次确认。修改角色内容或成员后需重新确认，关闭或切换到逐次确认将清除全部记忆授权。不会授权主动任务或外部渠道。'))return
         if(preview.revision!==current.revision)throw new Error('策略已变化，请重试')
         approval_token=preview.approval_token
       }
-      setPolicy(await api<MemoryPolicy>(root+'/memory-policy',{method:'PATCH',body:{mode,expected_revision:current.revision,approval_token}}))
+      const saved=await api<MemoryPolicy>(root+'/memory-policy',{method:'PATCH',body:{mode,expected_revision:current.revision,approval_token}})
+      setPolicy(saved)
       try{localStorage.removeItem(preferenceKey)}catch{}
+      return saved.valid
     }catch(e){setError(errorText(e))}
     finally{setWorking(false);onNavLock(false)}
   }
@@ -215,8 +222,11 @@ export function LocalChat({input,onDraft,conversation,role,roles,model,groupRead
       else setError('请求结果未知：'+errorText(e)+'。确认发送/重试将复用同一幂等键；也可重新同步。')
     }finally{setWorking(false);onNavLock(pendingRef.current!==null)}
   }
-  function approval():Approval|null{
-    if(automatic){if(!policy.valid){setError('自动授权待确认或已失效，请点击重新授权，或切换记忆策略');return null}return {auto_context:true}}
+  async function approval():Promise<Approval|null>{
+    if(automatic){
+      if(!policy.valid&&!await changePolicy('auto',true))return null
+      return {auto_context:true}
+    }
     if(group){if(!groupReady){setError('群成员或模型不可用，请管理成员');return null}return {}}
     if(!model||!model.enabled){setError('当前模型不可用，请在设置中启用或更换模型');return null}
     if(model.provider==='mock')return {}
@@ -273,7 +283,7 @@ export function LocalChat({input,onDraft,conversation,role,roles,model,groupRead
     }else onNavLock(false)
   }
   async function sendPrepared(content:string){
-    const a=approval();if(!a)return
+    const a=await approval();if(!a)return
     const op:Pending={kind:'send',draftRevision,key:crypto.randomUUID(),content,maxTurns:group?maxTurns:1,mention:group?mention:'',approval:a}
     if(a.auto_context)void dispatch(op)
     else if(group)void confirmGroup(op)
@@ -328,10 +338,10 @@ export function LocalChat({input,onDraft,conversation,role,roles,model,groupRead
     if(pendingRef.current){if(pendingRef.current.kind==='send')void dispatch(pendingRef.current);return}
     if(draft.trim()){if(attachments.length){void sendImages();return}if(toolMode!=='off')void sendWithTools(draft);else if(infoPolicy?.mode==='confirm'||infoPolicy?.valid)void prepareInfo(draft);else void sendPrepared(draft)}
   }
-  function retry(){
+  async function retry(){
     if(busyRef.current||active(run)||!ready||runtimeBlocked)return
     if(pendingRef.current){if(pendingRef.current.kind==='retry')void dispatch(pendingRef.current);return}
-    if(run&&(run.status==='failed'||run.status==='interrupted')){const a=approval();if(a){const op:Pending={kind:'retry',key:crypto.randomUUID(),id:run.id,approval:a};if(a.auto_context)void dispatch(op);else if(group)void confirmGroup(op);else if(useContext&&model?.provider==='openai_compatible')void previewContext(op);else void dispatch(op)}}
+    if(run&&(run.status==='failed'||run.status==='interrupted')){const a=await approval();if(a){const op:Pending={kind:'retry',key:crypto.randomUUID(),id:run.id,approval:a};if(a.auto_context)void dispatch(op);else if(group)void confirmGroup(op);else if(useContext&&model?.provider==='openai_compatible')void previewContext(op);else void dispatch(op)}}
   }
   async function stop(){
     if(!run||!active(run)||busyRef.current)return

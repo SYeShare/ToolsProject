@@ -504,6 +504,36 @@ try{
     await click(button('记忆'))
     await click('document.querySelector(".session")')
     await check('document.querySelector("[aria-label=记忆策略]")?.value==="auto"&&document.querySelector(".context-toolbar")?.textContent.includes("自动授权有效")&&!document.querySelector("[aria-label=记忆策略]").disabled','automatic grant retained after navigation')
+    // Simulate an older invalid grant. Intercept sends before they reach the model.
+    await click(button('记忆'))
+    await evaluate(`(()=>{
+      window.__realFetch=window.fetch
+      window.__count=0;window.__prompts=0
+      window.confirm=()=>{window.__prompts++;return window.__prompts>1}
+      window.fetch=async(...args)=>{
+        const url=String(args[0] instanceof Request?args[0].url:args[0])
+        if(url.endsWith('/messages')&&args[1]?.method==='POST'){
+          window.__count++
+          return Response.json({error:{code:'INVALID_ARGUMENT',message:'fixture'}},{status:400})
+        }
+        const r=await window.__realFetch(...args)
+        if(url.endsWith('/memory-policy')&&(args[1]?.method??'GET')==='GET'&&window.__count===0)
+          return Response.json({...await r.json(),valid:false})
+        return r
+      }
+      return true
+    })()`)
+    await click('document.querySelector(".session")')
+    await check('document.querySelector(".context-toolbar")?.textContent.includes("发送时确认记忆授权")','unconfirmed memory scope shown')
+    await input('切换模型后发送')
+    await click(button('发送'))
+    await check('window.__prompts===1&&window.__count===0&&!'+button('发送')+'?.disabled','declined grant preserves draft without sending')
+    await click(button('发送'))
+    await check('window.__prompts===2&&window.__count===1&&!'+button('发送')+'?.disabled','accepted grant continues exactly once')
+    await click(button('发送'))
+    await check('window.__prompts===2&&window.__count===2&&!'+button('发送')+'?.disabled','subsequent send reuses grant')
+    await evaluate('window.fetch=window.__realFetch;window.confirm=()=>true;true')
+    await input('')
     await evaluate('(()=>{const e=document.querySelector("[aria-label=记忆策略]");e.value="off";e.dispatchEvent(new Event("change",{bubbles:true}));return true})()')
     await check('document.querySelector("[aria-label=记忆策略]")?.value==="off"&&!document.querySelector("[aria-label=记忆策略]").disabled','auto grant revoked with off mode')
     await click(button('角色库'))

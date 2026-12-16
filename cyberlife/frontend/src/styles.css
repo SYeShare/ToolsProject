@@ -353,3 +353,17 @@ nav {display:flex;flex-direction:column;gap:2px;overflow:auto;min-height:0;scrol
 
 .ai-message .bubble+.bubble{margin-top:7px;border-top-left-radius:10px}
 .more-panel .pace-choice select{margin-left:auto;width:auto;max-width:60%;font-size:13px;padding:5px 8px;border:1px solid var(--border);border-radius:8px;background:white;color:#51449a}
+
+.network-settings{max-width:100%}
+.network-options,.tool-review{font-size:12px;line-height:1.55;border:1px solid #ded8f6;background:#f7f5ff;border-radius:12px;color:#413c65;overflow:auto;overflow-wrap:anywhere;padding:10px 12px}
+.network-options{width:min(350px,100%);max-height:32vh;display:flex;flex-direction:column;gap:8px}
+.network-options>*{flex:none}
+.network-options label,.tool-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.network-options select{margin-left:auto;max-width:100%;font-size:12px;padding:5px;border-radius:8px}
+.network-options p{margin:0}
+.network-options details p{margin:7px 0}
+.network-options summary{color:#5945a4}
+.tool-review{margin:5px 10px;max-height:30vh;flex:none}
+.public-question{margin:4px 0;font-size:14px;white-space:pre-wrap}
+.tool-actions{margin-top:7px;justify-content:flex-end}
+.tool-actions button,.network-options button{font-size:12px;padding:5px 9px}

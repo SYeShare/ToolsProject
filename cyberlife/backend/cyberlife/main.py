@@ -659,6 +659,9 @@ class AutoInfoPolicy(StrictModel):
 class AutoInfoPlan(StrictModel):
     text: str=Field(min_length=1,max_length=8000)
 
+class ToolPreview(AutoInfoPlan):
+    mode: Literal["auto","native","native_read","universal"]
+
 class AutoInfoExecute(AutoInfoPlan):
     expected_provider: Literal["brave","tavily","deepseek","off"]="brave"
     approval_token: str=Field(pattern="^[0-9a-f]{64}$")
@@ -1296,6 +1299,14 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     @app.patch(prefix+"/conversations/{cid}/info-policy")
     async def set_info_policy(cid:UUID,body:AutoInfoPolicy,svc:Auth):
         return auto_info(svc).save(str(cid),body.mode,body.expected_revision,body.public_search)
+
+    @app.post(prefix+"/conversations/{cid}/tool-preview")
+    async def tool_preview(cid:UUID,body:ToolPreview,svc:Auth):
+        from .tool_runtime import preview_route
+        key=str(cid)
+        if svc.conversation(key)["kind"]!="private":
+            raise Problem("INVALID_ARGUMENT","自主联网仅支持私聊")
+        return preview_route(body.mode,body.text,svc.snapshot(key)["model"],info(svc))
 
     @app.post(prefix+"/conversations/{cid}/info-preview")
     async def info_preview(cid:UUID,body:AutoInfoPlan,svc:Auth):

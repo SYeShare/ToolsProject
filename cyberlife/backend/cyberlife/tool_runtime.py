@@ -28,6 +28,26 @@ def select_mode(mode,model,tools):
         raise Problem("SEARCH_DISABLED","搜索已关闭",403)
     return mode
 
+def preview_route(mode,text,model,tools):
+    """Local decision only. Execution still validates model, revision and consent."""
+    from .auto_info import intent
+    from .info_tools import public_page_host
+    if mode=="native_read":
+        public_page_host(text)
+    else:
+        explicit=re.match(r"^\s*(?:联网搜索|网页搜索|搜索|查询|帮我查|查一下|search\b|find\b)",text,re.I)
+        if not public_question(text):
+            if explicit or re.search(r"https?://",text,re.I):
+                raise Problem("INVALID_ARGUMENT","请只输入简短公开关键词；阅读网页请选原生阅读链接。")
+            return {"route":"chat"}
+        if not intent(text) and not re.search(r"\b(?:latest|news|price|release|weather|search|find|current)\b|实时汇率|今日金价|今天几度|最新消息",text,re.I):
+            return {"route":"chat"}
+    route=select_mode(mode,model,tools)
+    if route in ("native","native_read") and tools.native_used()>=tools.native_limit():
+        raise Problem("SEARCH_DISABLED","原生联网今日额度已用完，可切换通用工具或普通聊天。",403)
+    return {"route":route,"revision":tools.settings()["revision"],"provider":tools.provider(),
+            "provider_name":tools.search_name(),"model_id":model["id"],"model_revision":model["revision"]}
+
 def parse_query(call,text,tools):
     try:
         args=json.loads(call["arguments"],object_pairs_hook=unique_object)

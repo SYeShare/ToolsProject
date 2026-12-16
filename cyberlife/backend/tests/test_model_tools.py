@@ -147,3 +147,22 @@ def test_native_read_and_config_persistence(tmp_path,monkeypatch):
         status=c.get("/api/v1/info/status").json()
         assert status["provider"]=="deepseek" and status["native_limit"]==2 and status["native_used"]==1
     assert len(calls)==1
+
+
+def test_preview_routes_without_external_requests(tmp_path):
+    calls=[]
+    with client(tmp_path,lambda req:calls.append(req)) as c:
+        model,cid=setup(c,True)
+        def preview(text,mode="auto"):
+            return c.post("/api/v1/conversations/"+cid+"/tool-preview",json={"mode":mode,"text":text})
+        for mode in ("auto","native","universal"):
+            for text in ("测试","你好","今天好累","最近过得怎么样？"):
+                assert preview(text,mode).json()=={"route":"chat"}
+        assert preview("测试","native_read").status_code==400
+        assert preview("搜索：我的密码").status_code==400
+        assert config(c).status_code==200
+        assert preview("最近有什么科技新闻？").json()["route"]=="native"
+        assert preview("Qt public release","universal").json()["route"]=="universal"
+        assert preview("https://example.com/a","native_read").json()["route"]=="native_read"
+        assert preview("https://example.com/a?key=test","native_read").status_code==400
+        assert not calls

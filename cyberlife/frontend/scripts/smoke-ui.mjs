@@ -492,10 +492,41 @@ try{
     await check('document.querySelector("[aria-label=自主联网方式]")?.value==="off"','autonomous tool mode defaults off')
     await evaluate('window.confirm=(message)=>{window.lastToolApproval=message;return false}')
     await evaluate('(()=>{const e=document.querySelector("[aria-label=自主联网方式]");e.value="universal";e.dispatchEvent(new Event("change",{bubbles:true}));return true})()')
+    await check('document.querySelector("#network-tip").textContent.includes("最多搜索一次")&&!document.querySelector("[aria-label=联网策略]")&&document.querySelectorAll(".network-options details strong").length===5','tool hints and rule isolation')
+    await input('测试')
+    await check('!!'+button('发送')+'&&!'+button('发送')+'?.disabled','ordinary text ready')
+    await click(button('发送'))
+    await check('window.lastToolApproval?.includes("角色设定")&&!window.lastToolApproval?.includes("本次公开问题")&&!document.querySelector(".tool-review")','casual text uses normal chat consent')
+    await evaluate('window.lastToolApproval=null')
     await input('Qt public release')
     await eventually(()=>evaluate('!!'+button('发送')+'&&!'+button('发送')+'?.disabled'),'tool composer ready')
     await click(button('发送'))
-    await check('window.lastToolApproval?.includes("本次公开问题")&&document.querySelectorAll(".message").length===3&&!document.querySelector(".typing")&&!document.querySelector("[aria-label=自主联网方式]")?.disabled','declined tool mode does not send')
+    await check('document.querySelector(".tool-review")?.textContent.includes("Qt public release")&&!window.lastToolApproval','public query reviewed inline')
+    await click(button('取消查询'))
+    await check('!document.querySelector(".tool-review")&&document.querySelectorAll(".message").length===3&&document.querySelector(".composer textarea").value==="Qt public release"','cancel preserves draft')
+    await evaluate(`(()=>{
+      window.beforeTools=window.fetch;window.toolsSent=0
+      window.fetch=(url,opts)=>{
+        if(String(url).endsWith('/messages')&&opts?.method==='POST'){
+          if(JSON.parse(opts.body).tool_confirm)window.toolsSent++
+          return Promise.resolve(Response.json({error:{code:'INVALID_ARGUMENT',message:'fixture'}},{status:400}))
+        }
+        return window.beforeTools(url,opts)
+      }
+      return true
+    })()`)
+    await click(button('发送'))
+    await check('!!'+button('发送并记住 30 分钟'),'scoped tool grant available')
+    await click(button('发送并记住 30 分钟'))
+    await check('window.toolsSent===1&&!'+button('发送')+'?.disabled','tool approval sends once')
+    await input('查询最新新闻')
+    await click(button('发送'))
+    await check('window.toolsSent===2&&!document.querySelector(".tool-review")&&!window.lastToolApproval&&!'+button('发送')+'?.disabled','remembered tool scope skips confirmation')
+    await click(button('撤销本次联网授权'))
+    await click(button('发送'))
+    await check('!!document.querySelector(".tool-review")&&window.toolsSent===2','revoking tool approval restores inline review')
+    await click(button('取消查询'))
+    await evaluate('window.fetch=window.beforeTools;true')
     await evaluate('(()=>{const e=document.querySelector("[aria-label=自主联网方式]");e.value="off";e.dispatchEvent(new Event("change",{bubbles:true}));return true})()')
 
     await eventually(()=>evaluate('!!'+'document.querySelector(".info-button")'+'&&!'+'document.querySelector(".info-button")'+'?.disabled'),'information tools ready')

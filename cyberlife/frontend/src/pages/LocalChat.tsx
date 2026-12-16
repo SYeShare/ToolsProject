@@ -8,6 +8,8 @@ import {active} from '../types'
 export type InfoPolicy={public_search?:boolean;mode:MemoryMode;revision:number;valid:boolean;expires_at:string|null}
 export type InfoAudit={id:string;kind:string;query:string;status:string;source:string;elapsed_ms:number|null;error_code:string|null;created_at:string}
 export type ToolMode='off'|'native'|'native_read'|'universal'|'auto'
+type Route={route:'native'|'native_read'|'universal';revision:number;provider:string;provider_name:string;model_id:string;model_revision:number}
+type ToolReview={op:Pending;scope:string;route:Route}
 type Approval={attachment_ids?:string[];vision_approval?:string;tool_mode?:ToolMode;tool_confirm?:boolean;tool_revision?:number;approved_model_id?:string;approved_model_revision?:number;group_approval?:string;context_approval?:string;include_group_memory?:boolean;auto_context?:boolean}
 type Pending=({kind:'send';draftRevision:number;key:string;content:string;maxTurns:number;mention:string}|{kind:'retry';key:string;id:string}) & {approval:Approval}
 export function LocalChat({input,onDraft,conversation,role,roles,model,groupReady,groupExternal,runtimeBlocked,onManageMembers,onRun,onUsage,onNavLock}:{
@@ -21,7 +23,20 @@ export function LocalChat({input,onDraft,conversation,role,roles,model,groupRead
   useEffect(()=>setAttachments([]),[conversation.id])
   const [toolPhase,setToolPhase]=useState('')
   const [toolMode,setToolMode]=useState<ToolMode>('off')
-  useEffect(()=>setToolMode('off'),[conversation.id,model?.id,model?.revision])
+  const latestDraft=useRef(draftRevision)
+  latestDraft.current=draftRevision
+  const [review,setReview]=useState<ToolReview|null>(null)
+  const [permission,setPermission]=useState<{scope:string;until:number}|null>(null)
+  function chooseMode(mode:ToolMode){
+    setReview(null);setPermission(null);setToolMode(mode)
+  }
+  useEffect(()=>chooseMode('off'),[conversation.id,model?.id,model?.revision])
+  useEffect(()=>{
+    if(!permission)return
+    const timer=setTimeout(()=>setPermission(null),Math.max(0,permission.until-Date.now()))
+    return ()=>clearTimeout(timer)
+  },[permission])
+  useEffect(()=>{setReview(null)},[draftRevision,attachments,run?.id])
   const [querying,setQuerying]=useState(false)
   const [infoPolicy,setInfoPolicy]=useState<InfoPolicy|null>(null)
   const [infoAudit,setInfoAudit]=useState<InfoAudit[]>([])
@@ -301,19 +316,30 @@ export function LocalChat({input,onDraft,conversation,role,roles,model,groupRead
   async function sendWithTools(content:string){
     if(group||!model?.enabled||model.provider!=='openai_compatible')return
     setWorking(true);onNavLock(true);setError('');setToolPhase('')
-    let op:Pending|null=null
+    let route:Route|{route:'chat'}
     try{
-      const status=await api<{revision:number;provider:string;provider_name:string;native_limit:number;native_used:number;fetch_enabled:boolean;limits:{search:number}}>('/info/status')
-      const native=model.model_name==='deepseek-flash'&&['https://api.deepseek.com','https://api.deepseek.com/v1'].includes(model.base_url.replace(/\/$/,''))
-      const selected=toolMode==='auto'?(native&&status.native_limit>0?'native':'universal'):toolMode
-      if(status.provider==='off'||status.limits.search===0)throw new Error('网页搜索已关闭')
-      if((selected==='native'||selected==='native_read')&&(!native||status.native_limit<=0))throw new Error('仅官方 DeepSeek Flash 且原生请求额度已启用时可用')
-      if(selected==='native_read'&&!status.fetch_enabled)throw new Error('请启用 DeepSeek 网页阅读，且只输入一个公开 HTTPS 链接')
-      const description=selected==='native_read'?'DeepSeek 原生阅读一个公开链接，实际抓取次数和 Token 不能严格预限。':selected==='native'?'DeepSeek 服务端自主搜索，实际调用次数和 Token 不能严格预限，可能超过本地预留。':'模型自主判断搜索；仅可向 '+status.provider_name+' 发送本次公开问题的原文片段，最多一次搜索及两次模型请求。'
-      if(!window.confirm('本次公开问题：'+content+'\n模型：'+model.model_name+' · '+model.base_url+'\n'+description+'\n不发送角色设定、历史、记忆或关系；不会自动重试，取消可能计费。确认继续？'))return
-      op={kind:'send',draftRevision,key:crypto.randomUUID(),content,maxTurns:1,mention:'',approval:{approved_model_id:model.id,approved_model_revision:model.revision,tool_mode:toolMode,tool_confirm:true,tool_revision:status.revision}}
-    }catch(e){setError(errorText(e))}finally{setWorking(false);onNavLock(false)}
-    if(op)void dispatch(op)
+      route=await api<Route|{route:'chat'}>(root+'/tool-preview',{method:'POST',body:{text:content,mode:toolMode}})
+    }catch(e){setError(errorText(e));return}
+    finally{setWorking(false);onNavLock(false)}
+    if(latestDraft.current!==draftRevision)return
+    if(route.route==='chat'){await sendPrepared(content);return}
+    if(route.model_id!==model.id||route.model_revision!==model.revision){
+      setPermission(null);setError('模型已变化，请重新同步。');return
+    }
+    const scope=JSON.stringify([conversation.id,model.id,model.revision,toolMode,route.route,route.revision,route.provider])
+    const op:Pending={kind:'send',draftRevision,key:crypto.randomUUID(),content,maxTurns:1,mention:'',
+      approval:{approved_model_id:model.id,approved_model_revision:model.revision,tool_mode:toolMode,tool_confirm:true,tool_revision:route.revision}}
+    if(route.route!=='native_read'&&permission?.scope===scope&&permission.until>Date.now()){
+      await dispatch(op);return
+    }
+    setPermission(null)
+    setReview({op,route,scope})
+  }
+  function approveTool(remember:boolean){
+    if(!review||review.op.kind!=='send'||review.op.draftRevision!==draftRevision||busyRef.current||active(run)||runtimeBlocked||pendingRef.current)return
+    if(remember&&review.route.route!=='native_read')setPermission({scope:review.scope,until:Date.now()+1800000})
+    setReview(null)
+    void dispatch(review.op)
   }
   async function sendImages(){
     if(group){setError('图片附件仅支持私聊');return}
@@ -336,6 +362,7 @@ export function LocalChat({input,onDraft,conversation,role,roles,model,groupRead
   function send(){
     if(busyRef.current||active(run)||!ready||runtimeBlocked)return
     if(pendingRef.current){if(pendingRef.current.kind==='send')void dispatch(pendingRef.current);return}
+    if(review?.op.kind==='send'&&review.op.draftRevision===draftRevision)return
     if(draft.trim()){if(attachments.length){void sendImages();return}if(toolMode!=='off')void sendWithTools(draft);else if(infoPolicy?.mode==='confirm'||infoPolicy?.valid)void prepareInfo(draft);else void sendPrepared(draft)}
   }
   async function retry(){
@@ -378,7 +405,19 @@ export function LocalChat({input,onDraft,conversation,role,roles,model,groupRead
     !pending&&failed&&run&&!failedImage&&!run.proactive&&!run.role_exchange&&
     !run.turn_metrics?.some(t=>t.tool_mode&&t.tool_mode!=='off')
   ))
-  return <><Chat querying={querying} onRevokeText={policy.mode==='off'&&grant?.startsWith(scope+'|')?revokeText:undefined} onExchange={group&&!groupExternal?openExchange:undefined} attachments={attachments} onAttachments={setAttachments} toolPhase={toolPhase} toolMode={!group&&model?.provider==='openai_compatible'?toolMode:undefined} onToolMode={setToolMode} infoPolicy={infoPolicy??undefined} infoAudit={infoAudit} onInfoPolicy={mode=>void changeInfo(mode)} memoryPolicy={(group?groupExternal:model?.provider==='openai_compatible')?policy:undefined} onMemoryPolicy={mode=>void changePolicy(mode)} maxTurns={maxTurns} onTurns={group?setMaxTurns:undefined} mention={mention} onMention={group?setMention:undefined}
+  const toolReview=review&&review.op.kind==='send'&&review.op.draftRevision===draftRevision&&<section className="tool-review" aria-label="确认公开查询">
+    <strong>{review.route.route==='universal'?'通用工具 · '+review.route.provider_name:review.route.route==='native_read'?'DeepSeek 阅读链接':'DeepSeek 原生搜索'}</strong>
+    <div className="public-question">{review.op.content}</div>
+    <div>仅将本条发给 {model?.model_name}（{model?.base_url}），不附角色、历史或记忆。{review.route.route==='universal'
+      ?'搜索服务只接收问题原文片段，最多搜索一次、请求模型两次。'
+      :'原生工具的实际调用次数和费用可能超出预估。'}可能计费，取消已发请求仍可能扣费。</div>
+    <div className="tool-actions">
+      <button onClick={()=>setReview(null)}>取消查询</button>
+      <button className="secondary" onClick={()=>approveTool(false)}>仅本次发送</button>
+      {review.route.route!=='native_read'&&<button className="primary" title="同一会话、模型和联网配置下有效，切换方式或离开聊天即清除" onClick={()=>approveTool(true)}>发送并记住 30 分钟</button>}
+    </div>
+  </section>
+  return <><Chat toolReview={toolReview} remembered={!!permission} onForget={()=>setPermission(null)} nativeCapable={model?.model_name==='deepseek-flash'&&['https://api.deepseek.com','https://api.deepseek.com/v1'].includes(model.base_url.replace(/\/$/,''))} querying={querying} onRevokeText={policy.mode==='off'&&grant?.startsWith(scope+'|')?revokeText:undefined} onExchange={group&&!groupExternal?openExchange:undefined} attachments={attachments} onAttachments={setAttachments} toolPhase={toolPhase} toolMode={!group&&model?.provider==='openai_compatible'?toolMode:undefined} onToolMode={chooseMode} infoPolicy={infoPolicy??undefined} infoAudit={infoAudit} onInfoPolicy={mode=>void changeInfo(mode)} memoryPolicy={(group?groupExternal:model?.provider==='openai_compatible')?policy:undefined} onMemoryPolicy={mode=>void changePolicy(mode)} maxTurns={maxTurns} onTurns={group?setMaxTurns:undefined} mention={mention} onMention={group?setMention:undefined}
     onManageMembers={onManageMembers} external={group?groupExternal:model?.provider==='openai_compatible'} conversation={conversation} roles={roles} messages={messages} run={run} draft={draft} onDraft={onDraft} onSend={send} onStop={()=>void stop()} busy={busy||exchangeOpen} disabled={!ready||runtimeBlocked||(group?!groupReady:!model?.enabled||!role?.enabled||!!role.archived_at)||pending?.kind==='retry'} pending={pending!==null} partial={partial} speaker={roles.find(r=>r.id===run?.current_character_id)??role} error={error}
     onReconnect={()=>{if(pendingRef.current){if(!window.confirm('重新读取服务端状态，不会自动重发。确认放弃当前待确认请求的重试键？'))return;setOperation(null);onNavLock(false)}void synchronize()}}
     onRetry={canRetry?retry:undefined} failedImage={failedImage} onExport={()=>void exportHistory()} onOlder={()=>void older()} hasOlder={cursor!==null}/>

@@ -310,3 +310,8 @@ conversation_memory_policies.grant_json 兼容原单个计划对象，新写入�
 ## 2026-12-16 · 1.0.0-rc.4 回复节奏
 
 分段仅在前端显示。沿用原始消息正文、运行及轮次标识、单次提交、用量、语音与历史。浏览器偏好键 cyberlife.pace.<会话ID>。未变更数据库或增加调用。
+
+
+## 2026-12-16 · 联网方式与查询确认
+
+POST /conversations/{cid}/tool-preview 接收 mode 和 text，返回 chat 或实际工具路由、供应商、网络配置版本和模型版本。只在本地计算，不调用外部服务。提交沿用 tool_confirm、tool_revision 和模型版本校验。

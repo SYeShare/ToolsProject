@@ -12,7 +12,15 @@ import type {Character,Conversation,Message,Run,MemoryPolicy,MemoryMode} from '.
 import {active} from '../types'
 import type {InfoPolicy,InfoAudit} from '../pages/LocalChat'
 
-type Props={querying?:boolean;onRevokeText?:()=>void;attachments?:Attachment[];onAttachments?:(v:Attachment[])=>void;toolPhase?:string;toolMode?:import("../pages/LocalChat").ToolMode;onToolMode?:(v:import("../pages/LocalChat").ToolMode)=>void;conversation:Conversation;roles:Character[];messages:Message[];run:Run|null;draft:string;onDraft:(text:string)=>void;onSend:()=>void;onStop:()=>void;busy:boolean;disabled?:boolean;pending?:boolean;partial:string;speaker?:Character;demo?:boolean;error?:string;onRetry?:()=>void;failedImage?:boolean;onReconnect?:()=>void;onExport?:()=>void;onOlder?:()=>void;hasOlder?:boolean;onMention?:(id:string)=>void;mention?:string;maxTurns?:number;onTurns?:(n:number)=>void;external?:boolean;onManageMembers?:()=>void;onExchange?:()=>void;memoryPolicy?:MemoryPolicy;onMemoryPolicy?:(v:MemoryMode)=>void;infoPolicy?:InfoPolicy;infoAudit?:InfoAudit[];onInfoPolicy?:(v:MemoryMode)=>void}
+const modes={
+  off:['普通聊天 / 规则联网','适合日常陪伴。保留角色、历史和已授权记忆。开启后按规则查天气或公开资料，通常每个角色只请求一次模型。'],
+  auto:['自主联网 · 智能选择','只处理识别出的公开查询。官方 DeepSeek Flash 配有原生额度时用原生搜索，否则走通用工具。'],
+  native:['DeepSeek 原生联网','由官方 DeepSeek Flash 在服务端搜索。需开启原生额度，实际检索次数和费用可能超出预估。'],
+  native_read:['DeepSeek 原生阅读链接','只输入一个公开 HTTPS 网页地址，不带参数或片段。需开启原生额度和网页阅读，每个链接单独确认。'],
+  universal:['通用模型工具调用','适合支持工具调用的模型。最多搜索一次、请求模型两次。搜索服务仅接收当前问题的原文片段。']
+} as const
+
+type Props={toolReview?:React.ReactNode;nativeCapable?:boolean;remembered?:boolean;onForget?:()=>void;querying?:boolean;onRevokeText?:()=>void;attachments?:Attachment[];onAttachments?:(v:Attachment[])=>void;toolPhase?:string;toolMode?:import("../pages/LocalChat").ToolMode;onToolMode?:(v:import("../pages/LocalChat").ToolMode)=>void;conversation:Conversation;roles:Character[];messages:Message[];run:Run|null;draft:string;onDraft:(text:string)=>void;onSend:()=>void;onStop:()=>void;busy:boolean;disabled?:boolean;pending?:boolean;partial:string;speaker?:Character;demo?:boolean;error?:string;onRetry?:()=>void;failedImage?:boolean;onReconnect?:()=>void;onExport?:()=>void;onOlder?:()=>void;hasOlder?:boolean;onMention?:(id:string)=>void;mention?:string;maxTurns?:number;onTurns?:(n:number)=>void;external?:boolean;onManageMembers?:()=>void;onExchange?:()=>void;memoryPolicy?:MemoryPolicy;onMemoryPolicy?:(v:MemoryMode)=>void;infoPolicy?:InfoPolicy;infoAudit?:InfoAudit[];onInfoPolicy?:(v:MemoryMode)=>void}
 const time=(date:string)=>new Date(date).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false})
 export function Chat(p:Props){
   const viewport=useRef<HTMLDivElement>(null)
@@ -61,6 +69,7 @@ export function Chat(p:Props){
     return ()=>observer.disconnect()
   },[p.draft])
 
+  const mode=p.toolMode??'off'
   const toolsOn=!!p.toolMode&&p.toolMode!=='off'
   const online=toolsOn||p.infoPolicy?.mode==='confirm'||!!p.infoPolicy?.valid
   const hint=p.querying?'正在联网查询':online?'关闭联网查询':'开启联网查询'
@@ -82,7 +91,7 @@ export function Chat(p:Props){
   },[p.messages,p.partial,running,pace.shown,pace.speed])
   useEffect(()=>{if(!p.hasOlder)prepend.current=null},[p.hasOlder])
   useEffect(()=>{if(p.disabled||p.busy||p.pending||running)setVoiceOpen(false)},[p.disabled,p.busy,p.pending,running])
-  const canSend=!attachmentBusy&&!p.disabled&&!p.busy&&!running&&(p.pending||!!p.draft.trim())
+  const canSend=!p.toolReview&&!attachmentBusy&&!p.disabled&&!p.busy&&!running&&(p.pending||!!p.draft.trim())
   function send(){if(canSend&&!voiceOpen&&!speech){setMore(false);setMentionOpen(false);p.onSend()}}
   return <section className="chat" onDragOver={e=>{if(e.dataTransfer.types.includes("Files"))e.preventDefault()}} onDrop={e=>{if(e.dataTransfer.types.includes("Files"))e.preventDefault()}}>
     <div className="chat-header">
@@ -93,10 +102,31 @@ export function Chat(p:Props){
         {p.onExport&&<button className="icon-button" title="导出历史" aria-label="导出历史" onClick={p.onExport}><Download size={18}/></button>}
         {!p.demo&&p.memoryPolicy&&<div className="context-toolbar">{p.onRevokeText&&<button className="context-toggle" title="撤销当前会话普通文字授权，下次发送重新确认" disabled={running||p.busy||p.pending} onClick={p.onRevokeText}>撤销文字授权</button>}{p.memoryPolicy?<><label className="context-toggle"><select title="记忆使用策略" aria-label="记忆策略" value={p.memoryPolicy.mode} disabled={p.busy||running||p.pending} onChange={e=>p.onMemoryPolicy?.(e.target.value as MemoryMode)}><option value="off">记忆关闭</option><option value="confirm">记忆确认</option><option value="auto">记忆自动</option></select></label>{p.memoryPolicy.mode==='auto'&&<span>{p.memoryPolicy.valid?'自动授权有效':'发送时确认记忆授权'}</span>}{p.memoryPolicy.mode==='auto'&&!p.memoryPolicy.valid&&<button className="secondary" disabled={p.busy||running||p.pending} onClick={()=>p.onMemoryPolicy?.('auto')}>现在确认</button>}</>:<span>{group?(p.external?'外部群聊记忆需确认':'Mock 群聊自动检索本群记忆'):'Mock 私聊自动检索本会话记忆'}</span>}</div>}
         {!p.demo&&<details className="network-settings">
-          <summary>联网设置</summary>
-          {p.toolMode!==undefined&&<div className="info-policy"><select aria-label="自主联网方式" title="仅本次公开问题，逐次确认" value={p.toolMode} disabled={running||p.busy||p.pending||p.disabled} onChange={e=>p.onToolMode?.(e.target.value as import("../pages/LocalChat").ToolMode)}><option value="off">普通聊天 / 规则联网</option><option value="auto">自主联网 · 智能选择</option><option value="native">DeepSeek 原生联网</option><option value="native_read">DeepSeek 原生阅读链接</option><option value="universal">通用模型工具调用</option></select></div>}
-          {p.infoPolicy&&<div className="info-policy"><select aria-label="联网策略" title="本会话联网策略" disabled={p.busy||running||p.pending||p.disabled} value={p.infoPolicy.mode} onChange={e=>p.onInfoPolicy?.(e.target.value as MemoryMode)}><option value="off">联网关闭</option><option value="confirm">联网确认</option><option value="auto">联网自动</option></select>{p.infoPolicy.mode==="auto"&&!p.infoPolicy.valid&&<button className="secondary" disabled={p.busy||running||p.pending} onClick={()=>p.onInfoPolicy?.("auto")}>重新授权联网</button>}</div>}
-          <button className="secondary" disabled={p.busy||running||p.pending||p.disabled} onClick={()=>setInfoOpen(true)}>手动查询</button>
+          <summary>联网设置{toolsOn?' · '+modes[mode][0]:''}{p.remembered?' · 已记住':''}</summary>
+          <div className="network-options">
+            {p.toolMode!==undefined&&<label>联网方式
+              <select aria-label="自主联网方式" aria-describedby="network-tip" value={mode}
+                disabled={running||p.busy||p.pending||p.disabled}
+                onChange={e=>p.onToolMode?.(e.target.value as keyof typeof modes)}>
+                {(Object.keys(modes) as (keyof typeof modes)[]).map(k=>{
+                  const unavailable=(k==='native'||k==='native_read')&&!p.nativeCapable
+                  return <option key={k} value={k} disabled={unavailable} title={modes[k][1]}>{modes[k][0]}{unavailable?'（需官方 Flash）':''}</option>
+                })}
+              </select>
+            </label>}
+            <p id="network-tip" aria-live="polite">{modes[mode][1]}</p>
+            {!toolsOn&&p.infoPolicy&&<>
+              <label>本会话策略<select aria-label="联网策略" disabled={p.busy||running||p.pending||p.disabled} value={p.infoPolicy.mode} onChange={e=>p.onInfoPolicy?.(e.target.value as MemoryMode)}>
+                <option value="off">联网关闭</option><option value="confirm">查询前确认</option><option value="auto">自动联网 · 7 天</option>
+              </select></label>
+              <p>{p.infoPolicy.mode==='off'?'当前不自动查询。点击地球可开启。':p.infoPolicy.mode==='confirm'?'只有需要查询时才确认，闲聊不搜索。':p.infoPolicy.valid?(p.infoPolicy.public_search?'已授权按需查询。':'旧授权下自然语言搜索仍需确认。')+' 有效至 '+new Date(p.infoPolicy.expires_at!).toLocaleString():'授权已失效，当前不自动联网。'}</p>
+              {p.infoPolicy.mode==='auto'&&(!p.infoPolicy.valid||!p.infoPolicy.public_search)&&<button className="secondary" disabled={p.busy||running||p.pending||p.disabled} onClick={()=>p.onInfoPolicy?.('auto')}>重新授权联网</button>}
+            </>}
+            {toolsOn&&<p>{mode==='native_read'?'仅阅读模式。':'闲聊按普通对话发送。可用「搜索：关键词」明确发起查询。'}工具查询只发本条，不附角色、历史和记忆。普通联网策略暂不生效。</p>}
+            {p.remembered&&<button className="secondary" onClick={p.onForget}>撤销本次联网授权</button>}
+            {p.toolMode!==undefined&&<details><summary>五种方式有什么区别？</summary>{Object.entries(modes).map(([k,[name,tip]])=><p key={k}><strong>{name}</strong><br/>{tip}</p>)}</details>}
+            <button className="secondary" disabled={p.busy||running||p.pending||p.disabled} onClick={()=>setInfoOpen(true)}>手动查询</button>
+          </div>
         </details>}
       </div>
       <div className="chat-subtitle">{p.demo?'界面演示 · 对话为本地示例，不使用模型、不写数据库':group?(p.external?(p.memoryPolicy?.mode==='auto'&&p.memoryPolicy.valid?'多模型群聊 · 自动授权 · 有限轮次':p.onRevokeText?'多模型群聊 · 已记住发言计划':p.memoryPolicy?.mode==='confirm'?'多模型群聊 · 逐次确认记忆':'多模型群聊 · 首次确认发言计划'):'本地 Mock 群聊 · 有限轮次 · 历史保存于本机'):p.external?(p.memoryPolicy?.mode==='auto'&&p.memoryPolicy.valid?'外部模型私聊 · 自动授权有效':p.onRevokeText?'外部模型私聊 · 文字已授权':p.memoryPolicy?.mode==='confirm'?'外部模型私聊 · 逐次确认记忆':'外部模型私聊 · 首次发送确认'):'本地 Mock 私聊 · 历史保存于本机'}{p.onTurns&&<label className="turn-setting">回复轮次 <select value={p.maxTurns??3} disabled={running||p.busy||p.pending} onChange={e=>p.onTurns?.(Number(e.target.value))}>{Array.from({length:10},(_,i)=><option key={i+1}>{i+1}</option>)}</select></label>}</div>
@@ -123,6 +153,7 @@ export function Chat(p:Props){
     </div>
     {newBelow&&<button className="jump" onClick={()=>{follow.current=true;const el=viewport.current;if(el)el.scrollTop=el.scrollHeight;setNewBelow(false)}}><ArrowDown size={14}/>最新消息</button>}
     {p.error&&<div className="chat-error" role="alert"><span>{p.error}</span>{p.onReconnect&&<button onClick={p.onReconnect} disabled={p.busy}><RefreshCw size={14}/>重新同步</button>}</div>}
+    {p.toolReview}
     <div className="composer-stack">
     {!p.demo&&!group&&p.onAttachments&&<AttachmentPicker open={pickerOpen} setOpen={setPickerOpen} key={'attachment-'+p.conversation.id} selected={p.attachments??[]} onChange={p.onAttachments} onBusy={setAttachmentBusy} disabled={!!(p.busy||p.pending||running||p.disabled)}/>}
     {!p.demo&&<div className="more-panel" role="group" aria-label="更多功能" ref={panel} hidden={!more}>

@@ -8,9 +8,9 @@ import {RoleVoice} from './RoleVoice'
 import {RoleAvatar} from './RoleAvatar'
 import {PersonaHistory} from './PersonaHistory'
 const voices=[
-  {name:'活泼直率',persona:'好奇心强，爱分享小发现，玩笑有分寸。',style:'短句为主，偶尔用表情。聊得开心时会接梗，朋友疲惫时少追问。',reply:'今天电量见底了吧，先瘫会儿 😄'},
-  {name:'温柔细腻',persona:'善于察觉细节，愿意倾听，尊重对方安静的需要。',style:'语气轻柔，先接住情绪。避免空泛鼓励，给对方留白。',reply:'嗯，辛苦啦。想安静一会儿也好。'},
-  {name:'理性务实',persona:'独立、有主见，重视事实，也懂得适时收住建议。',style:'简短直接，偶尔冷幽默。对方求助时先说最有用的一步。',reply:'那今天就到这儿。剩下的，明天再算。'},
+  {name:'活泼直率',persona:'好奇心强，爱分享小发现，玩笑有分寸。',style:'短句为主，偶尔分两三条接话或用表情。聊得开心时会接梗，朋友疲惫时少追问。',reply:'今天电量见底了吧，先瘫会儿 😄'},
+  {name:'温柔细腻',persona:'善于察觉细节，愿意倾听，尊重对方安静的需要。',style:'语气轻柔，先接住情绪，需要时另起一段。避免空泛鼓励，给对方留白。',reply:'嗯，辛苦啦。想安静一会儿也好。'},
+  {name:'理性务实',persona:'独立、有主见，重视事实，也懂得适时收住建议。',style:'简短直接，尽量一条说完，偶尔冷幽默。对方求助时先说最有用的一步。',reply:'那今天就到这儿。剩下的，明天再算。'},
 ] as const
 
 function VoicePresets({draft,update}:{draft:CharacterDraft;update:(d:CharacterDraft)=>void}){

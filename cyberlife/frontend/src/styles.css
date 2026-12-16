@@ -350,3 +350,6 @@ nav {display:flex;flex-direction:column;gap:2px;overflow:auto;min-height:0;scrol
 .voice-presets p,.voice-presets blockquote{margin:5px 0;line-height:1.6}
 .voice-presets blockquote{padding:8px 12px;background:white;border-radius:10px}
 .voice-presets small{display:block}
+
+.ai-message .bubble+.bubble{margin-top:7px;border-top-left-radius:10px}
+.more-panel .pace-choice select{margin-left:auto;width:auto;max-width:60%;font-size:13px;padding:5px 8px;border:1px solid var(--border);border-radius:8px;background:white;color:#51449a}

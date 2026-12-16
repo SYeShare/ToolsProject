@@ -242,6 +242,21 @@ try{
     await check('!document.querySelector(".drop-hint")','drag hint clears on leave')
     await input('多行输入\n第二行\n第三行')
     await check('document.querySelector(".composer textarea").offsetHeight>65','composer grows with content')
+    // Only the isolated browser sees this three-paragraph history fixture.
+    await evaluate('('+function(){
+      const saved=window.fetch
+      window.__sends=0
+      window.fetch=async(url,options)=>{
+        if(String(url).endsWith('/messages')&&options?.method==='POST')window.__sends++
+        const res=await saved(url,options)
+        if(!String(url).includes('/messages?limit=50'))return res
+        const page=await res.json()
+        for(const m of page.items)if(m.sender_kind==='character')m.content='Mock 等等。\n\n昨天不是修好了吗？\n\n哪里又出问题了？'
+        return Response.json(page)
+      }
+      window.__restore=()=>{window.fetch=saved}
+      return true
+    }.toString()+')()')
     await input('联调：第一条消息')
     await check('document.querySelector(".composer textarea").offsetHeight<60','composer shrinks with content')
     await check('!'+button('发送')+'?.disabled','local composer ready')
@@ -250,6 +265,15 @@ try{
     await check('document.querySelector(".run-note")?.textContent.includes("本轮交流结束")&&document.querySelectorAll(".message").length===2','local SSE committed')
     await check('document.querySelector(".ai-message .bubble")?.textContent.includes("Mock")','real local mock response')
     await check('document.querySelector(".ai-message .model-source")?.textContent==="Mock"&&document.querySelector(".details")?.textContent.includes("生成耗时")','model source and turn telemetry')
+    await check('document.querySelectorAll(".ai-message .bubble").length===3&&document.querySelectorAll(".speech-message-button").length===1&&window.__sends===1','three bubbles share one send and one speech action')
+    await click('document.querySelector(".more-toggle")')
+    const setPace=async value=>evaluate('(()=>{const s=document.querySelector(".pace-choice select");s.value='+JSON.stringify(value)+';s.dispatchEvent(new Event("change",{bubbles:true}));return true})()')
+    await setPace('single')
+    await check('document.querySelectorAll(".ai-message .bubble").length===1&&document.querySelector(".ai-message .bubble").textContent.includes("哪里又出问题了")','single mode retains entire reply')
+    await setPace('quick')
+    await check('document.querySelectorAll(".ai-message .bubble").length===3&&window.__sends===1','quick mode never resends')
+    await click('document.querySelector(".more-toggle")')
+    await evaluate('window.__restore();true')
     await screenshot('local-private-1280x800.png')
     await input('未发送的私聊草稿')
     await click(button('系统设置'))
@@ -257,6 +281,7 @@ try{
     await check('document.querySelector("textarea[aria-label=输入消息]")?.value==="未发送的私聊草稿"&&!'+button('发送')+'?.disabled','private draft survives settings navigation')
     await call('Page.reload')
     await check('document.querySelector(".connection")?.textContent.includes("本地服务已连接")&&document.querySelectorAll(".message").length===2','reload restores local history')
+    await check('document.querySelector(".pace-choice select").value==="quick"','pace preference survives reload')
     await input('联调：取消消息')
     await check('!'+button('发送')+'?.disabled','local composer ready after reload')
     await click(button('发送'))

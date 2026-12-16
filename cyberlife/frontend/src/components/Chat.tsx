@@ -1,6 +1,7 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {Plus,ImagePlus,Volume2,Globe,Mic,LoaderCircle,AtSign,Send,Square,Users,RefreshCw,Download,ArrowDown,ChevronUp} from 'lucide-react'
 import {Avatar,Empty} from './Shell'
+import {parts,speeds,useReplyPace} from './replyPace'
 import {Markdown} from './Markdown'
 import {InfoTools} from './InfoTools'
 import {VoiceInput} from './VoiceInput'
@@ -70,6 +71,7 @@ export function Chat(p:Props){
   const group=p.conversation.kind==='group'
   const members=p.conversation.member_ids.map(id=>p.roles.find(r=>r.id===id)).filter((r):r is Character=>!!r)
   const running=active(p.run)
+  const pace=useReplyPace(p.conversation.id,p.run,p.messages.at(-1),p.partial)
   useEffect(()=>setSpeech(null),[p.conversation.id])
   useLayoutEffect(()=>{
     const el=viewport.current
@@ -77,7 +79,7 @@ export function Chat(p:Props){
     if(prepend.current!==null){el.scrollTop=el.scrollHeight-prepend.current;prepend.current=null}
     else if(follow.current){el.scrollTop=el.scrollHeight;setNewBelow(false)}
     else setNewBelow(true)
-  },[p.messages,p.partial,running])
+  },[p.messages,p.partial,running,pace.shown,pace.speed])
   useEffect(()=>{if(!p.hasOlder)prepend.current=null},[p.hasOlder])
   useEffect(()=>{if(p.disabled||p.busy||p.pending||running)setVoiceOpen(false)},[p.disabled,p.busy,p.pending,running])
   const canSend=!attachmentBusy&&!p.disabled&&!p.busy&&!running&&(p.pending||!!p.draft.trim())
@@ -105,10 +107,17 @@ export function Chat(p:Props){
       {!p.messages.length&&!running&&<Empty title="开始新的对话" description="输入一条消息，与当前角色开始交流。"/>}
       {p.messages.map(m=><div className={'message '+(m.sender_kind==='user'?'user-message':'ai-message')} key={m.id}>
         <Avatar role={p.roles.find(r=>r.id===m.character_id)} name={m.display_name_snapshot} historical snapshotId={m.avatar_asset_id}/>
-        <div className="message-body"><div className="message-meta"><strong>{m.display_name_snapshot}</strong>{m.sender_kind==='system'&&<span className="ai-badge">主动任务</span>}{m.sender_kind==='character'&&<span className="ai-badge">{!p.demo&&!m.run_id?"定时":"AI"}</span>}{m.model_source&&<span className="model-source" title={(m.model_source.model_name||m.model_source.model_label)+" · "+(m.model_source.base_url||"本地 Mock")}>{m.model_source.provider==="mock"?"Mock":m.model_source.model_label}</span>}<time>{time(m.created_at)}</time></div><div className="bubble">{m.sender_kind==="character"?<Markdown text={m.content}/>:m.content}{!!m.attachments?.length&&<div className="attachment-list">{m.attachments.map(a=><AttachmentThumb key={a.asset_id} asset={a}/>)}</div>}{!p.demo&&m.sender_kind==="character"&&m.character_id&&<button className="secondary speech-message-button" disabled={p.busy||running||!!p.pending||voiceOpen} onClick={()=>setSpeech({cid:p.conversation.id,mid:m.id,rid:m.character_id!})}>语音播放</button>}{m.model_source?.tool_summary&&<details className="used-context"><summary>{m.model_source.tool_summary.mode.startsWith('native')?'原生联网':'通用联网'} · {m.model_source.tool_summary.counts===null?'次数未知':'搜索 '+(m.model_source.tool_summary.counts.tool_search??0)+' 次 · 抓取 '+(m.model_source.tool_summary.counts.tool_fetch??0)+' 次'}</summary>{m.model_source.tool_summary.sources.map((s,i)=><p key={i}>{s.title} · {s.url}</p>)}<p className="muted">外部资料仅供参考。</p></details>}</div></div>
+        <div className="message-body"><div className="message-meta"><strong>{m.display_name_snapshot}</strong>{m.sender_kind==='system'&&<span className="ai-badge">主动任务</span>}{m.sender_kind==='character'&&<span className="ai-badge">{!p.demo&&!m.run_id?"定时":"AI"}</span>}{m.model_source&&<span className="model-source" title={(m.model_source.model_name||m.model_source.model_label)+" · "+(m.model_source.base_url||"本地 Mock")}>{m.model_source.provider==="mock"?"Mock":m.model_source.model_label}</span>}<time>{time(m.created_at)}</time></div>{(()=>{
+          const chunks=pace.enabled&&m.sender_kind==='character'&&m.run_id&&!m.model_source?.tool_summary?parts(m.content):[m.content]
+          const visible=pace.latestId===m.id?pace.shown:3
+          return chunks.slice(0,visible).map((text,i)=><div className="bubble" key={i}>
+            {m.sender_kind==="character"?<Markdown text={text}/>:text}
+            {i===chunks.length-1&&<>{!!m.attachments?.length&&<div className="attachment-list">{m.attachments.map(a=><AttachmentThumb key={a.asset_id} asset={a}/>)}</div>}{!p.demo&&m.sender_kind==="character"&&m.character_id&&<button className="secondary speech-message-button" disabled={p.busy||running||!!p.pending||voiceOpen} onClick={()=>setSpeech({cid:p.conversation.id,mid:m.id,rid:m.character_id!})}>语音播放</button>}{m.model_source?.tool_summary&&<details className="used-context"><summary>{m.model_source.tool_summary.mode.startsWith('native')?'原生联网':'通用联网'} · {m.model_source.tool_summary.counts===null?'次数未知':'搜索 '+(m.model_source.tool_summary.counts.tool_search??0)+' 次 · 抓取 '+(m.model_source.tool_summary.counts.tool_fetch??0)+' 次'}</summary>{m.model_source.tool_summary.sources.map((s,i)=><p key={i}>{s.title} · {s.url}</p>)}<p className="muted">外部资料仅供参考。</p></details>}</>}
+          </div>)
+        })()}</div>
       </div>)}
-      {running&&(p.run?.status==='queued'||p.run?.completed_turns===undefined||p.run.current_turn>p.run.completed_turns)&&<div className="message ai-message"><Avatar role={p.speaker??members[0]}/><div className="message-body"><div className="message-meta"><strong>{p.speaker?.name??members[0]?.name??'角色'}</strong><span className="ai-badge">AI</span></div><div className="bubble typing">{p.partial||<><span className="typing-dots"><i/><i/><i/></span>{p.run?.status==='queued'?'等待运行…':p.toolPhase||'正在输入…'}</>}</div></div></div>}
-      {p.run&&!running&&<div className="run-note">{p.run.status==='completed'?'本轮交流结束':p.run.status==='cancelled'?'已停止 · 未完成回复不会保存':p.run.status==='interrupted'?'运行已中断':'运行失败'}{p.run.error_code&&p.run.status!=='cancelled'?' · '+p.run.error_code:''}{p.run.status==='completed'&&p.run.context_memory_count!==undefined?' · 已发送记忆 '+p.run.context_memory_count+' 条'+(p.run.context_relation_included?'、关系设定':''):''}{p.run.status==='completed'&&p.run.group_memory_deliveries!==undefined?' · 记忆发送合计 '+p.run.group_memory_deliveries+' 条次':''}{p.failedImage&&' · 请重新选择图片并确认发送'}</div>}
+      {running&&(p.run?.status==='queued'||p.run?.completed_turns===undefined||p.run.current_turn>p.run.completed_turns)&&<div className="message ai-message"><Avatar role={p.speaker??members[0]}/><div className="message-body"><div className="message-meta"><strong>{p.speaker?.name??members[0]?.name??'角色'}</strong><span className="ai-badge">AI</span></div>{p.partial?(pace.enabled?parts(p.partial):[p.partial]).slice(0,pace.shown).map((text,i)=><div className="bubble typing" key={i}>{text}</div>):<div className="bubble typing"><><span className="typing-dots"><i/><i/><i/></span>{p.run?.status==='queued'?'等待运行…':p.toolPhase||'正在输入…'}</></div>}</div></div>}
+      {p.run&&!running&&!pace.waiting&&<div className="run-note">{p.run.status==='completed'?'本轮交流结束':p.run.status==='cancelled'?'已停止 · 未完成回复不会保存':p.run.status==='interrupted'?'运行已中断':'运行失败'}{p.run.error_code&&p.run.status!=='cancelled'?' · '+p.run.error_code:''}{p.run.status==='completed'&&p.run.context_memory_count!==undefined?' · 已发送记忆 '+p.run.context_memory_count+' 条'+(p.run.context_relation_included?'、关系设定':''):''}{p.run.status==='completed'&&p.run.group_memory_deliveries!==undefined?' · 记忆发送合计 '+p.run.group_memory_deliveries+' 条次':''}{p.failedImage&&' · 请重新选择图片并确认发送'}</div>}
       {!!p.infoAudit?.length&&<details className="used-context info-audit"><summary>联网调用记录（最近 {p.infoAudit.length} 条）</summary>{p.infoAudit.map(a=><p key={a.id}>{a.kind==="weather"?"天气":"搜索"} · {a.query} · {a.source} · {a.status==="completed"?"成功":a.error_code||a.status} · {a.elapsed_ms===null?"—":(a.elapsed_ms/1000).toFixed(2)+"s"} · {new Date(a.created_at).toLocaleString()}</p>)}</details>}
       {!running&&!!p.run?.used_contexts?.length&&<details className="used-context"><summary>查看本次使用记忆与关系</summary>{p.run.used_contexts.map(x=><section key={x.turn_index}><strong>第{x.turn_index}轮 · {x.character_name}</strong><pre className="context-preview">{[x.text,x.local_memories.join('\n')].filter(Boolean).join('\n\n')||'无额外资料'}</pre></section>)}<p className="muted">已完成轮次的实际资料快照（含虚构状态，如有）；删除原记忆不会删除历史快照。</p></details>}
     </div>
@@ -119,6 +128,11 @@ export function Chat(p:Props){
     {!p.demo&&<div className="more-panel" role="group" aria-label="更多功能" ref={panel} hidden={!more}>
       {!group&&p.onAttachments&&<button className="add-picture" disabled={!!(p.busy||p.pending||running||p.disabled||attachmentBusy||(p.attachments?.length??0)>=4)}
         onClick={()=>{setPickerOpen(true);setMore(false)}}><ImagePlus size={18}/>图片附件</button>}
+      <label className="pace-choice">回复节奏
+        <select aria-label="回复节奏" value={pace.speed} onChange={e=>pace.choose(e.target.value as keyof typeof speeds)}>
+          {Object.entries(speeds).map(([value,title])=><option key={value} value={value}>{title}</option>)}
+        </select>
+      </label>
       <AutoSpeech onActive={setReading} onAttention={setAttention} key={p.conversation.id} cid={p.conversation.id} group={group} disabled={!!p.disabled} blocked={!!(p.busy||running||p.pending||voiceOpen||speech||infoOpen||attachmentBusy)} wake={(p.run?.id??'')+':'+(p.run?.status??'')+':'+(p.messages.at(-1)?.seq??0)} onRecord={()=>{setMore(false);setVoiceOpen(true)}}/>
     </div>}
     <div className="composer">

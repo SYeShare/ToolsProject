@@ -58,3 +58,24 @@ def test_auto_followup_retry(tmp_path):
         assert all("INTERVIEW" in call["messages"][0]["content"] for call in calls)
         assert chat("晚安")["status"]=="completed"
         assert "INTERVIEW" not in calls[-1]["messages"][0]["content"]
+
+
+def test_three_bubbles_cost_one_generation(tmp_path):
+    from test_group import history
+    calls=[]
+    def handler(req):
+        calls.append(json.loads(req.content))
+        return response("等等。\n\n昨天不是修好了吗？\n\n这次我来")
+    with client(tmp_path,handler) as c:
+        cid,_,_,model=setup(c)
+        payload=body(model,content="设备又出问题了。")
+        done,events=finish(c,submit(c,cid,payload))
+        assert done["status"]=="completed" and done["completed_turns"]==1
+        assert len(calls)==1 and "空行" in calls[0]["messages"][0]["content"]
+        assert len(done["turn_metrics"])==1
+        assert done["turn_metrics"][0]["output_tokens"]==5
+        assert events.count("event: message.committed")==1
+        replies=[m for m in history(c,cid) if m["sender_kind"]=="character"]
+        assert len(replies)==1 and replies[0]["content"].split("\n\n")==["等等。","昨天不是修好了吗？","这次我来回复"]
+        assert submit(c,cid,payload).json()["run_id"]==done["id"]
+        assert len(calls)==1

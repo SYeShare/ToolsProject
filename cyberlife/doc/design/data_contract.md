@@ -290,3 +290,8 @@ DeepSeek 官方 HTTPS 根地址与 /v1 支持代理 198.18.0.0/16 映射，仍�
 ## 2026-12-16 会话联网与角色模型切换
 
 PATCH info-policy 新增可选 public_search 布尔值，默认 false。仅新确认的 auto 授权设置 true 后可免逐次确认自然语言检索。沿用 guard 文本列，以 public: 前缀区分，旧授权不扩大，预览令牌仍绑定当前版本。
+
+
+## 2026-12-16 · 1.0.0-rc.2 源码候选
+
+build-info.json 增加 revision，值为项目 Git 短提交号，构建时存在未提交改动则追加 -dirty。无 Git 信息时为 null。数据库仍为 schema46。

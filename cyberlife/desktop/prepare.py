@@ -74,7 +74,7 @@ def prepare(desktop_only=False):
             if metadata.version(name) != version:
                 outdated.append(name)
         package = json.loads((WEB / "package.json").read_text("utf8"))
-        inputs = [ROOT / "version.json", WEB / "src", WEB / "index.html",
+        inputs = [ROOT / "version.json", ROOT / "CHANGELOG.md", WEB / "src", WEB / "index.html",
                   WEB / "package.json", WEB / "package-lock.json", WEB / "vite.config.ts",
                   WEB / "tsconfig.json"]
         if (WEB / "public").is_dir():
@@ -89,7 +89,23 @@ def prepare(desktop_only=False):
                 raise RuntimeError(f"Missing {name}. Run Prepare-CyberLife.bat first.")
         if outdated:
             print("Dependency versions differ:", ", ".join(outdated), "- run Prepare-CyberLife.bat to update.")
-        ensure("frontend", inputs, [DIST, DIST / "index.html", DIST / "build-info.json"], build_web)
+        # A commit can change the build label without changing any source files.
+        def git(*args):
+            return subprocess.check_output(["git", *args, "--", "."], cwd=ROOT,
+                                           stderr=subprocess.DEVNULL, timeout=4).strip()
+        revision = None
+        try:
+            short = git("log", "-1", "--format=%h").decode("ascii")
+            if short:
+                revision = short + ("-dirty" if git("status", "--porcelain") else "")
+        except (OSError, subprocess.SubprocessError):
+            pass
+        info = DIST / "build-info.json"
+        try:
+            stale = json.loads(info.read_text("utf8")).get("revision") != revision
+        except (OSError, ValueError, AttributeError):
+            stale = True
+        ensure("frontend", inputs, [DIST, DIST / "index.html", info], build_web, stale)
     desktop = ROOT / "desktop"
     ensure("desktop", [ICON, desktop / "Host.cs", desktop / "Host.config",
                        desktop / "Host.manifest", desktop / "build.py"],

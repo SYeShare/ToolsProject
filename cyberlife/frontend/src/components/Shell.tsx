@@ -1,8 +1,10 @@
-import {useState,useEffect,type ReactNode} from 'react'
+import {useRef,useState,useEffect,type ReactNode} from 'react'
 import {apiImage} from '../api/client'
 import {Box,Database,Settings,MessageCircle,Users,Layers,ListTodo,Link2,ShieldCheck,Plus,ChevronDown,UserRound,PanelRight,Power} from 'lucide-react'
 import type {Character,Conversation,Usage} from '../types'
-declare const __CYBERLIFE_BUILD__:{version:string;stage:string;built_at:string;kind:string}
+import {Markdown} from './Markdown'
+declare const __CYBERLIFE_CHANGES__:string
+declare const __CYBERLIFE_BUILD__:{revision:string|null;version:string;stage:string;built_at:string;kind:string}
 const build=__CYBERLIFE_BUILD__
 const buildDate=new Date(build.built_at)
 const dateTime=new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false,timeZoneName:'short'}).format(buildDate)
@@ -22,6 +24,28 @@ export function Avatar({role,name,size='normal',historical=false,snapshotId}:{ro
     return()=>{c.abort();if(url)URL.revokeObjectURL(url)}
   },[id])
   return <span className={'avatar avatar-'+size} style={{background:'linear-gradient(145deg,'+color+',#d8d3ff)'}} aria-label={label}>{id&&src?.id===id?<img className="role-avatar-image" src={src.url} alt="" onError={()=>setSrc(null)}/>:<span>{Array.from(label).slice(-1).join('')}</span>}</span>
+}
+function BuildDetails(){
+  const dialog=useRef<HTMLDialogElement>(null)
+  const revision=build.revision?.replace('-dirty',' · 未提交')??'无提交信息'
+  return <footer className="side-footer">
+    <button className="version-open" aria-haspopup="dialog" title="查看版本与更新日志" onClick={()=>dialog.current?.showModal()}>
+      <strong className="version-number">CyberLife v{build.version}</strong>
+      <span className="version-revision">{revision}</span>
+      <span className="version-date">{build.kind==='build'?'构建时间':'开发启动时间'}：<time dateTime={build.built_at}>{dateTime}</time></span>
+      <span className="version-stage">{build.stage.includes('candidate')?'候选版':build.stage} · 查看更新日志 ›</span>
+    </button>
+    <dialog className="version-dialog" ref={dialog} aria-labelledby="version-title">
+      <header><h2 id="version-title">版本与更新日志</h2>
+        <button className="secondary" onClick={()=>dialog.current?.close()}>关闭日志</button>
+      </header>
+      <div className="version-summary">
+        <strong>CyberLife v{build.version} · {revision}</strong>
+        <div>{dateTime} · {build.stage}</div>
+      </div>
+      <Markdown text={__CYBERLIFE_CHANGES__.replace(/^# 更新日志\s*/,'')}/>
+    </dialog>
+  </footer>
 }
 function City(){
   return <svg className="city" viewBox="0 0 240 150" aria-hidden="true"><defs><linearGradient id="city" x2="0" y2="1"><stop stopColor="#c9c8ff" stopOpacity=".15"/><stop offset="1" stopColor="#a59cfa" stopOpacity=".6"/></linearGradient></defs><g fill="url(#city)" stroke="#e3dfff"><path d="M0 150V85h20v-34h18v99M41 150V31l15-12 17 11v120M77 150V67h27v83M112 150V44h22v106M140 150V72h27v78M179 150V22l18-10 12 10v128M215 150V50h25v100"/><path d="M0 137Q120 80 240 81V93Q120 99 0 147Z" fill="#d9d6ff" stroke="#f6f3ff" strokeWidth="3"/></g><g stroke="#fff" opacity=".7"><path d="M48 38v74m8-70v75m8-70v70M184 29v60m7-65v64m9-60v63M27 62v45"/></g></svg>
@@ -49,7 +73,7 @@ export function Shell(p:Props){
         <button className="new-session" onClick={p.onNew}><Plus size={19}/>新建会话</button>
         <div className="side-divider"/>
         <nav>{navItems.map(({id,label,Icon})=><button key={id} className={'nav-item '+(p.page===id?'selected':'')} onClick={()=>p.onPage(id)}><Icon size={19}/>{label}</button>)}</nav>
-        <City/><footer className="side-footer" title={build.stage+' · UTC '+build.built_at}><strong className="version-number">CyberLife v{build.version}</strong><span className="version-date">{build.kind==='build'?'构建时间':'开发启动时间'}：<time dateTime={build.built_at}>{dateTime}</time></span><span className="version-stage">开发版 · {build.stage.match(/CL\d+/)?.[0]?.replace('CL','CL-')??build.stage}</span></footer>
+        <City/><BuildDetails/>
       </aside>
       <main className="main-panel">{p.children}</main>
       {p.details&&<aside className="details">{p.details}</aside>}

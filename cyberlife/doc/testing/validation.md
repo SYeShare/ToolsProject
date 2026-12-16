@@ -523,3 +523,8 @@ v0.9.0-rc.1 / P9-release-candidate，schema46，dist-v46-personal-rc1；后端�
 ## 2026-12-16 模型绑定及联网开关
 
 前端 npm run build 通过。test_auto_info、test_memory_policy、test_group_gateway、test_info_network 共 20 项通过。隔离 Edge smoke-ui.mjs --local 全流程通过，覆盖地球开关、手动查询、私聊语音、文字授权及撤销。模型切换由后端模拟接口验证。未进行真实调用或人工验收。
+
+
+## 2026-12-16 · 1.0.0-rc.2 源码候选
+
+前端 TypeScript 和 Vite 构建通过。隔离 Edge smoke-ui.mjs --local 429 项检查通过，包含版本、构建时间、提交标记、日志打开与关闭。test_release_compatibility.py 4 项通过。未打包、未运行正式服务，人工验收待做。

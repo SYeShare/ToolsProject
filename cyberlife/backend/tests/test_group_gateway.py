@@ -51,6 +51,10 @@ def test_group_multi_model_order_and_approval(tmp_path):
         finish(c,send(c,private,"PRIVATE_SENTINEL"))
         b=body()
         plan=preview(c,cid,b)
+        again=preview(c,cid,{**b,"content":"another","client_message_id":str(uuid4())})
+        assert again["text_scope"]==plan["text_scope"]
+        assert again["approval_token"]!=plan["approval_token"]
+        assert preview(c,cid,{**b,"max_turns":2})["text_scope"]!=plan["text_scope"]
         assert plan["requires_confirmation"] and plan["external_requests"]==2
         assert [t["character_id"] for t in plan["turns"]]==ids
         assert plan["max_external_output_tokens"]==2048

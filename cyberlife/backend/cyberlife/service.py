@@ -954,10 +954,11 @@ class ChatService:
                 "model_name":s["model"]["model_name"],"base_url":s["model"]["base_url"],
                 "model_revision":s["model"]["revision"],"history_from_seq":s["history_from_seq"],
                 "max_output_tokens":min(s["model"]["max_output_tokens"],self.settings.max_output_tokens)} for s in plan]
+        text_scope=hashlib.sha256(encode([cid,guard,turns]).encode()).hexdigest()
         for turn,(text,context) in zip(turns,contexts):
             turn["context_text"]=text
             turn["memory_count"]=len(context["memories"]) if context else 0
-        return {"approval_token":token,"requires_confirmation":external,"turns":turns,
+        return {"approval_token":token,"requires_confirmation":external,"turns":turns,"text_scope":text_scope,
                 "external_requests":sum(t["provider"]!="mock" for t in turns),
                 "max_external_output_tokens":sum(t["max_output_tokens"] for t in turns if t["provider"]!="mock")}
 

@@ -55,6 +55,32 @@ export function LocalChat({input,onDraft,conversation,role,roles,model,groupRead
   const [contextReview,setContextReview]=useState<{preview:ContextPreview;operation:Pending}|null>(null)
   const [groupReview,setGroupReview]=useState<{preview:GroupPreview;operation:Pending}|null>(null)
   const group=conversation.kind==='group'
+  const grantKey='cyberlife.text.v1.'+conversation.id
+  const scope=JSON.stringify([policy.revision,conversation.revision,conversation.member_ids.map(id=>[id,roles.find(r=>r.id===id)?.revision]),model?.id,model?.revision])
+  function readGrant(){
+    try{return localStorage.getItem(grantKey)}catch{return null}
+  }
+  const [grant,setGrant]=useState(readGrant)
+  useEffect(()=>{
+    const sync=()=>setGrant(readGrant())
+    window.addEventListener('storage',sync)
+    return ()=>window.removeEventListener('storage',sync)
+  },[grantKey])
+  function revokeText(){
+    try{localStorage.removeItem(grantKey);setGrant(null)}
+    catch{setError('无法清除浏览器授权，请检查浏览器存储设置。')}
+  }
+  function confirmText(message:string,plan='private'){
+    const value=scope+'|'+plan
+    if(plan&&readGrant()===value)return true
+    const note=plan?'本浏览器会记住此会话的普通文字发送和重试授权，配置或群聊计划改变后重新确认。可在聊天顶部撤销。':'仅确认本次发送。'
+    if(!window.confirm(message+'\n\n'+note+'不授权额外记忆、图片或工具。是否继续？'))return false
+    if(plan){
+      try{localStorage.setItem(grantKey,value);setGrant(value)}
+      catch{setGrant(null)}
+    }
+    return true
+  }
   const [exchangeOpen,setExchangeOpen]=useState(false)
   const [maxTurns,setMaxTurns]=useState(group?3:1)
   const [mention,setMention]=useState('')
@@ -187,7 +213,7 @@ export function LocalChat({input,onDraft,conversation,role,roles,model,groupRead
     if(group){if(!groupReady){setError('群成员或模型不可用，请管理成员');return null}return {}}
     if(!model||!model.enabled){setError('当前模型不可用，请在设置中启用或更换模型');return null}
     if(model.provider==='mock')return {}
-    if(!useContext&&!window.confirm('将角色设定、本会话历史及当前消息发送至 '+model.base_url+'（'+model.model_name+'）。可能产生费用，停止后也可能计费。'+(model.base_url.startsWith('http:')?'HTTP 明文传输，仅限已信任局域网。':'')+'确认继续？'))return null
+    if(!useContext&&!confirmText('将角色设定、本会话历史及当前消息发送至 '+model.base_url+'（'+model.model_name+'）。可能产生费用，停止后也可能计费。'+(model.base_url.startsWith('http:')?'HTTP 明文传输，仅限已信任局域网。':'')))return null
     return {approved_model_id:model.id,approved_model_revision:model.revision}
   }
   async function confirmGroup(operation:Pending){
@@ -200,7 +226,7 @@ export function LocalChat({input,onDraft,conversation,role,roles,model,groupRead
       })
       if(useContext&&preview.requires_confirmation){setGroupReview({preview,operation});reviewing=true;return}
       const lines=preview.turns.map((t,i)=>(i+1)+'. '+t.character_name+' → '+t.model_label+' / '+t.model_name+(t.provider==='mock'?'（本地）':' · '+t.base_url+(t.base_url.startsWith('http:')?'（HTTP 明文）':'')+' · 版本 '+t.model_revision+' · 历史起点 '+t.history_from_seq+(useContext?'\n本轮记忆 '+t.memory_count+' 条\n'+(t.context_text||'无额外资料'):'')))
-      if(preview.requires_confirmation&&!window.confirm('确认本次群聊发言计划？\n'+lines.join('\n')+'\n\n外部请求最多 '+preview.external_requests+' 次，最大输出合计 '+preview.max_external_output_tokens+' Token。将发送对应角色设定、可见群聊历史、当前消息及前序角色回复；不同供应商可能收到彼此回复。不读取其他私聊。新成员直接历史受限，但其他角色可能转述旧消息。输入量和真实金额未知；预算不足可能提前停止，取消也可能计费。')){
+      if(preview.requires_confirmation&&!confirmText('确认本次群聊发言计划？\n'+lines.join('\n')+'\n\n外部请求最多 '+preview.external_requests+' 次，最大输出合计 '+preview.max_external_output_tokens+' Token。将发送对应角色设定、可见群聊历史、当前消息及前序角色回复；不同供应商可能收到彼此回复。不读取其他私聊。新成员直接历史受限，但其他角色可能转述旧消息。输入量和真实金额未知；预算不足可能提前停止，取消也可能计费。',preview.text_scope??'')){
         return
       }
       operation.approval={group_approval:preview.approval_token,include_group_memory:useContext}
@@ -332,7 +358,7 @@ export function LocalChat({input,onDraft,conversation,role,roles,model,groupRead
     !pending&&failed&&run&&!failedImage&&!run.proactive&&!run.role_exchange&&
     !run.turn_metrics?.some(t=>t.tool_mode&&t.tool_mode!=='off')
   ))
-  return <><Chat onExchange={group&&!groupExternal?openExchange:undefined} attachments={attachments} onAttachments={setAttachments} toolPhase={toolPhase} toolMode={!group&&model?.provider==='openai_compatible'?toolMode:undefined} onToolMode={setToolMode} infoPolicy={infoPolicy??undefined} infoAudit={infoAudit} onInfoPolicy={mode=>void changeInfo(mode)} memoryPolicy={(group?groupExternal:model?.provider==='openai_compatible')?policy:undefined} onMemoryPolicy={mode=>void changePolicy(mode)} maxTurns={maxTurns} onTurns={group?setMaxTurns:undefined} mention={mention} onMention={group?setMention:undefined}
+  return <><Chat onRevokeText={policy.mode==='off'&&grant?.startsWith(scope+'|')?revokeText:undefined} onExchange={group&&!groupExternal?openExchange:undefined} attachments={attachments} onAttachments={setAttachments} toolPhase={toolPhase} toolMode={!group&&model?.provider==='openai_compatible'?toolMode:undefined} onToolMode={setToolMode} infoPolicy={infoPolicy??undefined} infoAudit={infoAudit} onInfoPolicy={mode=>void changeInfo(mode)} memoryPolicy={(group?groupExternal:model?.provider==='openai_compatible')?policy:undefined} onMemoryPolicy={mode=>void changePolicy(mode)} maxTurns={maxTurns} onTurns={group?setMaxTurns:undefined} mention={mention} onMention={group?setMention:undefined}
     onManageMembers={onManageMembers} external={group?groupExternal:model?.provider==='openai_compatible'} conversation={conversation} roles={roles} messages={messages} run={run} draft={draft} onDraft={onDraft} onSend={send} onStop={()=>void stop()} busy={busy||exchangeOpen} disabled={!ready||runtimeBlocked||(group?!groupReady:!model?.enabled||!role?.enabled||!!role.archived_at)||pending?.kind==='retry'} pending={pending!==null} partial={partial} speaker={roles.find(r=>r.id===run?.current_character_id)??role} error={error}
     onReconnect={()=>{if(pendingRef.current){if(!window.confirm('重新读取服务端状态，不会自动重发。确认放弃当前待确认请求的重试键？'))return;setOperation(null);onNavLock(false)}void synchronize()}}
     onRetry={canRetry?retry:undefined} failedImage={failedImage} onExport={()=>void exportHistory()} onOlder={()=>void older()} hasOlder={cursor!==null}/>

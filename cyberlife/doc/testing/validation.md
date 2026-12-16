@@ -516,3 +516,5 @@ v0.9.0-rc.1 / P9-release-candidate，schema46，dist-v46-personal-rc1；后端�
 2026-12-15　角色库单卡左侧为头像，下方显示名称、简介、状态及模型，右侧纵排六个操作按钮。分组、权限和行为不变。 TypeScript、Vite 构建与 Edge 演示 17 项检查通过，含 1280 和 960 像素窗口。临时浏览器配置目录未完全清理，未做真实数据验收。
 
 2026-12-16　官网 DNS 本机复核通过网关地址准备，保留 Host 和 TLS 域名，未读取真实密钥或请求供应商。test_provider_compatibility 和 test_gateway 共 31 passed，既有 Starlette 警告。开发环境 TypeScript/Vite 6.3.6 构建、263 项清单结构及 Edge --local 423 行 PASS，测试按钮请求使用前端夹具，临时浏览器配置目录清理不完整。未实测付费聊天。
+
+2026-12-16 普通文字授权。test_group_gateway、test_memory_policy、test_gateway 共 22 passed，既有 Starlette 警告。开发环境 TypeScript 和 Vite 6.3.6 构建通过。Edge --local 425 行 PASS，浏览器临时目录清理不完整；外部消息提交由测试夹具拦截，核对私聊和群聊首次确认、连续发送、撤销。清单 263 项结构通过。未使用真实模型，未跑全量后端。

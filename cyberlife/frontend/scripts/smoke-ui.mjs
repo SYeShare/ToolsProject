@@ -65,6 +65,34 @@ const button=(text)=>'Array.from(document.querySelectorAll("button")).find(e=>e.
 async function input(text){
   await evaluate('(()=>{const e=document.querySelector("textarea[aria-label=\\\"输入消息\\\"]");Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(e,'+JSON.stringify(text)+');e.dispatchEvent(new Event("input",{bubbles:true}));return true})()')
 }
+async function checkTextGrant(kind){
+  // Leave group previews on the local service. Intercept every actual send.
+  await evaluate(`(()=>{
+    window.__beforeGrant=window.fetch;window.__beforeConfirm=window.confirm
+    window.__asked=0;window.__sent=0
+    window.confirm=()=>{window.__asked++;return true}
+    window.fetch=(...args)=>{
+      const path=String(args[0] instanceof Request?args[0].url:args[0])
+      if(path.includes("/messages")&&args[1]?.method==="POST"){
+        window.__sent++
+        return Promise.resolve(new Response(JSON.stringify({error:{code:"INVALID_ARGUMENT",message:"offline fixture"}}),{status:400,headers:{"Content-Type":"application/json"}}))
+      }
+      return window.__beforeGrant(...args)
+    }
+    return true
+  })()`)
+  for(const count of [1,2]){
+    await input('普通文字授权测试'+count)
+    await click(button('发送'))
+    await eventually(()=>evaluate('window.__sent==='+count+'&&!'+button('发送')+'?.disabled'),kind+' text dispatch '+count)
+  }
+  await check('window.__asked===1&&!!'+button('撤销文字授权'),kind+' same scope prompts once')
+  await click(button('撤销文字授权'))
+  await evaluate('window.confirm=()=>{window.__asked++;return false}')
+  await click(button('发送'))
+  await eventually(()=>evaluate('window.__asked===2&&window.__sent===2&&!'+button('发送')+'?.disabled'),kind+' revoke restores prompt')
+  await evaluate('window.fetch=window.__beforeGrant;window.confirm=window.__beforeConfirm')
+}
 async function screenshot(name){
   const result=await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:false})
   await writeFile(join(evidence,name),Buffer.from(result.data,'base64'))
@@ -414,6 +442,7 @@ try{
     await click(button('发送'))
     await sleep(300)
     await check('document.querySelectorAll(".message").length===3&&!document.querySelector(".typing")','declining consent sends no message')
+    await checkTextGrant('private')
     await check('document.querySelector("[aria-label=记忆策略]")?.value==="off"&&!document.querySelector("[aria-label=记忆策略]").disabled','external context defaults off')
     await check('!!document.querySelector(".chat-heading [aria-label=记忆策略]")&&!document.querySelector(".chat-header > .context-toolbar")','compact memory strategy in header')
     await evaluate('(()=>{const e=document.querySelector("[aria-label=记忆策略]");e.value="confirm";e.dispatchEvent(new Event("change",{bubbles:true}));return true})()')
@@ -539,6 +568,7 @@ try{
     await click(button('发送'))
     await check('window.lastApproval?.includes("确认本次群聊发言计划")&&window.lastApproval.includes("api.example.com")&&window.lastApproval.includes("不同供应商")','group approval shows destination and data scope')
     await check('document.querySelectorAll(".message").length===6&&!document.querySelector(".typing")','declining group approval does not send')
+    await checkTextGrant('group')
     await evaluate('(async()=>{const {token}=await fetch("/api/v1/session").then(r=>r.json());const cid=new URL(location.href).searchParams.get("conversation");const r=await fetch("/api/v1/conversations/"+cid+"/memories",{method:"POST",headers:{"X-Session-Token":token,"X-CyberLife-UI":(await fetch("/api/v1/health").then(r=>r.json())).ui_contract,"Content-Type":"application/json"},body:JSON.stringify({content:"电影 群聊记忆预览测试"})});return r.ok})()')
     await evaluate('(()=>{const e=document.querySelector("[aria-label=记忆策略]");e.value="confirm";e.dispatchEvent(new Event("change",{bubbles:true}));return true})()')
     await eventually(()=>evaluate('document.querySelector("[aria-label=记忆策略]")?.value==="confirm"&&!document.querySelector("[aria-label=记忆策略]").disabled'),'group policy saved')

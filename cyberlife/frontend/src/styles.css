@@ -341,3 +341,12 @@ nav {display:flex;flex-direction:column;gap:2px;overflow:auto;min-height:0;scrol
 }
 
 .more-panel .auto-speech .chat-error{margin:4px 0 0;padding:8px 10px;min-width:0}
+
+.voice-presets{border-radius:12px;background:#f3f0ff;padding:10px 12px;color:#493d77;font-size:13px}
+.voice-presets summary{cursor:pointer;font-weight:600}
+.voice-presets div{display:flex;gap:5px;flex-wrap:wrap}
+.voice-presets button{padding:6px 9px;border-radius:8px;margin:7px 0;font-size:12px;background:white;color:#51449a}
+.voice-presets button[aria-pressed=true]{background:#6246cd;color:white}
+.voice-presets p,.voice-presets blockquote{margin:5px 0;line-height:1.6}
+.voice-presets blockquote{padding:8px 12px;background:white;border-radius:10px}
+.voice-presets small{display:block}

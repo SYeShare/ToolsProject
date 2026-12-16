@@ -7,6 +7,34 @@ import {errorText} from '../api/client'
 import {RoleVoice} from './RoleVoice'
 import {RoleAvatar} from './RoleAvatar'
 import {PersonaHistory} from './PersonaHistory'
+const voices=[
+  {name:'活泼直率',persona:'好奇心强，爱分享小发现，玩笑有分寸。',style:'短句为主，偶尔用表情。聊得开心时会接梗，朋友疲惫时少追问。',reply:'今天电量见底了吧，先瘫会儿 😄'},
+  {name:'温柔细腻',persona:'善于察觉细节，愿意倾听，尊重对方安静的需要。',style:'语气轻柔，先接住情绪。避免空泛鼓励，给对方留白。',reply:'嗯，辛苦啦。想安静一会儿也好。'},
+  {name:'理性务实',persona:'独立、有主见，重视事实，也懂得适时收住建议。',style:'简短直接，偶尔冷幽默。对方求助时先说最有用的一步。',reply:'那今天就到这儿。剩下的，明天再算。'},
+] as const
+
+function VoicePresets({draft,update}:{draft:CharacterDraft;update:(d:CharacterDraft)=>void}){
+  const [index,setIndex]=useState(0)
+  const [example,setExample]=useState('')
+  const voice=voices[index]
+  function apply(){
+    if((draft.persona.trim()||draft.style.trim())&&!window.confirm('用所选预设替换草稿中的人格和说话风格？原有背景、边界和模型保持不变，保存角色后生效。'))return
+    update({...draft,persona:voice.persona,style:voice.style+'\n语气示例（非真实经历）：“今天好累” → “'+voice.reply+'”'})
+  }
+  return <details className="voice-presets">
+    <summary>人格与对话示例</summary>
+    <div>{voices.map((v,i)=><button type="button" key={v.name} aria-pressed={index===i} onClick={()=>setIndex(i)}>{v.name}</button>)}</div>
+    <p>{voice.persona} {voice.style}</p>
+    <p>你说「今天好累」</p><blockquote>{voice.reply}</blockquote>
+    <button type="button" className="secondary" onClick={apply}>应用到人格和说话风格</button>
+    <label>自定义回复示例<input maxLength={300} placeholder="写一句这个角色会说的话" value={example} onChange={e=>setExample(e.target.value)}/></label>
+    <button type="button" disabled={!example.trim()} onClick={()=>{
+      update({...draft,style:[draft.style,'语气示例（非真实经历）：'+example.trim()].filter(Boolean).join('\n')})
+      setExample('')
+    }}>追加到说话风格</button>
+    <small>可在下方直接编辑。保存后用于角色对话，Mock 只返回模拟消息。</small>
+  </details>
+}
 export function Characters({roles,readOnly=false,onSave,onArchive,onChat,models,onAvatarChange,onPersonaChange}:{roles:Character[];readOnly?:boolean;onSave?:(draft:CharacterDraft,existing:Character|null)=>Promise<void>;onArchive?:(r:Character)=>Promise<void>;onChat?:(r:Character)=>void;models?:ModelProfile[];onAvatarChange?:(rid:string,revision:number,assetId:string|null)=>void;onPersonaChange?:(role:Character)=>void}){
   const [personaRole,setPersonaRole]=useState<string|null>(null)
   const [avatarRole,setAvatarRole]=useState<string|null>(null)
@@ -52,7 +80,7 @@ export function Characters({roles,readOnly=false,onSave,onArchive,onChat,models,
     {personaRole&&<PersonaHistory key={personaRole} rid={personaRole} onClose={()=>setPersonaRole(null)} onChange={r=>onPersonaChange?.(r)}/>}
     {avatarRole&&<RoleAvatar key={avatarRole} rid={avatarRole} onClose={()=>setAvatarRole(null)} onChange={(rev,id)=>onAvatarChange?.(avatarRole,rev,id)}/>}
     {voiceRole&&<RoleVoice key={voiceRole} rid={voiceRole} onClose={()=>setVoiceRole(null)}/>}
-    {editing!==undefined&&<div className="modal-backdrop"><form className="modal" onSubmit={e=>{e.preventDefault();void save()}}><h2>{editing?'编辑角色':'新建角色'}</h2>{error&&<p role="alert" className="chat-error">{error}</p>}<label>名称<input required maxLength={64} value={draft.name} onChange={e=>setDraft({...draft,name:e.target.value})}/></label>{(['persona','style','background','boundaries'] as const).map((key,i)=><label key={key}>{['人格','说话风格','背景','边界'][i]}<textarea maxLength={12000} value={draft[key]} onChange={e=>setDraft({...draft,[key]:e.target.value})}/></label>)}{models&&<label>绑定模型<select value={draft.model_profile_id} onChange={e=>setDraft({...draft,model_profile_id:e.target.value})}>{models.map(m=><option key={m.id} value={m.id} disabled={!m.enabled&&m.id!==draft.model_profile_id}>{m.label}{m.enabled?'':'（停用）'}</option>)}</select></label>}<label className="check-label"><input type="checkbox" checked={draft.enabled} onChange={e=>setDraft({...draft,enabled:e.target.checked})}/>启用角色</label><div className="modal-actions"><button type="button" disabled={busy} onClick={()=>setEditing(undefined)}>取消</button><button className="primary" disabled={busy||!draft.name.trim()||draft.persona.length+draft.style.length+draft.background.length+draft.boundaries.length>12000}>保存</button></div></form></div>}
+    {editing!==undefined&&<div className="modal-backdrop"><form className="modal" onSubmit={e=>{e.preventDefault();void save()}}><h2>{editing?'编辑角色':'新建角色'}</h2>{error&&<p role="alert" className="chat-error">{error}</p>}<label>名称<input required maxLength={64} value={draft.name} onChange={e=>setDraft({...draft,name:e.target.value})}/></label><VoicePresets draft={draft} update={setDraft}/>{(['persona','style','background','boundaries'] as const).map((key,i)=><label key={key}>{['人格','说话风格','背景','边界'][i]}<textarea maxLength={12000} value={draft[key]} onChange={e=>setDraft({...draft,[key]:e.target.value})}/></label>)}{models&&<label>绑定模型<select value={draft.model_profile_id} onChange={e=>setDraft({...draft,model_profile_id:e.target.value})}>{models.map(m=><option key={m.id} value={m.id} disabled={!m.enabled&&m.id!==draft.model_profile_id}>{m.label}{m.enabled?'':'（停用）'}</option>)}</select></label>}<label className="check-label"><input type="checkbox" checked={draft.enabled} onChange={e=>setDraft({...draft,enabled:e.target.checked})}/>启用角色</label><div className="modal-actions"><button type="button" disabled={busy} onClick={()=>setEditing(undefined)}>取消</button><button className="primary" disabled={busy||!draft.name.trim()||draft.persona.length+draft.style.length+draft.background.length+draft.boundaries.length>12000}>保存</button></div></form></div>}
   </section>
 }
 export function NewConversation({roles,models,existing,initialRole,onClose,onCreate}:{roles:Character[];models:ModelProfile[];existing?:Conversation;initialRole?:string;onClose:()=>void;onCreate:(kind:'private'|'group',ids:string[],title:string)=>Promise<void>}){

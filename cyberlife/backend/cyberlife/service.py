@@ -7,7 +7,7 @@ import secrets
 import os
 from time import monotonic
 from .storage import Store, OWNER, MOCK, ACTIVE, TERMINAL, uid, now, encode
-from .providers import ModelRequest, MockProvider, runtime_context
+from .providers import ModelRequest, MockProvider, runtime_context, dialogue_guide
 from urllib.parse import urlsplit
 from .gateway import OpenAICompatible, GatewayError, allowed_url
 from .credentials import encrypt, decrypt, SecretError
@@ -705,11 +705,18 @@ class ChatService:
                 else:
                     _,snap["context_guard"]=self.private_context(cid,snap,query)
 
-    def private_context(self,cid,snapshot,query):
+    def private_context(self,cid,snapshot,query,*,before=None):
         ch,model=snapshot["character"],snapshot["model"]
         if self.conversation(cid)["kind"]!="private" or model["provider"]=="mock":
             raise Problem("INVALID_ARGUMENT","额外上下文仅支持外部模型私聊")
         member=self.social_member(cid,ch["id"])
+        # Resolve explicit short follow-ups only against this chat's previous user turn.
+        if normalize(query) in {"后来呢","然后呢","接着说","继续说","接着聊","那后来呢","刚才那件事呢","上面那个呢","那接下来呢"}:
+            cutoff=before if before is not None else snapshot.get("retry_before") or self.next_seq(cid)
+            last=self.db.one("SELECT content FROM messages WHERE conversation_id=? AND status='committed' AND sender_kind='user' AND seq>=? AND seq<? ORDER BY seq DESC LIMIT 1",
+                             (cid,snapshot["history_from_seq"],cutoff))
+            prior=last["content"].strip() if last else ""
+            query=prior if len(prior)<=180 and "\n" not in prior else ""
         rows=relevant([m for m in self.memory_rows(cid) if self.personal_memory.valid(m,external=True) and m["character_id"]==ch["id"]],query)
         relation=self.db.one("SELECT * FROM relations WHERE owner_id=? AND conversation_id=? AND character_id=? AND target='user' AND member_epoch=? AND enabled=1",(OWNER,cid,ch["id"],member["joined_at"]))
         data={"memories":[m["content"] for m in rows],"relationship":{k:relation[k] for k in ("label","affinity","note")} if relation else None}
@@ -1160,6 +1167,8 @@ class ChatService:
             self.check_members("group",[m["character_id"] for m in self.members(cid)])
             if any(s["history_from_seq"]>trigger["seq"] for s in plan):
                 raise Problem("INVALID_ARGUMENT","群成员已变化，请发送新消息",409)
+        else:
+            plan[0]["retry_before"]=trigger["seq"]
         return old,conv,plan
 
     def preview_retry(self,rid,key,include_memory=False):
@@ -1324,6 +1333,10 @@ class ChatService:
                     limit=min(model["max_output_tokens"],self.settings.max_output_tokens)
                     size=lambda x:len(x.encode("utf-8"))
                     base=sum(size(ch[k]) for k in ("name","persona","style","background","boundaries"))+256+size(runtime_context(model))
+                    dialogue=""
+                    if model["provider"]!="mock" and not exchange and "vision_guard" not in snap and snap.get("tool_mode","off")=="off":
+                        dialogue=dialogue_guide(trigger["content"],group)
+                        base+=size(dialogue)+1
                     recalled=self.recall(cid,ch,model,trigger["content"],snap.get("history_from_seq",1)) if "group_guard" not in snap else []
                     policy=self.policy_row(cid)
                     if policy and policy["mode"]=="off":
@@ -1343,7 +1356,7 @@ class ChatService:
                     if "context_guard" in snap:
                         if live_role["revision"]!=ch["revision"]:
                             raise Problem("REVISION_CONFLICT","角色配置已修改，请重新确认",409)
-                        extra_context,guard=self.private_context(cid,snap,trigger["content"])
+                        extra_context,guard=self.private_context(cid,snap,trigger["content"],before=trigger["seq"])
                         if guard!=snap["context_guard"]:
                             raise Problem("REVISION_CONFLICT","记忆或关系已修改，请重新确认",409)
                         base+=size(extra_context)+16 if extra_context else 0
@@ -1353,6 +1366,10 @@ class ChatService:
                             raise Problem("REVISION_CONFLICT","群聊记忆已修改，请重新确认",409)
                         base+=size(extra_context)+16 if extra_context else 0
                     estimate=lambda:base+sum(size(x["content"])+16 for x in history)+limit
+                    # A small model should not lose a turn just to fit optional style guidance.
+                    if dialogue and estimate()>model["context_tokens"]:
+                        base-=size(dialogue)+1
+                        dialogue=""
                     while len(history)>1 and estimate()>model["context_tokens"]:
                         remove=next((i for i,m in enumerate(history) if m["seq"]!=trigger["seq"]),None)
                         if remove is None:
@@ -1411,7 +1428,7 @@ class ChatService:
                             if live["status"]!="running" or live["execution_token"]!=token:
                                 raise Problem("MEDIA_APPROVAL_REVOKED","视觉请求已取消",403)
                             vision.verify(cid,run["trigger_message_id"],snap["vision_guard"])
-                request=ModelRequest(ch,history,limit,model,memories,extra_context,tool_mode,attachments,image_data,preflight)
+                request=ModelRequest(ch,history,limit,model,memories,extra_context,tool_mode,attachments,image_data,preflight,dialogue=dialogue)
                 def guard():
                     if self.run(rid)["status"]!="running" or self.run(rid)["execution_token"]!=token or self.tool_guard(cid)!=snap.get("tool_guard") or self.paused or self.closing or self.storage_fault:
                         raise Problem("APPROVAL_REQUIRED","联网运行已取消或授权变化",403)

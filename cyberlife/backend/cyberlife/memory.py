@@ -37,7 +37,6 @@ CONCEPTS=(
     ("羽毛球","badminton","打羽毛球"),
     ("电影","影片","影视","movie","film"),
     ("科幻","科学幻想","sci-fi","science fiction"),
-    ("摄影","拍照","照相","photography"),
     ("跑步","慢跑","跑步运动","jogging","running"),
     ("编程","写代码","软件开发","coding","programming"),
     ("音乐","听歌","歌曲","music"),
@@ -45,6 +44,9 @@ CONCEPTS=(
     ("读书","阅读","看书","reading"),
     ("咖啡","coffee"),
     ("健身","锻炼","运动","workout","exercise"),
+    ("面试","应聘","复试","interview"),
+    ("调试设备","设备调试","调机","现场联调"),
+    ("拍摄","相机","摄影","拍照","照相","photography"),
 )
 def features(text):
     text=unicodedata.normalize("NFKC",text).casefold()
@@ -71,6 +73,12 @@ def relevant(rows,query,limit=3,max_bytes=2048):
     topic=re.sub(r"(?:你|您)?还?(?:记得|知道|了解)|我的|是?(?:什么|哪些|多少)", " ", query)
     q=features(topic)
     docs=[features(row["content"]) for row in rows]
+    # Specific topics should not pull in every memory sharing a generic preference.
+    concepts={term for term in q if term.startswith("concept:")}
+    if concepts and not broad:
+        matching=[(row,doc) for row,doc in zip(rows,docs) if concepts & doc]
+        if matching:
+            rows,docs=zip(*matching)
     df=Counter(t for doc in docs for t in doc)
     weights={t:(1+math.log((len(rows)+1)/(df[t]+1)))*(2 if t.startswith("concept:") else 1) for t in set(df)|q}
     ranked=[(round(vector_score(q,doc,weights)*10,8)+3*len(cats & categories(row["content"]))+int(broad),row) for row,doc in zip(rows,docs)]

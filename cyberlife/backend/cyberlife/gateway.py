@@ -164,6 +164,8 @@ class OpenAICompatible:
         ch = request.character
         system = "\n".join(f"{k}: {ch[k]}" for k in ("name", "persona", "style", "background", "boundaries"))
         system += runtime_context(model)
+        if request.dialogue:
+            system += "\n" + request.dialogue
         if request.extra_context:
             system += "\n\n" + request.extra_context
         messages = [{"role": "system", "content": system}]

@@ -9,11 +9,8 @@ if not exist ".venv\Scripts\python.exe" (
     echo Run Prepare-CyberLife.bat first.
     goto failed
 )
+if "%~1"=="" set "MODE=--launch"
 ".venv\Scripts\python.exe" -B desktop\prepare.py %MODE%
-if errorlevel 1 goto failed
-if not "%~1"=="" exit /b 0
-
-start "" ".desktop-build\CyberLife.exe"
 if errorlevel 1 goto failed
 exit /b 0
 

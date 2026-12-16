@@ -822,6 +822,7 @@ class DiaryPatch(DiaryDraft):
     status: Literal["pending","approved","rejected"]
 
 class StopDraft(StrictModel):
+    idle_only: bool=Field(default=False,strict=True)
     instance_proof: str | None=Field(default=None,max_length=64)
 
 
@@ -972,9 +973,17 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
             raise Problem("NOT_FOUND","非管理实例",404)
         return {"proof":proof(key,nonce),"ui":ui_dir is not None}
 
+    def update_busy(request,svc,stats):
+        return bool(stats["queued"] or stats["executing"] or svc.closing or svc.storage_fault
+                    or request.app.state.tts_active or request.app.state.stt_active
+                    or svc.probe_lock.locked() or getattr(getattr(svc,"auto_info",None),"pending",None)
+                    or (hasattr(svc,"info_tools") and svc.info_tools.lock.locked())
+                    or svc.db.one("SELECT 1 FROM image_generation_jobs WHERE state='running' LIMIT 1"))
+
     @app.get(prefix+"/runtime")
-    async def runtime(svc:Auth):
-        return {**svc.runtime(),"managed":stop_callback is not None}
+    async def runtime(request:Request,svc:Auth):
+        stats=svc.runtime()
+        return {**stats,"managed":stop_callback is not None,"update_busy":update_busy(request,svc,stats)}
 
     @app.get(prefix+"/storage/backups")
     async def storage_backups(svc:Auth):
@@ -1004,6 +1013,8 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
             expected=proof(request.app.state.instance_key,"stop:"+request.app.state.token)
             if not secrets.compare_digest(body.instance_proof,expected):
                 raise Problem("UNAUTHORIZED","实例身份已变化",403)
+        if body.idle_only and update_busy(request,svc,svc.runtime()):
+            raise Problem("RUN_BUSY","仍有任务，稍后再启动更新",409)
         svc.closing=True
         await request.app.state.scheduler.stop()
         await svc.shutdown()

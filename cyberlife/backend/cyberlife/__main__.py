@@ -1,4 +1,5 @@
 import argparse
+import sys
 from pathlib import Path
 import socket
 import threading
@@ -20,6 +21,7 @@ def main():
     parser.add_argument("--verify-release", action="store_true", help="Verify portable release manifest")
     parser.add_argument("--desktop-state", action="store_true", help="Report verified local desktop service state")
     parser.add_argument("--desktop-open", action="store_true", help="Open verified local service in Edge app window")
+    parser.add_argument("--desktop-update",action="store_true",help="Safely retire an older idle managed UI")
     args = parser.parse_args()
     if args.verify_release:
         from .release import verify_release
@@ -33,6 +35,17 @@ def main():
     if args.open_browser and not args.ui:
         parser.error("--open-browser requires --ui")
     cfg = Settings.load()
+    if args.desktop_update and len(sys.argv)!=2:
+        parser.error("Use --desktop-update separately")
+    if args.desktop_update or (args.ui and args.open_browser and not any((args.stop,args.desktop_state,args.desktop_open,args.restore_db,args.backup_db))):
+        from .desktop import upgrade_idle
+        rc=upgrade_idle(cfg)
+        if rc:
+            print({1:"Safe shutdown not confirmed. Check the original controller.",
+                   2:"Unknown, unavailable or newer service. Nothing was stopped.",
+                   3:"CyberLife is busy. Wait for tasks to finish and launch again."}[rc],flush=True)
+        if args.desktop_update or rc:
+            return rc
     if args.desktop_state or args.desktop_open:
         if args.ui or args.stop or args.backup_db or args.restore_db or (args.desktop_state and args.desktop_open):
             parser.error("Choose only one desktop operation")

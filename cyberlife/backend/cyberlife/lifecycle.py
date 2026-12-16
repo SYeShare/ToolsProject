@@ -57,18 +57,21 @@ def port_available(port):
         except OSError:
             return False
 
-def stop(cfg):
+def stop(cfg,*,expected_key=None,idle_only=False):
     if port_available(cfg.port):
         print("CyberLife port is free; no service needs stopping.",flush=True)
         return 0
     identity=identify(cfg)
-    if not identity:
+    if not identity or (expected_key is not None and identity["local_key"]!=expected_key):
         print("Cannot verify a managed CyberLife instance. Use its own console Ctrl+C; no process stopped.",flush=True)
         return 1
     session=request(cfg.port,"/session")
     if not session or not isinstance(session.get("token"),str):
         return 1
-    result=request(cfg.port,"/runtime/stop","POST",{"instance_proof":proof(identity["local_key"],"stop:"+session["token"])},session["token"])
+    body={"instance_proof":proof(identity["local_key"],"stop:"+session["token"])}
+    if idle_only:
+        body["idle_only"]=True
+    result=request(cfg.port,"/runtime/stop","POST",body,session["token"])
     if not result or not result.get("stopping"):
         print("Stop not confirmed. No process will be killed.",flush=True)
         return 1

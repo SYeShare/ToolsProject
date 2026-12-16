@@ -1,9 +1,11 @@
 """Native desktop controller helpers; never attach to unknown ports."""
 import os
+import re
+import time
 import subprocess
 from pathlib import Path
 from . import __version__
-from .lifecycle import identify,port_available,request
+from .lifecycle import identify,port_available,request,stop
 
 def state(cfg):
     if port_available(cfg.port):
@@ -40,3 +42,51 @@ def open_window(cfg):
 
 def notification_count(svc):
     return svc.db.one("""SELECT COUNT(*) AS count FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE c.owner_id='local' AND c.archived_at IS NULL AND m.sender_kind='character' AND (EXISTS(SELECT 1 FROM scheduled_occurrences o WHERE o.message_id=m.id) OR EXISTS(SELECT 1 FROM proactive_runs p WHERE p.run_id=m.run_id))""")
+
+
+def version_order(value):
+    match=re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?",value if isinstance(value,str) else "")
+    if not match:
+        return None
+    major,minor,patch,rc=match.groups()
+    return (int(major),int(minor),int(patch),rc is None,int(rc or 0))
+
+
+def upgrade_idle(cfg,wait_seconds=20):
+    """Only an explicit launch may replace a verified, older managed UI."""
+    deadline=time.monotonic()+wait_seconds
+    original=None
+    while True:
+        if port_available(cfg.port):
+            return 0
+        identity=identify(cfg)
+        if not identity or not identity.get("ui"):
+            return 2
+        if original is not None and original!=identity["local_key"]:
+            return 2
+        original=identity["local_key"]
+        health=request(cfg.port,"/health") or {}
+        running=health.get("version")
+        if running==__version__:
+            return 0
+        old,new=version_order(running),version_order(__version__)
+        if not old or not new or old>=new or health.get("readiness")!="ready":
+            return 2
+        token=(request(cfg.port,"/session") or {}).get("token")
+        stats=request(cfg.port,"/runtime",token=token) if token else None
+        if not stats or stats.get("managed") is not True or stats.get("storage_fault") is not False:
+            return 2
+        if (stats.get("executing")==0 and stats.get("queued")==0 and stats.get("closing") is False
+                and stats.get("update_busy",False) is False):
+            # Before rc.9 only the client can check idle state. Recheck after a short grace period.
+            guarded="update_busy" in stats
+            if not guarded:
+                time.sleep(.35)
+                fresh=request(cfg.port,"/runtime",token=token) or {}
+                if any(fresh.get(k)!=stats[k] for k in ("executing","queued","closing","managed","storage_fault")):
+                    if time.monotonic()>=deadline:return 3
+                    continue
+            return stop(cfg,expected_key=original,idle_only=guarded)
+        if time.monotonic()>=deadline:
+            return 3
+        time.sleep(1)

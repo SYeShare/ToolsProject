@@ -331,3 +331,7 @@ GET /usage 增加 token_budget_enabled 和 token_budget_revision。PATCH /token-
 ## 2026-12-17 · 1.0.0-rc.8 天气与手动语音
 
 GET /info/status 返回 weather_proxy_issue。系统代理模式按实际路由规则检查地理编码和天气两个域名，只返回问题代码或 null，不返回系统代理地址，不请求外部服务。null 不保证服务可达。
+
+## 2026-12-17 · 1.0.0-rc.9 启动与退出
+
+GET /runtime 新增 update_busy。POST /runtime/stop 接受可选 idle_only，忙碌返回 409。在 rc.9 以前，兼容路径只能在客户端复核可见的排队和执行状态，无法原子检查所有媒体任务。桌面偏好 desktop-ui.txt 兼容旧 5 项，第 6 项为 ask、hide 或 exit。

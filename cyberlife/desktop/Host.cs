@@ -44,10 +44,20 @@ internal static class Program {
         using(var sha=SHA256.Create())hash=BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(home.ToUpperInvariant()))).Replace("-","");
         bool first;
         using(var mutex=new Mutex(true,@"Local\CyberLifeDesktop-"+hash,out first)){
-            if(!first){MessageBox.Show("CyberLife 桌面控制器已运行，请使用系统托盘。","CyberLife");return 0;}
+            string signal=@"Local\CyberLifeOpen-"+hash;
+            if(!first){
+                if(Array.IndexOf(args,"--background")>=0)return 0;
+                try{using(var existing=EventWaitHandle.OpenExisting(signal)){existing.Set();}}
+                catch(WaitHandleCannotBeOpenedException){MessageBox.Show("旧控制器正在运行，请从托盘打开聊天。","CyberLife");}
+                return 0;
+            }
             try {
                 Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
-                Application.Run(new Host(root,python,home,portable,standard,Array.IndexOf(args,"--background")>=0));
+                using(var request=new EventWaitHandle(false,EventResetMode.AutoReset,signal))
+                using(var form=new Host(root,python,home,portable,standard,Array.IndexOf(args,"--background")>=0)){
+                    form.OpenRequest=request;
+                    Application.Run(form);
+                }
                 return 0;
             } finally {mutex.ReleaseMutex();}
         }
@@ -65,6 +75,9 @@ internal sealed class Host:Form {
     readonly JavaScriptSerializer json=new JavaScriptSerializer();
     bool busy,exitAllowed,initial=true,verified,changingStartup;
     int? lastCount;
+    internal EventWaitHandle OpenRequest;
+    string closeMode="ask";
+    bool closePending;
     string runKey=@"Software\Microsoft\Windows\CurrentVersion\Run";
     string runName="CyberLifeDesktop";
     string PrefPath {get{return Path.Combine(home,"desktop-ui.txt");}}
@@ -110,6 +123,7 @@ internal sealed class Host:Form {
             menu.Items.Add(item);
         }
         menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("恢复关闭时询问",null,(s,e)=>{closeMode="ask";SavePrefs();});
         menu.Items.Add("退出并停止服务",null,async (s,e)=>await Quit()).ForeColor=red;
         foreach(ToolStripItem item in menu.Items)if(!(item is ToolStripSeparator))item.Padding=new Padding(6,7,12,7);
         status.TextChanged+=(s,e)=>{
@@ -126,9 +140,17 @@ internal sealed class Host:Form {
         ReadPrefs();ReadStartup();
         open.Click+=async (s,e)=>await OpenChat();hide.Click+=(s,e)=>Hide();quit.Click+=async (s,e)=>await Quit();
         notify.CheckedChanged+=(s,e)=>SavePrefs();startup.CheckedChanged+=(s,e)=>ChangeStartup();
-        FormClosing+=(s,e)=>{if(!exitAllowed&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;SavePrefs();Hide();}else{SavePrefs();tray.Visible=false;timer.Stop();}};
+        FormClosing+=(s,e)=>{
+            if(!exitAllowed&&e.CloseReason==CloseReason.UserClosing){
+                e.Cancel=true;
+                if(!closePending){closePending=true;BeginInvoke(new Action(ChooseClose));}
+            }else{SavePrefs();tray.Visible=false;timer.Stop();}
+        };
         Resize+=(s,e)=>{if(WindowState==FormWindowState.Minimized)Hide();};
-        timer.Interval=5000;timer.Tick+=async (s,e)=>await Poll(false);
+        timer.Interval=5000;timer.Tick+=async (s,e)=>{
+            if(!busy&&OpenRequest!=null&&OpenRequest.WaitOne(0))await OpenChat();
+            else await Poll(false);
+        };
         Shown+=async (s,e)=>{if(background)Hide();await Poll(true);timer.Start();};
     }
     void Reveal(){Show();WindowState=FormWindowState.Normal;Activate();}
@@ -144,7 +166,8 @@ internal sealed class Host:Form {
     }
     void ApplyPrefs(string prefs){
         string[] a=prefs.Split('|');
-        if(a.Length!=5)return;
+        if(a.Length!=5&&a.Length!=6)return;
+        if(a.Length==6&&(a[5]=="hide"||a[5]=="exit"))closeMode=a[5];
         notify.Checked=a[4]=="1";
         // Legacy dimensions were physical pixels from an older, shorter layout.
         int x,y;if(!Int32.TryParse(a[0],out x)||!Int32.TryParse(a[1],out y))return;
@@ -154,7 +177,39 @@ internal sealed class Host:Form {
         }
     }
     void SavePrefs(){
-        try{Directory.CreateDirectory(home);var r=WindowState==FormWindowState.Normal?Bounds:RestoreBounds;File.WriteAllText(PrefPath,String.Join("|",new string[]{r.X.ToString(),r.Y.ToString(),r.Width.ToString(),r.Height.ToString(),notify.Checked?"1":"0"}));}catch(IOException){}catch(UnauthorizedAccessException){}
+        try{Directory.CreateDirectory(home);var r=WindowState==FormWindowState.Normal?Bounds:RestoreBounds;File.WriteAllText(PrefPath,String.Join("|",new string[]{r.X.ToString(),r.Y.ToString(),r.Width.ToString(),r.Height.ToString(),notify.Checked?"1":"0",closeMode}));}catch(IOException){}catch(UnauthorizedAccessException){}
+    }
+    async void ChooseClose(){
+        try{
+            string choice=closeMode;
+            if(choice=="ask"){
+                using(var dialog=new Form()){
+                    dialog.Text="关闭 CyberLife 控制器";dialog.Font=Font;
+                    dialog.StartPosition=FormStartPosition.CenterParent;
+                    dialog.FormBorderStyle=FormBorderStyle.FixedDialog;
+                    dialog.AutoScaleMode=AutoScaleMode.Font;
+                    dialog.MaximizeBox=false;dialog.MinimizeBox=false;
+                    dialog.ClientSize=new Size(420,164);
+                    var note=new Label{Text="隐藏后仍可接收消息。退出将停止后台服务，可能中断任务。",AutoSize=false};
+                    note.SetBounds(16,12,388,48);
+                    var remember=new CheckBox{Text="记住选择（可在托盘菜单恢复询问）",AutoSize=true};
+                    remember.Location=new Point(16,62);
+                    var keep=new Button{Text="隐藏到托盘",DialogResult=DialogResult.No};
+                    var stop=new Button{Text="退出并停止服务",DialogResult=DialogResult.Yes};
+                    keep.SetBounds(16,106,184,40);stop.SetBounds(216,106,184,40);
+                    dialog.Controls.AddRange(new Control[]{note,remember,keep,stop});
+                    var result=dialog.ShowDialog(this);
+                    if(result!=DialogResult.Yes&&result!=DialogResult.No)return;
+                    choice=result==DialogResult.Yes?"exit":"hide";
+                    if(remember.Checked)closeMode=choice;
+                }
+            }
+            SavePrefs();
+            if(choice=="hide"){Hide();return;}
+            timer.Stop();
+            while(busy&&!exitAllowed)await Task.Delay(100);
+            if(!exitAllowed)await Quit(false);
+        }finally{closePending=false;}
     }
     void ReadStartup(){
         changingStartup=true;
@@ -200,9 +255,18 @@ internal sealed class Host:Form {
         }
         verified=true;
     }
-    async Task<Dictionary<string,object>> EnsureService(){
+    async Task<Dictionary<string,object>> EnsureService(bool update=true){
         await EnsureVerified();
         var current=await State();
+        if(update&&(string)current["state"]=="version_mismatch"){
+            status.Text="检测到版本变化，等待旧服务空闲…";
+            var upgrade=await Command("--desktop-update",65000);
+            if(upgrade.Code!=0){
+                current["state"]=upgrade.Code==3?"waiting":upgrade.Code==2?"protected":"stop_failed";
+                return current;
+            }
+            current=await State();
+        }
         if((string)current["state"]=="free"){
             // Only launch the configured local instance. Never kill an unknown process.
             using(var p=Process.Start(StartInfo("--ui",false))){}
@@ -227,13 +291,18 @@ internal sealed class Host:Form {
             }
         }else{
             lastCount=null;
-            status.Text=state=="version_mismatch"?"运行版本不同，请先安全退出旧版。":state=="blocked"?"端口已占用或服务尚未就绪；不会停止未知进程。":"本地服务未运行。";
+            status.Text=state=="waiting"?"旧服务仍有任务，完成后点击打开聊天。":
+                state=="protected"?"服务版本较新或无法验证，已保留原服务。":
+                state=="stop_failed"?"无法确认安全退出，请检查旧服务后重试。":
+                state=="version_mismatch"?"版本变化，点击打开聊天以安全切换。":state=="blocked"?"端口已占用或服务尚未就绪；不会停止未知进程。":"本地服务未运行。";
         }
     }
     async Task Poll(bool first){
         if(busy)return;busy=true;
         try{
-            var current=first?await EnsureService():await State();UpdateState(current);
+            var current=first?await EnsureService(!background):await State();UpdateState(current);
+
+            if(first&&!background&&(string)current["state"]!="ready")Reveal();
             if(initial){initial=false;if(!background&&(string)current["state"]=="ready"){var result=await Command("--desktop-open");if(result.Code!=0)status.Text="Edge 应用窗口未打开，请使用浏览器启动脚本。";}}
         }catch(Exception){status.Text="本地服务检查失败，请检查启动环境。";}
         finally{busy=false;}
@@ -244,11 +313,13 @@ internal sealed class Host:Form {
         catch(Exception){status.Text="无法打开聊天窗口。";Reveal();}
         finally{busy=false;}
     }
-    async Task Quit(){
+    async Task Quit(bool confirm=true){
         if(busy)return;
-        if(MessageBox.Show("退出 CyberLife 并安全停止后台服务？正在运行的任务可能中止。","CyberLife",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
+        if(confirm&&MessageBox.Show("退出 CyberLife 并安全停止后台服务？正在运行的任务可能中止。","CyberLife",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
         busy=true;timer.Stop();
-        try{var current=await State();if((string)current["state"]!="ready"&&(string)current["state"]!="free"){status.Text="不是当前版本的可验证服务；控制器不会停止它。";exitAllowed=true;Close();return;}var r=await Command("--stop",25000);if(r.Code!=0){status.Text="无法确认安全退出；没有强制结束其他进程。";Reveal();return;}exitAllowed=true;Close();}
+        try{var current=await State();if((string)current["state"]=="blocked"){MessageBox.Show("未识别的服务保持运行，仅退出控制器。","CyberLife");exitAllowed=true;Close();return;}
+            if((string)current["state"]=="free"){exitAllowed=true;Close();return;}
+            var r=await Command("--stop",30000);if(r.Code!=0){status.Text="无法确认安全退出；没有强制结束其他进程。";Reveal();return;}exitAllowed=true;Close();}
         catch(Exception){status.Text="停止服务失败，请使用原停止脚本。";Reveal();}
         finally{busy=false;if(!exitAllowed)timer.Start();}
     }

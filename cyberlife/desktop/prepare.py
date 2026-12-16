@@ -5,6 +5,7 @@ import importlib.util
 import json
 from pathlib import Path
 import shutil
+import time
 import subprocess
 import sys
 import tomllib
@@ -61,7 +62,46 @@ def build_web():
         raise RuntimeError("Missing frontend assets. Check the Vite output directory.")
 
 
-def prepare(desktop_only=False):
+def controller_running(home):
+    import ctypes
+    from ctypes import wintypes
+    kernel=ctypes.WinDLL("kernel32",use_last_error=True)
+    kernel.OpenMutexW.argtypes=[wintypes.DWORD,wintypes.BOOL,wintypes.LPCWSTR]
+    kernel.OpenMutexW.restype=wintypes.HANDLE
+    kernel.CloseHandle.argtypes=[wintypes.HANDLE]
+    digest=hashlib.sha256(str(home).upper().encode()).hexdigest().upper()
+    handle=kernel.OpenMutexW(0x100000,False,"Local\\CyberLifeDesktop-"+digest)
+    if not handle:
+        if ctypes.get_last_error()!=2:
+            raise ctypes.WinError(ctypes.get_last_error())
+        return False
+    kernel.CloseHandle(handle)
+    return True
+
+
+def reopen(cfg):
+    # A running tray may lock CyberLife.exe. Leave it intact until the next cold start.
+    from cyberlife.desktop import state,open_window,upgrade_idle
+    print("Reusing tray controller. Checking service version...",flush=True)
+    rc=upgrade_idle(cfg)
+    if rc:
+        raise RuntimeError({1:"Safe shutdown failed; check the tray controller.",
+                            2:"Unverified, unavailable or newer service; not stopped.",
+                            3:"Tasks are still active; launch again when finished."}[rc])
+    if state(cfg)["state"]=="free":
+        subprocess.Popen([sys.executable,"-B","-m","cyberlife","--ui"],cwd=ROOT,
+                         creationflags=subprocess.CREATE_NO_WINDOW,stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        deadline=time.monotonic()+25
+        while time.monotonic()<deadline:
+            time.sleep(.4)
+            if state(cfg)["state"]=="ready":
+                break
+    if open_window(cfg):
+        raise RuntimeError("Cannot open chat. Check the tray controller and Edge.")
+
+
+def prepare(desktop_only=False,launch=False):
     OUT.mkdir(exist_ok=True)
     if not desktop_only:
         spec = importlib.util.find_spec("cyberlife")
@@ -106,16 +146,30 @@ def prepare(desktop_only=False):
         except (OSError, ValueError, AttributeError):
             stale = True
         ensure("frontend", inputs, [DIST, DIST / "index.html", info], build_web, stale)
+    if launch:
+        from cyberlife.config import Settings
+        cfg=Settings.load()
+        if controller_running(cfg.data_dir):
+            reopen(cfg)
+            return
     desktop = ROOT / "desktop"
     ensure("desktop", [ICON, desktop / "Host.cs", desktop / "Host.config",
                        desktop / "Host.manifest", desktop / "build.py"],
            [EXE, EXE.with_suffix(".exe.config")], lambda: compile_desktop(ROOT, EXE), desktop_only)
 
 
+    if launch:
+        subprocess.Popen([str(EXE)],cwd=ROOT)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--build-only", action="store_true")
+    parser.add_argument("--launch",action="store_true")
     try:
-        prepare(parser.parse_args().build_only)
+        args=parser.parse_args()
+        if args.launch and args.build_only:
+            parser.error("Choose only one desktop action")
+        prepare(args.build_only,args.launch)
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError, metadata.PackageNotFoundError) as exc:
         sys.exit(f"Build stopped: {exc}\nCheck Prepare-CyberLife.bat and close any running development controller.")

@@ -108,6 +108,9 @@ def test_managed_identity_and_stop(tmp_path):
         assert c.post("/api/v1/runtime/stop",json={"instance_proof":"wrong"}).status_code==403
         rid=send(c,cid).json()["run_id"]
         wait_for(c,rid,"running")
+        assert c.get("/api/v1/runtime").json()["update_busy"]
+        assert c.post("/api/v1/runtime/stop",json={"idle_only":True}).status_code==409
+        assert not c.get("/api/v1/runtime").json()["closing"]
         assert c.post("/api/v1/runtime/stop",json={}).json()["stopping"]
         assert c.get("/api/v1/runs/"+rid).json()["status"]=="cancelled"
         assert len(history(c,cid))==1

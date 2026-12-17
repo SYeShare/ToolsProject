@@ -355,7 +355,10 @@ class ChatService:
                     if info:
                         try:
                             previous=self.model(old["model_profile_id"])
-                            if all(previous[k]==target[k] for k in ("provider","base_url")):
+                            same_endpoint=all(previous[k]==target[k] for k in ("provider","base_url"))
+                            # DeepSeek accepts both its official root and /v1 for the same account service.
+                            same_official=info.tools.official(previous) and info.tools.official(target)
+                            if same_endpoint or same_official:
                                 network=info.policy(conv)
                                 if network.get("valid"):
                                     carry.append((conv,network))
@@ -1402,6 +1405,8 @@ class ChatService:
                         raise Problem("CONTEXT_LIMIT","角色或当前消息超过上下文限制",422)
                     lookup=None
                     if snap.get("lookup_revision") and index==1:
+                        if live_role["model_profile_id"]!=model["id"]:
+                            raise Problem("REVISION_CONFLICT","角色绑定已修改，请重新发送",409)
                         from .auto_info import lookup_plan
                         lookup=lookup_plan(self,cid,trigger["content"],snap["lookup_revision"],model,estimate())
                         if lookup and lookup.get("skip"):

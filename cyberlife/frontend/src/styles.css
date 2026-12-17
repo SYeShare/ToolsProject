@@ -360,3 +360,8 @@ nav {display:flex;flex-direction:column;gap:2px;overflow:auto;min-height:0;scrol
 .token-budget fieldset p{flex-basis:100%;margin:0}
 .lookup-result{font-size:12px;line-height:1.6;margin-bottom:5px;color:#505088;overflow-wrap:anywhere}
 .lookup-result.failed,.lookup-result.skipped{color:#98452a}
+.network-summary{font-weight:600;margin:8px 0}
+.network-advanced{margin-top:12px;border-top:1px solid var(--border);padding-top:10px}
+.network-advanced>summary{cursor:pointer;color:#5945a4;font-weight:600}
+.network-advanced>label{display:block;margin:10px 0}
+.network-advanced input[type=checkbox]{width:auto;margin-right:6px}

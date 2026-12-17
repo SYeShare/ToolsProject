@@ -393,3 +393,81 @@ def test_no_search_key_reuse_for_custom_endpoint(tmp_path,monkeypatch):
         model,_=setup(c)
         assert config(c,search_model={"id":model["id"],"revision":model["revision"]}).status_code==409
         assert not (tmp_path/"deepseek-search-model.json").exists()
+
+
+def test_follow_role_isolated_rebind_and_group_first_speaker(tmp_path,monkeypatch):
+    from test_group import create
+    from test_group_gateway import preview
+    monkeypatch.setenv("CYBERLIFE_API_KEY_TEST","mock-a")
+    monkeypatch.setenv("CYBERLIFE_API_KEY_SECOND","mock-b")
+    monkeypatch.delenv("CYBERLIFE_SEARCH_DEEPSEEK_KEY",raising=False)
+    searches=[]
+    def handler(req):
+        if req.url.path=="/v1/tools/search":
+            assert req.url.host=="api.deepseek.com"
+            searches.append(req.headers["Authorization"])
+            return httpx.Response(200,json={"results":[{"title":"Test","url":"https://example.com","snippet":"Public"}]})
+        return stream(chunk({"content":"Answer"}),chunk({},"stop"),usage(35,7))
+    with client(tmp_path,handler) as c:
+        first,cid=setup(c,True)
+        assert c.get("/api/v1/info/status").json()["follow_role"]
+        assert config(c,provider="auto",daily_search_limit=10,fetch_enabled=False).json()["follow_role"]
+        data=draft(label="Second",model_name="deepseek-pro",base_url="https://api.deepseek.com",secret_ref="CYBERLIFE_API_KEY_SECOND")
+        mid=c.post("/api/v1/models",json=data).json()["id"]
+        second=c.patch("/api/v1/models/"+mid,json={"expected_revision":1,"config":{**data,"enabled":True}}).json()
+        a=c.get("/api/v1/conversations/"+cid).json()["member_ids"][0]
+        b=c.post("/api/v1/characters",json={"name":"B","model_profile_id":mid}).json()["id"]
+        other=create(c,[b],"private")["id"]
+        def enable(conv):
+            path="/api/v1/conversations/"+conv
+            return c.patch(path+"/info-policy",json=dict(mode="auto",expected_revision=0,confirm=True,public_search=True)).json()["revision"]
+        one,two=enable(cid),enable(other)
+        # Keep both previews outstanding and consume them in reverse order.
+        paths=["/api/v1/conversations/"+x for x in (cid,other)]
+        query={"text":"搜索：公开资料"}
+        pending=[c.post(path+"/info-preview",json=query).json() for path in paths]
+        for i in (1,0):
+            assert pending[i]["plan"]["provider"]=="deepseek"
+            r=c.post(paths[i]+"/info-execute",json={**query,"approval_token":pending[i]["approval_token"],"expected_provider":"deepseek"})
+            assert r.status_code==200,r.text
+        assert searches==["Bearer mock-b","Bearer mock-a"]
+        searches.clear()
+        def ask(conv,m,rev):
+            result,_=run(c,conv,payload(c,m,content="搜索：公开资料",tool_mode="off",tool_confirm=False,lookup_revision=rev))
+            assert result["status"]=="completed",result
+            assert result["turn_metrics"][0]["lookup"]["source"]=="DeepSeek Search"
+        ask(cid,first,one)
+        ask(other,second,two)
+        ask(cid,first,one)
+        group=create(c,[a,b])["id"]
+        rev=enable(group)
+        body=dict(content="搜索：公开资料",client_message_id=str(uuid4()),mention_ids=[b],max_turns=2)
+        body["group_approval"]=preview(c,group,body)["approval_token"]
+        body["lookup_revision"]=rev
+        assert run(c,group,body)[0]["status"]=="completed"
+        assert c.patch("/api/v1/characters/"+a,json={"expected_revision":1,"changed_fields":{"model_profile_id":mid}}).status_code==200
+        ask(cid,second,one)
+        assert searches==["Bearer mock-a","Bearer mock-b","Bearer mock-a","Bearer mock-b","Bearer mock-b"]
+        assert not (tmp_path/"deepseek-search-model.json").exists()
+
+
+def test_fixed_search_and_off_override_role(tmp_path,monkeypatch):
+    monkeypatch.setenv("CYBERLIFE_API_KEY_TEST","mock-chat")
+    monkeypatch.setenv("CYBERLIFE_SEARCH_BRAVE_KEY","mock-brave")
+    calls=[]
+    def handler(req):
+        calls.append(req.url.host)
+        if req.url.host=="api.search.brave.com":
+            assert req.headers["X-Subscription-Token"]=="mock-brave" and "authorization" not in req.headers
+            return httpx.Response(200,json={"web":{"results":[{"title":"Result","url":"https://example.com"}]}})
+        return stream(chunk({"content":"Answer"}),chunk({},"stop"),usage(35,7))
+    with client(tmp_path,handler) as c:
+        model,cid=setup(c,True)
+        path="/api/v1/conversations/"+cid
+        for rev,provider in enumerate(["brave","off","auto"]):
+            r=config(c,provider=provider,fetch_enabled=False)
+            assert r.json()["follow_role"]==(provider=="auto"),r.text
+            policy=c.patch(path+"/info-policy",json=dict(mode="auto",expected_revision=rev,confirm=True,public_search=True)).json()
+            result,_=run(c,cid,payload(c,model,content="搜索：公开新闻",tool_mode="off",tool_confirm=False,lookup_revision=policy["revision"]))
+            assert result["status"]=="completed"
+        assert calls==["api.search.brave.com","api.deepseek.com","api.deepseek.com","api.deepseek.com","api.deepseek.com"]

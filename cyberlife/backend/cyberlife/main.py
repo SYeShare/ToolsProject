@@ -686,7 +686,7 @@ class SearchModelRef(StrictModel):
 
 class InfoConfigPatch(StrictModel):
     search_model: SearchModelRef | None=None
-    provider: Literal["brave","tavily","deepseek","off"]
+    provider: Literal["auto","brave","tavily","deepseek","off"]
     daily_search_limit: int=Field(ge=0,le=1000,strict=True)
     daily_weather_limit: int=Field(ge=0,le=1000,strict=True)
     fetch_enabled: bool

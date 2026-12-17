@@ -30,6 +30,8 @@ export function Local({onMode}:{onMode:(m:'demo'|'local')=>void}){
   useEffect(()=>{
     if(page!=='settings'||!networkJump.current)return
     networkJump.current=false
+    const advanced=document.querySelector<HTMLDetailsElement>('.network-advanced')
+    if(advanced)advanced.open=true
     document.querySelector('.info-network [aria-label="联网连接方式"]')?.scrollIntoView({block:'center'})
   },[page])
   const [connected,setConnected]=useState(false)

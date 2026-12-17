@@ -55,6 +55,8 @@ class AutoInfo:
 
     def guard(self,cid):
         scope=["deepseek-search-v3",self.tools.binding()] if self.tools.provider()=="deepseek" else "general-search-v2"
+        if self.tools.follows_role():
+            scope=["follow-role-v1",scope]
         return hashlib.sha256(encode([scope,self.svc.group_guard(cid),self.tools.settings()["revision"],self.tools.provider(),self.tools.limits()]).encode()).hexdigest()
 
     def policy(self,cid):
@@ -81,24 +83,29 @@ class AutoInfo:
             self.db.execute("INSERT INTO info_policies VALUES(?,?,?,?,?) ON CONFLICT(conversation_id) DO UPDATE SET mode=excluded.mode,revision=excluded.revision,guard=excluded.guard,expires_at=excluded.expires_at",(cid,mode,revision+1,guard,expires))
         return self.policy(cid)
 
-    def preview(self,cid,text):
+    def preview(self,cid,text,model=None):
         policy=self.policy(cid)
         plan=intent(text)
         if not plan or policy["mode"]=="off":
             return {"plan":None,"policy":policy}
         if policy["mode"]=="auto" and not policy["valid"]:
             raise Problem("APPROVAL_REQUIRED","联网自动授权已失效，请重新授权或切换策略",403)
-        if plan["kind"]=="weather" and self.tools.provider()=="deepseek" and policy.get("public_search"):
+        tools=self.tools
+        if policy.get("public_search") and tools.follows_role():
+            tools=tools.for_model(model if model is not None else self.svc.snapshot(cid)["model"])
+        if tools.provider()=="off":
+            return {"plan":None,"policy":policy}
+        if plan["kind"]=="weather" and tools.provider()=="deepseek" and policy.get("public_search"):
             plan={"kind":"search","query":plan["query"]+" 今日天气","natural":True}
         if plan["kind"]=="search":
-            self.tools.require_provider(self.tools.provider())
-            self.tools.validate_search_query(plan["query"])
-            plan={**plan,"provider":self.tools.provider(),"provider_name":self.tools.search_name()}
+            tools.require_provider(tools.provider())
+            tools.validate_search_query(plan["query"])
+            plan={**plan,"provider":tools.provider(),"provider_name":tools.search_name()}
         self.previews={k:v for k,v in self.previews.items() if v[0]>monotonic()}
         if len(self.previews)>=64:
             self.previews.pop(next(iter(self.previews)))
         token=secrets.token_hex(32)
-        self.previews[token]=(monotonic()+120,cid,policy["revision"],self.guard(cid),text,plan)
+        self.previews[token]=(monotonic()+120,cid,policy["revision"],self.guard(cid),text,plan,tools)
         return {"plan":plan,"policy":policy,"approval_token":token}
 
     async def execute(self,cid,text,token,confirmed,expected_provider="brave"):
@@ -108,8 +115,9 @@ class AutoInfo:
             raise Problem("APPROVAL_REQUIRED","需要确认准确查询范围",403)
         if cid in self.pending:
             raise Problem("RUN_BUSY","已有查询",409)
+        tools=record[6]
         if record[5]["kind"]=="search":
-            self.tools.require_provider(expected_provider)
+            tools.require_provider(expected_provider)
         self.pending.add(cid)
         def revalidate():
             current=self.policy(cid)
@@ -117,13 +125,13 @@ class AutoInfo:
                 raise Problem("APPROVAL_REQUIRED","联网配置变化或服务暂停",403)
         plan=record[5];kind=plan["kind"];query=plan["query"]
         rid=uid();started=monotonic()
-        source="Open-Meteo" if kind=="weather" else self.tools.search_name()
+        source="Open-Meteo" if kind=="weather" else tools.search_name()
         try:
             with self.db.tx():
                 self.db.execute("INSERT INTO info_audit VALUES(?,?,?,?,?,?,?,?,?)",(rid,cid,kind,query,"started",source,None,None,now()))
                 self.db.execute("DELETE FROM info_audit WHERE conversation_id=? AND id NOT IN (SELECT id FROM info_audit WHERE conversation_id=? ORDER BY created_at DESC,id DESC LIMIT 100)",(cid,cid))
             if kind=="weather":
-                found=(await self.tools.geocode(query))["items"]
+                found=(await tools.geocode(query))["items"]
                 # Never silently choose one of several plausible places.
                 exact=[x for x in found if x["label"].split(" · ")[0].removesuffix("市").casefold()==query.casefold()]
                 # Identical city/district coordinates are one location; distinct matches stay ambiguous.
@@ -135,10 +143,10 @@ class AutoInfo:
                 # Revalidate authorization between the two outbound calls.
                 revalidate()
                 place=exact[0]
-                result=await self.tools.weather(place["latitude"],place["longitude"])
+                result=await tools.weather(place["latitude"],place["longitude"])
                 content=place["label"]+" · "+result["text"]+"\n获取时间 UTC："+result["retrieved_at"]+("（缓存）" if result.get("cached") else "")+"\nhttps://open-meteo.com/"
             else:
-                result=await self.tools.search(query)
+                result=await tools.search(query)
                 if not result["items"]:
                     raise Problem("INFO_NO_RESULTS","未找到匹配的公开资料",404)
                 content="网页摘要（未核实全文） · "+result["retrieved_at"]+"\n"+"\n".join(x["title"]+"\n"+x["description"]+"\n"+x["url"] for x in result["items"])
@@ -164,6 +172,8 @@ def lookup_plan(svc,cid,text,revision,model,base):
     policy=AutoInfo(svc,svc.get_info_tools()).policy(cid)
     if not policy.get("public_search") or policy["revision"]!=revision:
         return dict(skip="APPROVAL_REQUIRED",reserve=base)
+    if svc.get_info_tools().provider()=="off":
+        return None
     left=svc.billing.remaining(now())
     room=model["context_tokens"]-base
     # Explicit requests need just one generation. For ambiguous questions let
@@ -206,14 +216,15 @@ async def role_reply(svc,adapter,request,cid,text,plan,live):
             return
     live()
     kind=intent(text)["kind"]
-    if kind=="weather" and info.tools.provider()=="deepseek":
+    tools=info.tools.for_model(request.model)
+    if kind=="weather" and tools.provider()=="deepseek":
         kind="search"
-    source="Open-Meteo" if kind=="weather" else info.tools.search_name()
+    source="Open-Meteo" if kind=="weather" else tools.search_name()
     yield ModelEvent("tool_progress",data={"phase":"searching"})
     try:
-        preview=info.preview(cid,text)
+        preview=info.preview(cid,text,request.model)
         policy=preview["policy"]
-        if not policy.get("public_search") or policy["revision"]!=plan["revision"]:
+        if not preview["plan"] or not policy.get("public_search") or policy["revision"]!=plan["revision"]:
             raise Problem("APPROVAL_REQUIRED","联网授权已变化",403)
         result=await info.execute(cid,text,preview["approval_token"],False,preview["plan"].get("provider","brave"))
         note=result["text"].encode()[:plan["capacity"]].decode("utf8","ignore")

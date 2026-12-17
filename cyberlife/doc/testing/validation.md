@@ -581,3 +581,7 @@ desktop、runtime、runtime_pressure 20 项通过，1 个警告。隔离临时�
 ## 2026-12-17 · 1.0.0-rc.10 DeepSeek Search
 
 model_tools、auto_info、info_network、search_providers、memory_policy 共 49 项通过，1 个警告。模拟苏州天气验证仅访问 DeepSeek 搜索及聊天各一次、角色信息隔离、模型引用持久化及移除、自定义服务与过期引用拒绝。TypeScript、Vite 和 Edge --local 通过，覆盖移除天气测试入口、通用测试禁用状态和供应商切换。真实服务及人工验收未执行。
+
+## 2026-12-17 · 1.0.0-rc.11 搜索跟随角色
+
+后端 model_tools、auto_info、info_network、search_providers、memory_policy、group_gateway 共 55 项通过，1 个警告。测试会话使用两份模拟官方凭据，覆盖逆序执行预览、换绑根地址与 /v1、群聊指定首位发言者、第三方固定服务、关闭及恢复自动。测试额度设为 10 以覆盖 7 次查询。TypeScript、Vite 和隔离 Edge --local 通过，验证默认折叠、密钥配置隐藏和供应商切换。未使用实际密钥或真实付费服务，人工验收待执行。

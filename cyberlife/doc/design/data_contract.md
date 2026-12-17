@@ -335,3 +335,7 @@ GET /info/status 返回 weather_proxy_issue。系统代理模式按实际路由�
 ## 2026-12-17 · 1.0.0-rc.9 启动与退出
 
 GET /runtime 新增 update_busy。POST /runtime/stop 接受可选 idle_only，忙碌返回 409。在 rc.9 以前，兼容路径只能在客户端复核可见的排队和执行状态，无法原子检查所有媒体任务。桌面偏好 desktop-ui.txt 兼容旧 5 项，第 6 项为 ask、hide 或 exit。
+
+## 2026-12-17 · 1.0.0-rc.10 DeepSeek Search
+
+PATCH /info/config 可选 search_model，含官方模型 id 与 revision。GET /info/status 返回引用，不返回密钥。数据目录 deepseek-search-model.json 仅存引用。切换供应商或改用环境变量时移除引用。网页阅读仍使用独立环境变量。旧版天气接口保留兼容。

@@ -54,7 +54,8 @@ class AutoInfo:
         self.previews={}
 
     def guard(self,cid):
-        return hashlib.sha256(encode(["general-search-v2",self.svc.group_guard(cid),self.tools.settings()["revision"],self.tools.provider(),self.tools.limits()]).encode()).hexdigest()
+        scope=["deepseek-search-v3",self.tools.binding()] if self.tools.provider()=="deepseek" else "general-search-v2"
+        return hashlib.sha256(encode([scope,self.svc.group_guard(cid),self.tools.settings()["revision"],self.tools.provider(),self.tools.limits()]).encode()).hexdigest()
 
     def policy(self,cid):
         self.svc.conversation(cid)
@@ -87,6 +88,8 @@ class AutoInfo:
             return {"plan":None,"policy":policy}
         if policy["mode"]=="auto" and not policy["valid"]:
             raise Problem("APPROVAL_REQUIRED","联网自动授权已失效，请重新授权或切换策略",403)
+        if plan["kind"]=="weather" and self.tools.provider()=="deepseek" and policy.get("public_search"):
+            plan={"kind":"search","query":plan["query"]+" 今日天气","natural":True}
         if plan["kind"]=="search":
             self.tools.require_provider(self.tools.provider())
             self.tools.validate_search_query(plan["query"])
@@ -203,6 +206,8 @@ async def role_reply(svc,adapter,request,cid,text,plan,live):
             return
     live()
     kind=intent(text)["kind"]
+    if kind=="weather" and info.tools.provider()=="deepseek":
+        kind="search"
     source="Open-Meteo" if kind=="weather" else info.tools.search_name()
     yield ModelEvent("tool_progress",data={"phase":"searching"})
     try:

@@ -680,7 +680,12 @@ class InfoNetworkPatch(StrictModel):
     expected_revision: int=Field(ge=0,strict=True)
     confirm: Literal[True]
 
+class SearchModelRef(StrictModel):
+    id: UUID
+    revision: int=Field(ge=1,strict=True)
+
 class InfoConfigPatch(StrictModel):
+    search_model: SearchModelRef | None=None
     provider: Literal["brave","tavily","deepseek","off"]
     daily_search_limit: int=Field(ge=0,le=1000,strict=True)
     daily_weather_limit: int=Field(ge=0,le=1000,strict=True)
@@ -1730,7 +1735,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.patch(prefix+"/info/config")
     async def save_info_config(body:InfoConfigPatch,svc:Auth):
-        return info(svc).save_config(body.provider,body.daily_search_limit,body.daily_weather_limit,body.fetch_enabled,body.daily_native_limit,body.expected_revision)
+        return info(svc).save_config(body.provider,body.daily_search_limit,body.daily_weather_limit,body.fetch_enabled,body.daily_native_limit,body.expected_revision,body.search_model.model_dump(mode="json") if body.search_model else None)
 
     @app.get(prefix+"/info/settings")
     async def info_settings(svc:Auth):
@@ -1748,7 +1753,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
             await info(svc).weather(31.81,119.97,force=True)
         else:
             info(svc).require_provider(body.expected_provider)
-            await info(svc).search("Open-Meteo")
+            await info(svc).search("DeepSeek API")
         return {"ok":True,"service":body.service,"elapsed_ms":round((monotonic()-start)*1000)}
 
     @app.post(prefix+"/info/geocode")

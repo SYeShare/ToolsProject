@@ -33,7 +33,7 @@ export function LocalChat({onNetwork,onBudget,input,onDraft,conversation,role,ro
   async function changeInfo(mode:MemoryMode){
     if(busyRef.current||pendingRef.current||active(run))return
     setWorking(true);onNavLock(true);setError('')
-    try{const current=await api<InfoPolicy>(root+'/info-policy');if(mode==='auto'&&!window.confirm('允许本会话的角色按需联网 7 天？仅用当前消息的公开问题（可能含整条）或城市查询搜索服务或 Open-Meteo，可能计费。角色、历史和记忆不会发给搜索服务。再次点击地球即可关闭。'))return;setInfoPolicy(await api<InfoPolicy>(root+'/info-policy',{method:'PATCH',body:{mode,public_search:mode==='auto',expected_revision:current.revision,confirm:true}}))}catch(e){setError(errorText(e))}finally{setWorking(false);onNavLock(false)}
+    try{const current=await api<InfoPolicy>(root+'/info-policy');if(mode==='auto'&&!window.confirm('允许本会话的角色按需联网 7 天？仅用当前消息的公开问题（可能含整条）或城市查询公开资料。DeepSeek Search 也会搜索天气，其他配置可能使用 Open-Meteo。查询可能计费。角色、历史和记忆不会发给搜索服务。再次点击地球即可关闭。'))return;setInfoPolicy(await api<InfoPolicy>(root+'/info-policy',{method:'PATCH',body:{mode,public_search:mode==='auto',expected_revision:current.revision,confirm:true}}))}catch(e){setError(errorText(e))}finally{setWorking(false);onNavLock(false)}
   }
   const preferenceKey='cyberlife.memory.preview.'+conversation.id
   const [policy,setPolicy]=useState<MemoryPolicy>({mode:'off',revision:0,valid:false,configured:false})

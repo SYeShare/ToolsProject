@@ -577,3 +577,7 @@ TypeScript、Vite 构建通过。补齐版本日志后，隔离 Edge smoke-ui.mj
 ## 2026-12-17 · 1.0.0-rc.9 启动与退出
 
 desktop、runtime、runtime_pressure 20 项通过，1 个警告。隔离临时目录和随机端口验证模拟旧版本服务正常退出和端口释放。覆盖同版、忙碌、降级保护、未知进程、实例变化和复用窗口分支。临时目录编译控制器，--self-test 与 --dpi-test 通过，托盘互斥量存在与不存在均检查。TypeScript、Vite 构建通过。没有停止或重启正式服务。旧版实体托盘切换、跨屏和关闭偏好交互待人工验收。
+
+## 2026-12-17 · 1.0.0-rc.10 DeepSeek Search
+
+model_tools、auto_info、info_network、search_providers、memory_policy 共 49 项通过，1 个警告。模拟苏州天气验证仅访问 DeepSeek 搜索及聊天各一次、角色信息隔离、模型引用持久化及移除、自定义服务与过期引用拒绝。TypeScript、Vite 和 Edge --local 通过，覆盖移除天气测试入口、通用测试禁用状态和供应商切换。真实服务及人工验收未执行。

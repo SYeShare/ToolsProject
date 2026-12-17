@@ -1,5 +1,8 @@
 """Explicit user-initiated information lookup, independent from the model gateway."""
 import asyncio
+import tempfile
+from pathlib import Path
+from .gateway import GatewayError
 import json
 import math
 import os
@@ -149,13 +152,62 @@ class InfoTools:
     def provider(self):
         return self.config_row()["search_provider"] or self.svc.settings.search_provider
 
-    def save_config(self,provider,search_limit,weather_limit,fetch,native_limit,revision):
+    @property
+    def binding_file(self):
+        return self.svc.settings.data_dir/"deepseek-search-model.json"
+
+    def binding(self):
+        try:
+            data=json.loads(self.binding_file.read_text("utf8"))
+        except FileNotFoundError:
+            return None
+        except (OSError,ValueError):
+            return {"id":"","revision":0}
+        if isinstance(data,dict) and isinstance(data.get("id"),str) and type(data.get("revision")) is int:
+            return {"id":data["id"],"revision":data["revision"]}
+        return {"id":"","revision":0}
+
+    def save_binding(self,binding):
+        path=self.binding_file
+        tmp=None
+        try:
+            if binding is None:
+                path.unlink(missing_ok=True)
+                return
+            with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as f:
+                tmp=Path(f.name)
+                f.write(json.dumps(binding).encode())
+            tmp.replace(path)
+        except OSError:
+            raise Problem("STORAGE_ERROR","无法保存搜索密钥来源",500) from None
+        finally:
+            if tmp:tmp.unlink(missing_ok=True)
+
+    def model_key(self,binding):
+        try:
+            model=self.svc.model(binding["id"])
+            if (model["provider"]=="openai_compatible" and model["enabled"]
+                    and model["revision"]==binding["revision"]
+                    and model["base_url"].rstrip("/") in ("https://api.deepseek.com","https://api.deepseek.com/v1")):
+                key=self.svc.resolve_secret(model)
+                if key and len(key)<=8192 and all(33<=ord(c)<=126 for c in key):
+                    return key
+        except (GatewayError,Problem):
+            pass
+        raise Problem("SEARCH_MODEL_INVALID","请重新选择已启用且配置密钥的 DeepSeek 官方模型",409)
+
+    def save_config(self,provider,search_limit,weather_limit,fetch,native_limit,revision,binding=None):
         if self.lock.locked():
             raise Problem("RUN_BUSY","查询执行中，请稍后修改",409)
         with self.svc.db.tx():
             if self.settings()["revision"]!=revision:
                 raise Problem("REVISION_CONFLICT","联网设置已变化，请重新打开",409)
+            if binding is not None:
+                if provider!="deepseek":
+                    raise Problem("INVALID_ARGUMENT","仅 DeepSeek Search 可使用官方模型密钥")
+                self.model_key(binding)
             self.svc.db.execute("UPDATE info_network SET search_provider=?,daily_search_limit=?,daily_weather_limit=?,fetch_enabled=?,daily_native_limit=?,revision=revision+1 WHERE id=1",(provider,search_limit,weather_limit,int(fetch),native_limit))
+            if binding or self.binding_file.exists():self.save_binding(binding)
         self.cache.clear()
         return self.status()
 
@@ -210,7 +262,8 @@ class InfoTools:
         return None
 
     def status(self):
-        return {"weather_proxy_issue":self.weather_proxy_issue(),"request_stats":self.request_stats(),"revision":self.settings()["revision"],"native_limit":self.native_limit(),"native_used":self.native_used(),"fetch_preference":self.fetch_preference(),"provider":self.provider(),"provider_name":self.search_name(),"fetch_enabled":self.fetch_enabled(),"search_max_chars":128 if self.provider()=="deepseek" else 200,"providers":[{"id":k,"name":v[0],"key_env":v[1]} for k,v in SEARCH_PROVIDERS.items()],"limits":self.limits(),"used":{k:self.usage(k) for k in self.limits()},"day_utc":now()[:10]}
+        binding=self.binding() if self.provider()=="deepseek" else None
+        return {"search_model":binding,"weather_proxy_issue":None if self.provider()=="deepseek" else self.weather_proxy_issue(),"request_stats":self.request_stats(),"revision":self.settings()["revision"],"native_limit":self.native_limit(),"native_used":self.native_used(),"fetch_preference":self.fetch_preference(),"provider":self.provider(),"provider_name":self.search_name(),"fetch_enabled":self.fetch_enabled(),"search_max_chars":128 if self.provider()=="deepseek" else 200,"providers":[{"id":k,"name":v[0],"key_env":v[1]} for k,v in SEARCH_PROVIDERS.items()],"limits":self.limits(),"used":{k:self.usage(k) for k in self.limits()},"day_utc":now()[:10]}
 
     def require_provider(self,expected):
         if self.provider()=="off":
@@ -383,7 +436,8 @@ class InfoTools:
         self.require_provider(provider)
         self.validate_search_query(query)
         _,key_env,source=SEARCH_PROVIDERS[provider]
-        key=self.search_key(key_env)
+        binding=self.binding() if provider=="deepseek" else None
+        key=self.model_key(binding) if binding else self.search_key(key_env)
         if provider=="brave":
             obj=await self.get("api.search.brave.com","/res/v1/web/search",{"q":query,"count":5,"safesearch":"moderate","text_decorations":"false"},"search",{"X-Subscription-Token":key})
             web=obj.get("web")
@@ -404,5 +458,5 @@ class InfoTools:
             for r in results[:5]:
                 if not isinstance(r,dict):continue
                 url=public_link(r.get("url"));title=clean(r.get("title"),180)
-                if url and title:items.append({"title":title,"url":url,"description":clean(r.get(description_field),350)})
+                if url and title:items.append({"title":title,"url":url,"description":clean(r.get(description_field) or (r.get("summary") if provider=="deepseek" else ""),350)})
         return {"items":items,"source":source,"retrieved_at":now()}

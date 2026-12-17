@@ -277,7 +277,7 @@ def test_shanghai_lookup_result(tmp_path,monkeypatch,scenario):
         path="/api/v1/conversations/"+cid
         p=c.patch(path+"/info-policy",json={"mode":"auto","expected_revision":0,"confirm":True,"public_search":True}).json()
         if scenario=="quota":
-            assert config(c,daily_weather_limit=0).status_code==200
+            assert config(c,provider="brave",daily_weather_limit=0).status_code==200
             p=c.patch(path+"/info-policy",json={"mode":"auto","expected_revision":p["revision"],"confirm":True,"public_search":True}).json()
         if scenario=="trim":
             run(c,cid,payload(c,model,content="前文"*1000,tool_mode="off",tool_confirm=False))
@@ -350,3 +350,46 @@ def test_budget_retry_respects_original_network_scope(tmp_path,monkeypatch,mode)
         assert c.post(url,json=retry).json()["run_id"]==done["id"]
         assert len(hosts)==(3 if mode=="active" else 1)
         assert bool(done["turn_metrics"][0]["lookup"])==(mode=="active")
+
+
+def test_deepseek_model_reference_and_general_weather(tmp_path,monkeypatch):
+    monkeypatch.setenv("CYBERLIFE_API_KEY_TEST","mock-authorized-model")
+    monkeypatch.delenv("CYBERLIFE_SEARCH_DEEPSEEK_KEY",raising=False)
+    calls=[]
+    def handler(req):
+        calls.append(req.url.path)
+        assert req.url.host=="api.deepseek.com"
+        assert req.headers["Authorization"]=="Bearer mock-authorized-model"
+        data=json.loads(req.content)
+        if req.url.path=="/v1/tools/search":
+            assert data["query"]=="苏州 今日天气" and "PRIVATE_ROLE_FIXTURE" not in str(data)
+            return httpx.Response(200,json={"results":[{"title":"Weather","url":"https://example.com/sz","summary":"Public forecast"}]})
+        assert "Public forecast" in str(data) and "PRIVATE_ROLE_FIXTURE" in str(data)
+        return stream(chunk({"content":"Answer"}),chunk({},"stop"),usage(35,7))
+    with client(tmp_path,handler) as c:
+        model,cid=setup(c,True)
+        ref=dict(id=model["id"],revision=model["revision"])
+        assert config(c,search_model={**ref,"revision":ref["revision"]+1}).status_code==409
+        res=config(c,search_model=ref)
+        assert res.status_code==200,res.text
+        assert res.json()["search_model"]==ref and "mock-authorized-model" not in res.text
+        assert "mock-authorized-model" not in (tmp_path/"deepseek-search-model.json").read_text()
+        path="/api/v1/conversations/"+cid
+        p=c.patch(path+"/info-policy",json=dict(mode="auto",expected_revision=0,confirm=True,public_search=True)).json()
+        result,_=run(c,cid,payload(c,model,content="苏州今天的天气怎么样",tool_mode="off",tool_confirm=False,lookup_revision=p["revision"]))
+        assert result["status"]=="completed",result
+        assert result["turn_metrics"][0]["lookup"]["kind"]=="search"
+        assert calls==["/v1/tools/search","/v1/chat/completions"]
+    with client(tmp_path,handler) as c:
+        auth(c)
+        assert c.get("/api/v1/info/status").json()["search_model"]==ref
+        assert config(c,search_model=None).is_success
+        assert not (tmp_path/"deepseek-search-model.json").exists()
+
+
+def test_no_search_key_reuse_for_custom_endpoint(tmp_path,monkeypatch):
+    monkeypatch.setenv("CYBERLIFE_API_KEY_TEST","mock-custom")
+    with client(tmp_path,lambda req:pytest.fail("unexpected outbound request")) as c:
+        model,_=setup(c)
+        assert config(c,search_model={"id":model["id"],"revision":model["revision"]}).status_code==409
+        assert not (tmp_path/"deepseek-search-model.json").exists()

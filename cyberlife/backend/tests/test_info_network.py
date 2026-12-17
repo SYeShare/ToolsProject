@@ -151,3 +151,40 @@ def test_weather_proxy_diagnosis_without_requests(tmp_path,monkeypatch):
         assert status()=="INFO_PROXY_REQUIRED"
         monkeypatch.setattr(info,"proxy_bypass",lambda host:False)
         assert status() is None and not requests
+
+
+def test_official_tool_tun_only(tmp_path,monkeypatch):
+    from cyberlife.config import Settings
+    from cyberlife.service import ChatService
+    async def run():
+        addresses=["198.18.1.233"]
+        async def resolver(*a,**k):
+            return [(socket.AF_INET,0,0,"",(ip,443)) for ip in addresses]
+        monkeypatch.setattr(asyncio.get_running_loop(),"getaddrinfo",resolver)
+        host="api.deepseek.com"
+        for name,official in [(host,False),("api.search.brave.com",True)]:
+            with pytest.raises(Problem):
+                await info.public_addresses(name,official_tool=official)
+        original=httpx.AsyncClient
+        paths=[]
+        def handler(req):
+            assert req.url.host==addresses[0] and req.method=="POST"
+            assert req.headers["Host"]==req.extensions["sni_hostname"]==host
+            paths.append(req.url.path)
+            return httpx.Response(200,json={"ok":True})
+        def factory(**kwargs):
+            assert not kwargs["follow_redirects"] and not kwargs["trust_env"]
+            kwargs["transport"]=httpx.MockTransport(handler)
+            return original(**kwargs)
+        monkeypatch.setattr(info.httpx,"AsyncClient",factory)
+        with closing(Store(tmp_path/"data")) as store:
+            tools=info.InfoTools(ChatService(store,Settings(tmp_path)))
+            monkeypatch.setattr(tools,"provider",lambda:"deepseek")
+            for path in sorted(info.DEEPSEEK_PATHS):
+                await tools.get(host,path,None,"search",json_body={})
+            assert paths==sorted(info.DEEPSEEK_PATHS)
+            addresses.append("127.0.0.1")
+            with pytest.raises(Problem) as err:
+                await tools.get(host,path,None,"search",json_body={})
+            assert err.value.code=="ENDPOINT_BLOCKED" and len(paths)==2
+    asyncio.run(run())

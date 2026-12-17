@@ -77,15 +77,17 @@ def allowed_url(value,lan_urls=()):
         return url
 
 
+DEEPSEEK_TUN_RANGE = ipaddress.ip_network("198.18.0.0/16")
+
+
 async def verify_public(url, *, deepseek_proxy=False):
     host = urlsplit(url).hostname
     try:
         records = await asyncio.get_running_loop().getaddrinfo(host, 443, type=socket.SOCK_STREAM)
         # A TUN proxy may map the official API to a synthetic IP. Keep the
         # original TLS server name and never apply this to arbitrary endpoints.
-        fake_range = ipaddress.ip_network("198.18.0.0/16")
         addresses = [ipaddress.ip_address(r[4][0]) for r in records]
-        if not addresses or any(not ip.is_global and not (deepseek_proxy and ip in fake_range) for ip in addresses):
+        if not addresses or any(not ip.is_global and not (deepseek_proxy and ip in DEEPSEEK_TUN_RANGE) for ip in addresses):
             raise GatewayError("ENDPOINT_BLOCKED","域名未解析到允许的公网地址，请检查 DNS 或代理 Fake-IP 设置。尚未发送请求。")
         return str(ipaddress.ip_address(next((r[4][0] for r in records if r[0]==socket.AF_INET),records[0][4][0])))
     except OSError:

@@ -231,7 +231,7 @@ async def role_reply(svc,adapter,request,cid,text,plan,live):
         plan["result"]={"status":"completed","kind":kind,"source":result["source"]}
     except Problem as exc:
         plan["result"]={"status":"failed","kind":kind,"source":source,"code":exc.code}
-        note="本次未能获取实时资料，请告知用户，勿编造查询结果。"
+        note="本次未能获取实时资料，请告知用户，勿编造查询结果。简短说明这次没查到，不要声称没有联网能力，也不要责怪或调侃用户。"
     live()
     yield ModelEvent("tool_progress",data={"phase":plan["result"]["status"]})
     if call:

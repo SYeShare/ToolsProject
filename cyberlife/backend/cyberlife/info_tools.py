@@ -3,7 +3,7 @@ import asyncio
 import tempfile
 from copy import copy
 from pathlib import Path
-from .gateway import GatewayError
+from .gateway import GatewayError, DEEPSEEK_TUN_RANGE
 import json
 import math
 import os
@@ -94,13 +94,15 @@ def normalize_proxy(value):
     except (ValueError,AttributeError):
         raise Problem("INVALID_ARGUMENT","代理须为无账号密码的本机或可信局域网 HTTP 地址，例如 http://127.0.0.1:7890") from None
 
-async def public_addresses(host):
+async def public_addresses(host, *, official_tool=False):
     try:
         records=await asyncio.wait_for(asyncio.get_running_loop().getaddrinfo(host,443,type=socket.SOCK_STREAM),8)
     except (OSError,TimeoutError):
         raise Problem("INFO_DNS_ERROR",host+"：DNS 解析失败或超时",502) from None
     ips=list(dict.fromkeys(ipaddress.ip_address(r[4][0]) for r in records))
-    if not ips or any(not ip.is_global for ip in ips):
+    # Never extend the gateway exception to links supplied by users.
+    tun = official_tool and host == "api.deepseek.com"
+    if not ips or any(not ip.is_global and not (tun and ip in DEEPSEEK_TUN_RANGE) for ip in ips):
         raise Problem("ENDPOINT_BLOCKED",host+"：DNS 返回非公网地址，直连已阻止；可信代理模式可由代理解析",502)
     return [str(ip) for ip in sorted(ips,key=lambda ip:ip.version)]
 
@@ -310,7 +312,8 @@ class InfoTools:
         self.svc.db.execute("UPDATE info_request_details SET status=?,elapsed_ms=?,cost_mills=? WHERE call_id=? AND status='started'",(status,round((monotonic()-started)*1000),cost,call_id))
 
     async def get(self,host,path,params,kind,headers=None,json_body=None):
-        if HOSTS.get(host)!=path and not (host=="api.deepseek.com" and path in DEEPSEEK_PATHS and kind=="search" and json_body is not None):
+        official_tool = (host=="api.deepseek.com" and path in DEEPSEEK_PATHS and kind=="search" and json_body is not None)
+        if not official_tool and (host not in HOSTS or HOSTS[host]!=path):
             raise Problem("ENDPOINT_BLOCKED","未知联网服务")
         if self.lock.locked():
             raise Problem("RUN_BUSY","已有联网查询正在执行",409)
@@ -328,7 +331,9 @@ class InfoTools:
                 async with asyncio.timeout(TOTAL_TIMEOUT):
                     proxy=self.proxy_for(host,settings)
                     # Mock transports never make real network requests.
-                    ips=await public_addresses(host) if self.transport is None and not proxy else [None]
+                    ips=[None]
+                    if self.transport is None and not proxy:
+                        ips=await public_addresses(host,official_tool=True) if official_tool else await public_addresses(host)
                     attempts=2 if kind=="weather" else 1
                     for attempt in range(attempts):
                         if attempt:

@@ -585,3 +585,7 @@ model_tools、auto_info、info_network、search_providers、memory_policy 共 49
 ## 2026-12-17 · 1.0.0-rc.11 搜索跟随角色
 
 后端 model_tools、auto_info、info_network、search_providers、memory_policy、group_gateway 共 55 项通过，1 个警告。测试会话使用两份模拟官方凭据，覆盖逆序执行预览、换绑根地址与 /v1、群聊指定首位发言者、第三方固定服务、关闭及恢复自动。测试额度设为 10 以覆盖 7 次查询。TypeScript、Vite 和隔离 Edge --local 通过，验证默认折叠、密钥配置隐藏和供应商切换。未使用实际密钥或真实付费服务，人工验收待执行。
+
+## 2026-12-17 · 1.0.0-rc.12 官方搜索代理兼容
+
+本机 DNS 分类检查确认官方域名映射到 198.18.0.0/16。provider_compatibility、model_tools、auto_info、info_network、search_providers、memory_policy、group_gateway 共 74 项通过，1 条警告。模拟验证官方两条工具路径、Host 与 SNI、普通链接和混合回环地址拦截。前端构建及 Edge 本地冒烟通过。未调用真实付费接口，Q100-N19 待人工复验。

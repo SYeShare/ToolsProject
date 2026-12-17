@@ -343,3 +343,7 @@ PATCH /info/config 可选 search_model，含官方模型 id 与 revision。GET /
 ## 2026-12-17 · 1.0.0-rc.11 搜索跟随角色
 
 GET /info/status 增加 follow_role，provider 保留无角色请求所用的系统供应商。PATCH /info/config 接受 provider=auto，复用 info_network.search_provider 的 NULL 状态；系统配置 off 仍禁用。按请求保留模型 ID 和版本引用，共享用量、锁和缓存，不将密钥写入预览、状态或文件。
+
+## 2026-12-17 · 1.0.0-rc.12 官方搜索代理兼容
+
+直连时仅 DeepSeek 官方 /v1/tools/search 和 /v1/tools/fetch 复用聊天的 198.18.0.0/16 代理映射规则。固定解析地址并保留原域名 Host、TLS 校验和禁止重定向。用户链接和其他服务仍要求公网地址。无配置或数据库迁移，可回退至 rc.11。

@@ -589,3 +589,7 @@ model_tools、auto_info、info_network、search_providers、memory_policy 共 49
 ## 2026-12-17 · 1.0.0-rc.12 官方搜索代理兼容
 
 本机 DNS 分类检查确认官方域名映射到 198.18.0.0/16。provider_compatibility、model_tools、auto_info、info_network、search_providers、memory_policy、group_gateway 共 74 项通过，1 条警告。模拟验证官方两条工具路径、Host 与 SNI、普通链接和混合回环地址拦截。前端构建及 Edge 本地冒烟通过。未调用真实付费接口，Q100-N19 待人工复验。
+
+## 2026-12-18 · 1.0.0-rc.13 聊天提示精简
+
+前端类型检查、构建与 Edge 本地冒烟通过。私聊、群聊完成时检查运行状态及无结束提示，停止仍有提示。Q100-N20 待人工复验。

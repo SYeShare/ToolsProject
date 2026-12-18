@@ -247,7 +247,7 @@ try{
       const saved=window.fetch
       window.__sends=0
       window.fetch=async(url,options)=>{
-        if(String(url).endsWith('/messages')&&options?.method==='POST')window.__sends++
+        if(String(url).endsWith('/messages')&&options?.method==='POST'){window.__sends++;await new Promise(resolve=>{window.releaseSend=resolve})}
         const res=await saved(url,options)
         if(!String(url).includes('/messages?limit=50'))return res
         const page=await res.json()
@@ -260,9 +260,13 @@ try{
     await input('联调：第一条消息')
     await check('document.querySelector(".composer textarea").offsetHeight<60','composer shrinks with content')
     await check('!'+button('发送')+'?.disabled','local composer ready')
-    await click(button('发送'))
+    await evaluate('(()=>{const t=document.querySelector(".composer textarea");t.focus();t.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));return true})()')
+    await check('!!window.releaseSend&&document.activeElement.matches(".composer textarea")&&!document.activeElement.value&&!document.activeElement.readOnly','Enter retains editable focus during POST')
+    await call('Input.insertText',{text:'下一条草稿'})
+    await evaluate('window.releaseSend();true')
     await check('document.querySelector(".typing")!==null&&!!document.querySelector(".stop")&&!document.querySelector(".composer .primary")','local SSE active')
     await check('!!document.querySelector(".message-area[data-run-status=completed]")&&!document.querySelector(".run-note")&&document.querySelectorAll(".message").length===2','local SSE committed')
+    await check('document.activeElement.matches(".composer textarea")&&document.activeElement.value==="下一条草稿"','next draft and focus survive reply')
     await check('document.querySelector(".ai-message .bubble")?.textContent.includes("Mock")','real local mock response')
     await check('document.querySelector(".ai-message .model-source")?.textContent==="Mock"&&document.querySelector(".details")?.textContent.includes("生成耗时")','model source and turn telemetry')
     await check('document.querySelectorAll(".ai-message .bubble").length===3&&!document.querySelector(".bubble .speech-message-button")&&document.querySelectorAll(".more-panel .speech-message-button").length===1&&window.__sends===1','three bubbles share one send and one speech action')
@@ -286,8 +290,10 @@ try{
     await check('!'+button('发送')+'?.disabled','local composer ready after reload')
     await click(button('发送'))
     await check('document.querySelector(".typing")!==null&&!'+button('停止')+'?.disabled','local cancel ready')
+    await evaluate('document.querySelector(".more-toggle").focus();true')
     await click(button('停止'))
     await sleep(1500)
+    await check('!document.activeElement.matches(".composer textarea")','stop does not steal focus back')
     await check('document.querySelector(".run-note")?.textContent.includes("已停止")&&document.querySelectorAll(".message").length===3&&!document.querySelector(".typing")','local cancel no late commit')
     const snapshot=await evaluate('(async()=>{const {token}=await fetch("/api/v1/session").then(r=>r.json());const headers={"X-Session-Token":token};const cs=await fetch("/api/v1/conversations",{headers}).then(r=>r.json());const c=cs.items[0];const history=await fetch("/api/v1/conversations/"+c.id+"/messages",{headers}).then(r=>r.json());const usage=await fetch("/api/v1/usage",{headers}).then(r=>r.json());return {count:history.items.length,cost:usage.cost,unit:usage.unit}})()')
     assert.deepEqual(snapshot,{count:3,cost:null,unit:'mock_utf8_estimate'})
@@ -598,9 +604,9 @@ try{
     await click(button('发送'))
     await check('window.__prompts===1&&window.__count===0&&!'+button('发送')+'?.disabled','declined grant preserves draft without sending')
     await click(button('发送'))
-    await check('window.__prompts===2&&window.__count===1&&!'+button('发送')+'?.disabled','accepted grant continues exactly once')
+    await check('window.__prompts===2&&window.__count===1&&'+button('发送')+'?.disabled===false','accepted grant continues exactly once')
     await click(button('发送'))
-    await check('window.__prompts===2&&window.__count===2&&!'+button('发送')+'?.disabled','subsequent send reuses grant')
+    await check('window.__prompts===2&&window.__count===2&&'+button('发送')+'?.disabled===false','subsequent send reuses grant')
     await evaluate('window.fetch=window.__realFetch;window.confirm=()=>true;true')
     await input('')
     await evaluate('(()=>{const e=document.querySelector("[aria-label=记忆策略]");e.value="off";e.dispatchEvent(new Event("change",{bubbles:true}));return true})()')
@@ -636,8 +642,10 @@ try{
     await input('群聊验证：部分停止')
     await click(button('发送'))
     await check('document.querySelector(".typing")?.parentElement.querySelector("strong")?.textContent==="群聊角色C"&&document.querySelectorAll(".message:not(:has(.typing))").length===6','second group run first reply committed')
+    await evaluate('document.querySelector(".more-toggle").focus();true')
     await click(button('停止'))
     await sleep(1500)
+    await check('!document.activeElement.matches(".composer textarea")','stop does not steal focus back')
     await check('document.querySelector(".run-note")?.textContent.includes("已停止")&&document.querySelectorAll(".message").length===6&&!document.querySelector(".typing")','group stop preserves first reply only')
     await click(button('管理成员'))
     await check('document.querySelectorAll(".member-order-row").length===3','group members editor')

@@ -29,7 +29,7 @@ function LookupResult({item,onNetwork}:{onNetwork?:()=>void;item:NonNullable<Tur
     {onNetwork&&item.code?.startsWith('INFO_PROXY_')&&<button className="secondary" onClick={onNetwork}>检查联网设置</button>}
   </div>
 }
-type Props={onNetwork?:()=>void;onBudget?:()=>void;querying?:boolean;onRevokeText?:()=>void;attachments?:Attachment[];onAttachments?:(v:Attachment[])=>void;toolPhase?:string;conversation:Conversation;roles:Character[];messages:Message[];run:Run|null;draft:string;onDraft:(text:string)=>void;onSend:()=>void;onStop:()=>void;busy:boolean;disabled?:boolean;pending?:boolean;partial:string;speaker?:Character;demo?:boolean;error?:string;onRetry?:()=>void;failedImage?:boolean;onReconnect?:()=>void;onExport?:()=>void;onOlder?:()=>void;hasOlder?:boolean;onMention?:(id:string)=>void;mention?:string;maxTurns?:number;onTurns?:(n:number)=>void;external?:boolean;onManageMembers?:()=>void;onExchange?:()=>void;memoryPolicy?:MemoryPolicy;onMemoryPolicy?:(v:MemoryMode)=>void;infoPolicy?:InfoPolicy;infoAudit?:InfoAudit[];onInfoPolicy?:(v:MemoryMode)=>void}
+type Props={previousText?:string;onNetwork?:()=>void;onBudget?:()=>void;querying?:boolean;onRevokeText?:()=>void;attachments?:Attachment[];onAttachments?:(v:Attachment[])=>void;toolPhase?:string;conversation:Conversation;roles:Character[];messages:Message[];run:Run|null;draft:string;onDraft:(text:string)=>void;onSend:()=>void;onStop:()=>void;busy:boolean;disabled?:boolean;pending?:boolean;partial:string;speaker?:Character;demo?:boolean;error?:string;onRetry?:()=>void;failedImage?:boolean;onReconnect?:()=>void;onExport?:()=>void;onOlder?:()=>void;hasOlder?:boolean;onMention?:(id:string)=>void;mention?:string;maxTurns?:number;onTurns?:(n:number)=>void;external?:boolean;onManageMembers?:()=>void;onExchange?:()=>void;memoryPolicy?:MemoryPolicy;onMemoryPolicy?:(v:MemoryMode)=>void;infoPolicy?:InfoPolicy;infoAudit?:InfoAudit[];onInfoPolicy?:(v:MemoryMode)=>void}
 const time=(date:string)=>new Date(date).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false})
 export function Chat(p:Props){
   const viewport=useRef<HTMLDivElement>(null)
@@ -134,6 +134,7 @@ export function Chat(p:Props){
       {!running&&!!p.run?.used_contexts?.length&&<details className="used-context"><summary>查看本次使用记忆与关系</summary>{p.run.used_contexts.map(x=><section key={x.turn_index}><strong>第{x.turn_index}轮 · {x.character_name}</strong><pre className="context-preview">{[x.text,x.local_memories.join('\n')].filter(Boolean).join('\n\n')||'无额外资料'}</pre></section>)}<p className="muted">已完成轮次的实际资料快照（含虚构状态，如有）；删除原记忆不会删除历史快照。</p></details>}
     </div>
     {newBelow&&<button className="jump" onClick={()=>{follow.current=true;const el=viewport.current;if(el)el.scrollTop=el.scrollHeight;setNewBelow(false)}}><ArrowDown size={14}/>最新消息</button>}
+    {p.error&&p.previousText&&<details className="used-context"><summary>{p.pending?'查看待确认的上一条消息':'查看未发送的上一条消息'}</summary><pre className="context-preview">{p.previousText}</pre></details>}
     {p.error&&<div className="chat-error" role="alert"><span>{p.error}</span>{p.onReconnect&&<button onClick={p.onReconnect} disabled={p.busy}><RefreshCw size={14}/>重新同步</button>}</div>}
     <div className="composer-stack">
     {!p.demo&&!group&&p.onAttachments&&<AttachmentPicker open={pickerOpen} setOpen={setPickerOpen} key={'attachment-'+p.conversation.id} selected={p.attachments??[]} onChange={p.onAttachments} onBusy={setAttachmentBusy} disabled={!!(p.busy||p.pending||running||p.disabled)}/>}
@@ -172,7 +173,7 @@ export function Chat(p:Props){
         disabled={!p.infoPolicy||p.busy||running||p.pending||p.disabled}
         onClick={()=>p.onInfoPolicy?.(online?'off':'auto')}>{p.querying?<LoaderCircle className="query-spin" size={19}/>:<Globe size={19}/>}</button>}
       {!p.demo&&!group&&<button className="secondary voice-button" title="录音转文字" aria-label="录音转文字" disabled={p.busy||running||p.pending||p.disabled} onClick={()=>setVoiceOpen(true)}><Mic size={19}/></button>}
-      <textarea ref={editor} rows={1} aria-label="输入消息" placeholder={p.mention?'@'+members.find(r=>r.id===p.mention)?.name+' 输入消息…':'输入消息…（Enter 发送，Shift + Enter 换行）'} value={p.draft} maxLength={8000} disabled={p.pending} onChange={e=>p.onDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing&&e.keyCode!==229){e.preventDefault();send()}}}/>
+      <textarea ref={editor} rows={1} aria-label="输入消息" placeholder={p.mention?'@'+members.find(r=>r.id===p.mention)?.name+' 输入消息…':'输入消息…（Enter 发送，Shift + Enter 换行）'} value={p.draft} maxLength={8000} onChange={e=>p.onDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing&&e.keyCode!==229){e.preventDefault();if(!p.pending&&!e.repeat)send()}}}/>
       {p.onRetry&&<button className="secondary" disabled={p.busy||running} onClick={p.onRetry}><RefreshCw size={14}/>重试</button>}
       {running?<button className="secondary stop" disabled={p.busy} onClick={p.onStop}><Square size={14} fill="currentColor"/>停止</button>:
       <button className="primary" disabled={!canSend} onClick={send}><Send size={16}/>{p.pending?'确认发送':'发送'}</button>}

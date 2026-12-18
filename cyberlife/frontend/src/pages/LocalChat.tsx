@@ -102,6 +102,7 @@ export function LocalChat({onNetwork,onBudget,input,onDraft,conversation,role,ro
   const [busy,setBusy]=useState(true)
   const [ready,setReady]=useState(false)
   const [cursor,setCursor]=useState<number|null>(null)
+  const [rejected,setRejected]=useState<Extract<Pending,{kind:'send'}>|null>(null)
   const [pending,setPending]=useState<Pending|null>(null)
   const pendingRef=useRef<Pending|null>(null)
   const busyRef=useRef(true)
@@ -207,7 +208,7 @@ export function LocalChat({onNetwork,onBudget,input,onDraft,conversation,role,ro
   useEffect(()=>{onRun(run)},[run,onRun])
   async function dispatch(operation:Pending){
     if(busyRef.current)return
-    setWorking(true);setOperation(operation);setError('')
+    setWorking(true);setOperation(operation);setRejected(null);setError('')
     try{
       const result=await api<Accepted>(operation.kind==='send'?root+'/messages':'/runs/'+operation.id+'/retry',{method:'POST',body:operation.kind==='send'?{client_message_id:operation.key,lookup_revision:operation.lookup_revision,content:operation.content,max_turns:operation.maxTurns,mention_ids:operation.mention?[operation.mention]:[],...operation.approval}:{client_request_id:operation.key,...operation.approval}})
       setOperation(null)
@@ -221,7 +222,7 @@ export function LocalChat({onNetwork,onBudget,input,onDraft,conversation,role,ro
       try{await loadHistory()}catch(e){setError('已受理，但历史读取失败：'+errorText(e))}
       subscribe(result.run_id);onUsage()
     }catch(e){
-      if(e instanceof ApiError&&e.status>=400&&e.status<500){setOperation(null);setError(e.code+'：'+e.message);if(operation.approval.auto_context){try{setPolicy(await api<MemoryPolicy>(root+'/memory-policy'))}catch{}}}
+      if(e instanceof ApiError&&e.status>=400&&e.status<500){setOperation(null);if(operation.kind==='send')setRejected(operation);setError(e.code+'：'+e.message);if(operation.approval.auto_context){try{setPolicy(await api<MemoryPolicy>(root+'/memory-policy'))}catch{}}}
       else setError('请求结果未知：'+errorText(e)+'。确认发送/重试将复用同一幂等键；也可重新同步。')
     }finally{setWorking(false);onNavLock(pendingRef.current!==null)}
   }
@@ -356,8 +357,12 @@ export function LocalChat({onNetwork,onBudget,input,onDraft,conversation,role,ro
     !pending&&failed&&run&&!failedImage&&!run.proactive&&!run.role_exchange&&
     !run.turn_metrics?.some(t=>t.tool_mode&&t.tool_mode!=='off')
   ))
+  // Hide only the submitted revision. The first edit creates a separate draft.
+  const composingNext=pending?.kind==='send'&&busy&&pending.draftRevision===draftRevision
+  const previous=pending?.kind==='send'&&!busy?pending:rejected
   return <><Chat onNetwork={onNetwork} onBudget={onBudget} querying={active(run)&&toolPhase.includes("正在获取")} onRevokeText={policy.mode==='off'&&grant?.startsWith(scope+'|')?revokeText:undefined} onExchange={group&&!groupExternal?openExchange:undefined} attachments={attachments} onAttachments={setAttachments} toolPhase={toolPhase} infoPolicy={infoPolicy??undefined} infoAudit={infoAudit} onInfoPolicy={mode=>void changeInfo(mode)} memoryPolicy={(group?groupExternal:model?.provider==='openai_compatible')?policy:undefined} onMemoryPolicy={mode=>void changePolicy(mode)} maxTurns={maxTurns} onTurns={group?setMaxTurns:undefined} mention={mention} onMention={group?setMention:undefined}
-    onManageMembers={onManageMembers} external={group?groupExternal:model?.provider==='openai_compatible'} conversation={conversation} roles={roles} messages={messages} run={run} draft={draft} onDraft={onDraft} onSend={send} onStop={()=>void stop()} busy={busy||exchangeOpen} disabled={!ready||runtimeBlocked||(group?!groupReady:!model?.enabled||!role?.enabled||!!role.archived_at)||pending?.kind==='retry'} pending={pending!==null} partial={partial} speaker={roles.find(r=>r.id===run?.current_character_id)??role} error={error}
+    onManageMembers={onManageMembers} external={group?groupExternal:model?.provider==='openai_compatible'} conversation={conversation} roles={roles} messages={messages} run={run} draft={composingNext?'':draft} onDraft={onDraft} onSend={send} onStop={()=>void stop()} busy={busy||exchangeOpen} disabled={!ready||runtimeBlocked||(group?!groupReady:!model?.enabled||!role?.enabled||!!role.archived_at)||pending?.kind==='retry'} pending={pending!==null} partial={partial} speaker={roles.find(r=>r.id===run?.current_character_id)??role} error={error}
+    previousText={previous&&previous.draftRevision!==draftRevision?previous.content:undefined}
     onReconnect={()=>{if(pendingRef.current){if(!window.confirm('重新读取服务端状态，不会自动重发。确认放弃当前待确认请求的重试键？'))return;setOperation(null);onNavLock(false)}void synchronize()}}
     onRetry={canRetry?retry:undefined} failedImage={failedImage} onExport={()=>void exportHistory()} onOlder={()=>void older()} hasOlder={cursor!==null}/>
     {exchangeOpen&&<ExchangeDialog root={root} roles={conversation.member_ids.map(id=>roles.find(r=>r.id===id)).filter((r):r is Character=>!!r)} policyOff={policy.configured&&policy.mode==='off'} onClose={closeExchange} onAccepted={acceptExchange}/>}

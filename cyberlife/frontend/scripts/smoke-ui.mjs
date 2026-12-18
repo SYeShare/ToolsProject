@@ -834,6 +834,37 @@ try{
     await click('document.querySelector(".outbox-list .life-panel summary")')
     await click('document.querySelector(".outbox-list .life-panel blockquote button")')
     await check('document.querySelectorAll(".outbox-list .life-panel blockquote").length===1','saved sample leaves pending review')
+    await check('!document.querySelector(".outbox-list .life-memory")','offline sample cannot become a real experience')
+    await evaluate('('+function(){
+      const saved=window.fetch
+      window.restoreLife=()=>{window.fetch=saved}
+      window.fetch=async(url,options)=>{
+        const path=String(url)
+        if(path.includes('/digital-life/')&&path.includes('/memory?')){
+          if(options?.method==='POST'){
+            window.lifeTarget=path
+            return Response.json({})
+          }
+          return Response.json({content:"角色新发现预览",chats:[{id:"one",title:"会话一"},{id:"two",title:"会话二"}]})
+        }
+        const res=await saved(url,options)
+        if(path.includes('/digital-life/')&&path.includes('/saved?')){
+          const v=await res.json()
+          for(const i of v.items)if(i.status==='saved'){i.url="https://www.bilibili.com/video/BV1xH3Ez3EVo/";i.opinion="选择测试"}
+          return Response.json(v)
+        }
+        return res
+      }
+      return true
+    }.toString()+')()')
+    await click('document.querySelector(".outbox-list .life-panel blockquote button")')
+    await check('!!document.querySelector(".life-memory button")','saved discovery offers memory preview')
+    await click(button('记入私聊'))
+    await check('document.querySelector(".life-memory select")?.value===""&&'+button('保存到所选私聊')+'?.disabled','multiple private chats require a destination')
+    await evaluate('(()=>{const s=document.querySelector(".life-memory select");s.value="two";s.dispatchEvent(new Event("change",{bubbles:true}));return true})()')
+    await click(button('保存到所选私聊'))
+    await check('window.lifeTarget?.includes("conversation_id=two")&&document.querySelector(".life-memory")==null','only selected chat gets the memory request')
+    await evaluate('window.restoreLife();true')
     await click('document.querySelector(".outbox-list .life-panel summary")')
     await check('document.querySelector(".outbox-card")?.textContent.includes("待审核")&&!'+button('批准草稿')+'?.disabled&&!'+button('模拟发送'),'unapproved draft cannot send')
     await evaluate('window.confirm=()=>true')

@@ -15,6 +15,48 @@ function Opinion({item}:{item:PickItem}){
   return item.opinion?<p className="life-thought"><strong>角色看法</strong>　{item.opinion}</p>:<small>本次未选中</small>
 }
 
+type Destination={content:string;chats:{id:string;title:string}[]}
+function Remember({rid,item,revision}:{rid:string;item:PickItem;revision:number}){
+  const [preview,setPreview]=useState<Destination>()
+  const [cid,setCid]=useState('')
+  const [busy,setBusy]=useState(false)
+  const [error,setError]=useState('')
+  const [done,setDone]=useState(false)
+  const route=path(rid)+'/'+item.id+'/memory?revision='+revision
+  async function open(){
+    setBusy(true);setError('')
+    try{
+      const data=await api<Destination>(route)
+      setPreview(data)
+      setCid(data.chats.length===1?data.chats[0].id:'')
+    }catch(e){setError(errorText(e))}finally{setBusy(false)}
+  }
+  async function remember(){
+    setBusy(true);setError('')
+    try{
+      await api(route+'&conversation_id='+cid,{method:'POST',body:{}})
+      setDone(true)
+    }catch(e){setError(errorText(e))}finally{setBusy(false)}
+  }
+  if(item.status!=='saved'||!item.url||!item.opinion||item.opinion.startsWith('模拟选择，'))return null
+  if(done)return <small role="status">已记入「{preview?.chats.find(x=>x.id===cid)?.title}」，可在该会话的记忆管理中修改或删除。</small>
+  return <section className="life-memory">
+    {!preview?<button type="button" disabled={busy} onClick={()=>void open()}>记入私聊</button>:<>
+      <small>{preview.content}</small>
+      {preview.chats.length?<><label>选择这名角色的私聊
+        <select value={cid} aria-label="生活记忆目标私聊" disabled={busy} onChange={e=>setCid(e.target.value)}>
+          <option value="">请选择会话</option>
+          {preview.chats.map(chat=><option key={chat.id} value={chat.id}>{chat.title} · {chat.id.slice(0,6)}</option>)}
+        </select>
+      </label>
+      <small>保存为启用记忆。相关聊天按此会话的记忆设置提供给模型，不会发送新消息。</small>
+      <button type="button" disabled={busy||!cid} onClick={()=>void remember()}>保存到所选私聊</button></>:<small>请先与此角色建立私聊。</small>}
+      <button type="button" disabled={busy} onClick={()=>{setPreview(undefined);setError('')}}>收起</button>
+    </>}
+    {error&&<small role="alert">{error}</small>}
+  </section>
+}
+
 function Source({item}:{item:PickItem}){
   const [message,setMessage]=useState('')
   if(!item.url)return <small>离线模拟样本</small>
@@ -77,7 +119,7 @@ export function DigitalLife({rid}:{rid:string}){
         <button type="button" className="life-judge" onClick={()=>void judge()}>让角色挑一挑（{count} 条）</button>
         <small>仅判断已保存的待审候选，可全不选。不会自动留存、发帖或发消息。</small>
       </section>}
-      {view.items.map(item=><blockquote key={item.id}>{item.title}<small>{item.hits.join('、')} · {item.status==='saved'?'已留存':'待审核'} · {!item.url&&stamp(item.at)}</small><Opinion item={item}/><Source item={item}/></blockquote>)}
+      {view.items.map(item=><blockquote key={item.id}>{item.title}<small>{item.hits.join('、')} · {item.status==='saved'?'已留存':'待审核'} · {!item.url&&stamp(item.at)}</small><Opinion item={item}/><Source item={item}/><Remember key={view.profile.revision} rid={rid} item={item} revision={view.profile.revision}/></blockquote>)}
       <small>每次最多新增 3 条。前往审核中心留存或忽略，不会对外发布。</small>
     </fieldset>}
     <button type="button" disabled={busy} onClick={()=>void load()}>重新读取已保存设置</button>
@@ -86,12 +128,17 @@ export function DigitalLife({rid}:{rid:string}){
 
 export function LifeInbox(){
   const [rows,setRows]=useState<Row[]>([])
+  const [recent,setRecent]=useState<Row>()
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
   async function refresh(row?:Row,decision?:'saved'|'ignored'){
     setBusy(true);setError('')
     try{
-      if(row)await api(path(row.rid)+'/'+row.item.id+'/'+decision+'?revision='+row.revision,{method:'POST',body:{}})
+      if(row){
+        const v=await api<View>(path(row.rid)+'/'+row.item.id+'/'+decision+'?revision='+row.revision,{method:'POST',body:{}})
+        const item=v.items.find(i=>i.id===row.item.id)
+        setRecent(item?.status==='saved'&&item.url&&item.opinion?{...row,item,revision:v.profile.revision}:undefined)
+      }
       setRows(await api<Row[]>('/digital-life/inbox'))
     }catch(e){setError(errorText(e))}finally{setBusy(false)}
   }
@@ -100,6 +147,8 @@ export function LifeInbox(){
     <summary>数字生活 · 候选（{rows.length}）</summary>
     <p>来源和检索时间见各条记录。留存可在角色编辑页查看，忽略后不再推荐。</p>
     {error&&<p role="alert">{error}</p>}
+    {recent&&<section><strong>{recent.name} · 已留存</strong> {recent.item.title}
+      <Remember key={recent.rid+recent.item.id+recent.revision} {...recent}/></section>}
     {rows.map(row=><blockquote key={row.rid+row.item.id}><strong>{row.name}</strong> · {row.item.title}
       <small>命中 {row.item.hits.join('、')} · {!row.item.url&&stamp(row.item.at)}</small><Opinion item={row.item}/><Source item={row.item}/>
       <div><button disabled={busy} onClick={()=>void refresh(row,'saved')}>留存</button><button disabled={busy} onClick={()=>void refresh(row,'ignored')}>忽略</button></div>

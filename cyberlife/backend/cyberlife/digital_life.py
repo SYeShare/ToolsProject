@@ -292,6 +292,34 @@ class DigitalLife:
         self.commit(rid,p)
         return self.view(rid)
 
+    def experience(self,rid,key,revision):
+        p=self.state(rid,revision)
+        video=p.videos.get(key)
+        opinion=p.opinions.get(key)
+        if (not video or not opinion or p.results.get(key)!="saved" or
+                not re.fullmatch(r"BV[A-Za-z0-9]{10}",key) or opinion.startswith("模拟选择，")):
+            raise Problem("INVALID_ARGUMENT","仅支持已留存并有真实角色看法的 B 站候选")
+        date=p.times[key][:10]
+        return (f"【角色新发现｜{date} UTC 检索｜B站·{video.topic}·{key}】"
+                f"当时看到的搜索摘要标题《{video.title}》。角色当时的想法：{opinion}"
+                "（仅依据摘要，未观看视频，不代表用户偏好或当前榜单。）")
+
+    def destinations(self,rid,key,revision):
+        text=self.experience(rid,key,revision)
+        chats=self.svc.db.all("""
+            SELECT c.id,c.title FROM conversations c JOIN members m ON c.id=m.conversation_id
+            WHERE c.owner_id=? AND c.archived_at IS NULL AND c.kind='private'
+            AND m.left_at IS NULL AND m.character_id=? ORDER BY c.rowid DESC
+        """,(OWNER,rid))
+        return {"content":text,"chats":chats}
+
+    def remember(self,rid,key,revision,cid):
+        with self.svc.db.tx():
+            data=self.destinations(rid,key,revision)
+            if not any(chat["id"]==cid for chat in data["chats"]):
+                raise Problem("INVALID_ARGUMENT","只能记入本角色的有效私聊",409)
+            return self.svc.memory_insert(cid,data["content"])
+
     def inbox(self):
         rows=self.svc.db.all("SELECT id,name FROM characters WHERE owner_id=? AND archived_at IS NULL AND enabled=1",(OWNER,))
         return [dict(rid=r["id"],name=r["name"],revision=view["profile"]["revision"],item=item)

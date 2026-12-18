@@ -373,3 +373,7 @@ nav {display:flex;flex-direction:column;gap:2px;overflow:auto;min-height:0;scrol
 
 .life-panel .life-thought{padding:7px 10px;background:#f1efff;border-left:3px solid #8774e8;border-radius:5px;color:#423586}
 .life-panel button.life-judge{background:#6246cd;color:white}
+
+.life-memory{margin-top:6px;overflow-wrap:anywhere}
+.life-memory select{width:100%;max-width:100%;min-width:0}
+.life-memory small{line-height:1.65}

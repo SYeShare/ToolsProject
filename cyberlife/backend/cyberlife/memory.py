@@ -68,10 +68,33 @@ def relevant(rows,query,limit=3,max_bytes=2048):
         r"(?:你|您)?还?(?:记得我(?:什么|哪些事)?|了解我什么|关于我的记忆|记得什么|知道我什么|对我了解(?:多少|什么)?)[吗呢么呀啊]?",
         normalize(query),
     ) is not None
+    # Keep role discoveries separate from user preferences and generic recall.
+    discovery=re.fullmatch(
+        r"(?:你|你们)?(?:最近|这几天|今天|这两天)?(?:有|有没有|发现了|刷到|刷到了|看到|看到了)"
+        r"(?:什么|啥|哪些)?(?:有意思的|好玩的|好看的|有趣的)?(?:新发现|新鲜事|视频|内容|东西)?(?:吗|呢|呀|啊)?",
+        normalize(query))
+    asking=bool(discovery and re.search(r"发现|新鲜事|刷到|有意思|好玩|有趣|视频|好看",query))
+    if asking:
+        found=[r for r in rows if r["content"].startswith("【角色新发现｜")]
+        if found:
+            latest=max(found,key=lambda r:(r["content"].split("｜")[1],r["updated_at"]))
+            return [latest] if limit>0 and len(latest["content"].encode())<=max_bytes else []
     cats=categories(query)
     # 问句中的“我的”等不能单独作为命中依据，空格防止两侧文字拼出新词。
     topic=re.sub(r"(?:你|您)?还?(?:记得|知道|了解)|我的|是?(?:什么|哪些|多少)", " ", query)
     q=features(topic)
+    filtered=[]
+    for row in rows:
+        content=row["content"]
+        if content.startswith("【角色新发现｜"):
+            if broad or "我的" in query or "我喜欢" in query:
+                continue
+            content=content.split("（仅依据摘要")[0].split("·",1)[-1]
+            content=content.replace("当时看到的搜索摘要标题","").replace("角色当时的想法","")
+            if not (features(content)&q):
+                continue
+        filtered.append(row)
+    rows=filtered
     docs=[features(row["content"]) for row in rows]
     # Specific topics should not pull in every memory sharing a generic preference.
     concepts={term for term in q if term.startswith("concept:")}

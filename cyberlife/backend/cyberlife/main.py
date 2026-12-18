@@ -1314,6 +1314,14 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
         from .life_judgment import judge
         return await judge(svc.life,str(cid),body.revision,body.scope)
 
+    @app.get(prefix+"/characters/{cid}/digital-life/{key}/memory")
+    async def life_memory_preview(cid:UUID,key:str,revision:int,svc:Auth):
+        return svc.life.destinations(str(cid),key,revision)
+
+    @app.post(prefix+"/characters/{cid}/digital-life/{key}/memory")
+    async def life_memory(cid:UUID,key:str,revision:int,conversation_id:UUID,svc:Auth):
+        return svc.life.remember(str(cid),key,revision,str(conversation_id))
+
     @app.post(prefix+"/characters/{cid}/digital-life/{key}/{decision}")
     async def life_review(cid:UUID,key:str,decision:Literal["saved","ignored"],revision:int,svc:Auth):
         return svc.life.review(str(cid),key,decision,revision)

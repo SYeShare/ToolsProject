@@ -170,7 +170,7 @@ def test_preview_routes_without_external_requests(tmp_path):
 
 @pytest.mark.parametrize("question,choose,search",[
     ("你可以到B站上看看最新的热度视频有哪些吗？",False,True),
-    ("看看最新科技消息",False,True),("看下b站热门信息",False,True),
+    ("看下b站热门消息",False,True),("看看最新科技消息",False,True),("看下b站热门信息",False,True),
     ("你不是可以联网吗？",False,False),
     ("我今天有点累",False,False),("最近有什么电影推荐",True,True),
     ("最近有什么电影推荐",True,False),("搜索：Qt 版本",False,True)])
@@ -183,7 +183,7 @@ def test_role_lookup(tmp_path,monkeypatch,question,choose,search):
         calls.append(req.url.path)
         if req.url.path.endswith("/tools/search"):
             expected="B站上看看最新的热度视频" if "B站" in question else question
-            expected={"看看最新科技消息":"最新科技消息","看下b站热门信息":"b站热门信息"}.get(question,expected)
+            expected={"看下b站热门消息":"b站热门消息","看看最新科技消息":"最新科技消息","看下b站热门信息":"b站热门信息"}.get(question,expected)
             assert data["query"] in (expected,"Qt 版本")
             assert "PRIVATE_ROLE_FIXTURE" not in str(data)
             return httpx.Response(200,json={"results":[{"title":"Release","url":"https://example.com/qt","snippet":"Public source"}]})

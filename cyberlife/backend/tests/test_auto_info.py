@@ -178,3 +178,10 @@ def test_public_news_and_private_messages():
         assert intent(text)["kind"]=="search"
     for text in ("看下我的最新消息","看看聊天记录","看下b站私信","帮我看看消息","看看最新内部科技消息"):
         assert intent(text) is None
+
+
+def test_chart_synonyms():
+    for suffix in ("消息","信息","资讯","动态","新闻","内容","视频","榜单"):
+        assert intent("看下 B 站 热门"+suffix+"？")["query"]=="B站热门"+suffix
+    for text in ("看看我的B站热门消息","我收到B站消息了","我的消息","别看B站热门消息"):
+        assert intent(text) is None

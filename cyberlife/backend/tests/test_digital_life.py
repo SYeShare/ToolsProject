@@ -200,3 +200,53 @@ def test_judge_budget_blocks_before_io(tmp_path,monkeypatch):
         res=c.post(a+"/judge",json=dict(revision=v["profile"]["revision"],scope=v["judge_scope"]))
         assert res.status_code==429 and not calls
         assert c.get(a).json()["profile"]==v["profile"]
+
+
+def test_saved_discovery_private_recall(tmp_path,monkeypatch):
+    import httpx,json
+    from test_model_tools import setup,config,stream,chunk,usage
+    from test_group import create
+    from test_context import preview,body
+    from test_memory_policy import grant
+    from test_model_tools import run
+    monkeypatch.setenv("CYBERLIFE_API_KEY_TEST","mock-a")
+    calls=[]
+    def handler(req):
+        calls.append(req.url.path)
+        if req.url.path.endswith("/search"):
+            return httpx.Response(200,json={"results":[{"title":"机器人测试","url":"https://www.bilibili.com/video/BV1xH3Ez3EVo/","snippet":"PRIVATE_RAW_SNIPPET"}]})
+        output='{"pick":1,"thought":"我好奇它怎么保持平衡。"}'
+        if len(calls)==3:
+            system=json.loads(req.content)["messages"][0]["content"]
+            assert "机器人测试" in system and "我好奇" in system and "PRIVATE_RAW_SNIPPET" not in system
+            output="好奇它的平衡控制。"
+        return stream(chunk({"content":output}),chunk({},"stop"),usage(80,20))
+    with client(tmp_path,handler) as c:
+        model,cid=setup(c,True)
+        assert config(c,provider="auto").status_code==200
+        rid=c.get("/api/v1/conversations/"+cid).json()["member_ids"][0]
+        other=create(c,[rid],"private")["id"]
+        another=c.post("/api/v1/characters",json={"name":"Other"}).json()["id"]
+        wrong=create(c,[another],"private")["id"]
+        a="/api/v1/characters/"+rid+"/digital-life"
+        v=c.post(a+"?run=true",json=dict(topic="科技",interests=["科技"])).json()
+        v=c.post(a+"/judge",json=dict(revision=v["profile"]["revision"],scope=v["judge_scope"])).json()
+        key=a+"/BV1xH3Ez3EVo/"
+        rev=v["profile"]["revision"]
+        assert c.get(key+"memory?revision="+str(rev)).status_code==400
+        res=c.post(key+"saved?revision="+str(rev),json={}).json()
+        route=key+"memory?revision="+str(res["profile"]["revision"])
+        details=c.get(route).json()
+        assert {x["id"] for x in details["chats"]}=={cid,other}
+        assert c.post(route+"&conversation_id="+wrong,json={}).status_code==409
+        saved=c.post(route+"&conversation_id="+cid,json={})
+        assert saved.status_code==200,saved.text
+        assert c.post(route+"&conversation_id="+cid,json={}).status_code==409
+        q=body(model,content="你最近有什么新发现？")
+        assert "机器人测试" in preview(c,cid,q)["context_text"]
+        assert "机器人测试" not in preview(c,other,q)["context_text"]
+        assert "机器人测试" not in preview(c,cid,body(model,content="我喜欢什么？"))["context_text"]
+        assert "机器人测试" in preview(c,cid,body(model,content="聊聊机器人"))["context_text"]
+        grant(c,cid)
+        result,_=run(c,cid,{"content":q["content"],"client_message_id":q["client_message_id"],"auto_context":True})
+        assert result["status"]=="completed" and len(calls)==3

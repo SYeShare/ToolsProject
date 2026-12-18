@@ -883,6 +883,10 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
                         await asyncio.gather(app.state.audio_cleanup_task,return_exceptions=True)
                     if hasattr(app.state,"scheduler"):
                         await app.state.scheduler.stop()
+                        worker=app.state.chat.life.worker
+                        if worker:
+                            worker.cancel()
+                            await asyncio.gather(worker,return_exceptions=True)
                     if hasattr(app.state,"chat"):
                         await app.state.chat.shutdown()
                 finally:
@@ -1298,7 +1302,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.post(prefix+"/characters/{cid}/digital-life")
     async def life_save(cid:UUID,body:LifeProfile,svc:Auth,run:bool=False):
-        return svc.life.save(str(cid),body,run)
+        return await svc.life.save(str(cid),body,run)
 
     @app.post(prefix+"/characters/{cid}/digital-life/{key}/{decision}")
     async def life_review(cid:UUID,key:str,decision:Literal["saved","ignored"],revision:int,svc:Auth):

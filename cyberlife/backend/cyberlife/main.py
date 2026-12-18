@@ -17,6 +17,7 @@ from .config import Settings
 from .storage import Store, OWNER, TERMINAL, uid, encode, now
 from .service import ChatService, Problem
 from .scheduler import Scheduler
+from .digital_life import DigitalLife, Profile as LifeProfile
 from .channels import Channels
 from .channel_schedules import ChannelSchedules
 from .media import Media
@@ -849,6 +850,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
                 app.state.stt_active=False
                 app.state.tts_active=False
                 app.state.scheduler=Scheduler(app.state.chat,scheduler_clock)
+                app.state.chat.life=DigitalLife(app.state.chat,app.state.scheduler.clock)
                 app.state.channels=Channels(app.state.chat,channel_adapter)
                 app.state.channel_schedules=ChannelSchedules(app.state.channels,app.state.scheduler.clock)
                 app.state.scheduler.channel_schedules=app.state.channel_schedules
@@ -1285,6 +1287,22 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
         except ValueError:
             raise Problem("INVALID_ARGUMENT","角色字段无效")
         return svc.update_character(str(cid),body.expected_revision,merged,auto_info(svc))
+
+    @app.get(prefix+"/digital-life/inbox")
+    async def life_inbox(svc:Auth):
+        return svc.life.inbox()
+
+    @app.get(prefix+"/characters/{cid}/digital-life")
+    async def life_profile(cid:UUID,svc:Auth):
+        return svc.life.view(str(cid))
+
+    @app.post(prefix+"/characters/{cid}/digital-life")
+    async def life_save(cid:UUID,body:LifeProfile,svc:Auth,run:bool=False):
+        return svc.life.save(str(cid),body,run)
+
+    @app.post(prefix+"/characters/{cid}/digital-life/{key}/{decision}")
+    async def life_review(cid:UUID,key:str,decision:Literal["saved","ignored"],revision:int,svc:Auth):
+        return svc.life.review(str(cid),key,decision,revision)
 
     @app.get(prefix+"/characters/{cid}/persona-history")
     async def persona_history(cid:UUID,svc:Auth):

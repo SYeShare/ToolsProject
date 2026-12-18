@@ -601,3 +601,7 @@ model_tools、auto_info、info_network、search_providers、memory_policy 共 49
 ## 2026-12-18 · 1.0.0-rc.15 公开榜单与联网能力
 
 model_tools、auto_info、info_network、search_providers、memory_policy、group_gateway 共 62 项通过、1 条警告。覆盖原句、联网能力追问、个人信息排除、401/403 与 503 区分。前端类型检查、构建及 Edge 本地冒烟通过。未调用付费搜索、未登录平台。Q100-N22 待人工复验。
+
+## 2026-12-18 · 1.0.0-rc.16 数字生活离线试点
+
+修正测试请求 JSON 格式和测试时钟线程后，数字生活与调度共 8 项通过，1 条警告。覆盖角色隔离、去重、审核、重启、停用、暂停及损坏文件保护。前端构建及 Edge 隔离冒烟通过，覆盖角色选择科技、重复筛选、审核中心留存。未调用真实平台、模型或邮箱。Q100-N23 待人工验收。

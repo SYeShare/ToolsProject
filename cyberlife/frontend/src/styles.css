@@ -365,3 +365,8 @@ nav {display:flex;flex-direction:column;gap:2px;overflow:auto;min-height:0;scrol
 .network-advanced>summary{cursor:pointer;color:#5945a4;font-weight:600}
 .network-advanced>label{display:block;margin:10px 0}
 .network-advanced input[type=checkbox]{width:auto;margin-right:6px}
+
+.life-panel fieldset{border:0;margin:0;padding:0;min-width:0;display:grid;gap:8px}
+.life-panel blockquote{overflow-wrap:anywhere}
+.life-panel [role=alert]{color:#a63347}
+.life-panel button:focus-visible{outline:2px solid #6554cd}

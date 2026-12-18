@@ -228,6 +228,8 @@ class Scheduler:
         self.last_wall=self.svc.scheduler_clock_high_water=when
         # Treat an overdue slot after discontinuity like startup, not catch-up.
         startup=startup or resumed or long_gap
+        if not startup and getattr(self.svc,"life",None):
+            self.svc.life.tick(when)
         if getattr(self,"channel_schedules",None):self.channel_schedules.tick(startup)
         if getattr(self,"channel_governance",None):
             if resumed or long_gap:self.channel_governance.tick(when,revoke_only=True)

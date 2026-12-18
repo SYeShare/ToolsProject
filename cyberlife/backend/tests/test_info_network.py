@@ -188,3 +188,16 @@ def test_official_tool_tun_only(tmp_path,monkeypatch):
                 await tools.get(host,path,None,"search",json_body={})
             assert err.value.code=="ENDPOINT_BLOCKED" and len(paths)==2
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("status",[401,403,503])
+def test_search_access_denied(tmp_path,status,monkeypatch):
+    from cyberlife.config import Settings
+    from cyberlife.service import ChatService
+    with closing(Store(tmp_path/"data")) as store:
+        tools=info.InfoTools(ChatService(store,Settings(tmp_path)))
+        tools.transport=httpx.MockTransport(lambda req:httpx.Response(status))
+        monkeypatch.setattr(tools,"provider",lambda:"deepseek")
+        with pytest.raises(Problem) as err:
+            asyncio.run(tools.get("api.deepseek.com","/v1/tools/search",None,"search",json_body={}))
+        assert err.value.code==("INFO_ACCESS_DENIED" if status in (401,403) else "INFO_PROVIDER_ERROR")

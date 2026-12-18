@@ -163,3 +163,11 @@ def test_suzhou_current_temperature():
         assert intent(text)=={"kind":"weather","query":"苏州"}
     for text in ("我家今天多少度","我的体温多少度","附近温度","白酒多少度","电脑温度","空调现在多少度"):
         assert intent(text) is None
+
+
+def test_public_charts_are_bounded():
+    for text in ("你可以到B站上看看最新的热度视频有哪些吗？","帮我看看B站热门视频","今天热搜有哪些","微博热搜榜","哔哩哔哩排行榜","知乎热榜"):
+        plan=intent(text)
+        assert plan["natural"] and plan["query"] in text and plan["kind"]=="search"
+    for text in ("你不是可以联网吗？","你能联网搜索吗","我今天刷了B站","别查B站热门视频","你可以到B站看看我的收藏吗","我的账号 B站热搜","最近有点累","B站热榜 user@example.com"):
+        assert intent(text) is None,text

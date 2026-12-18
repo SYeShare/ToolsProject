@@ -355,6 +355,8 @@ class InfoTools:
                                         self.finish_call(call_id,"failed",attempt_started,0 if provider=="deepseek" else None)
                                         if kind=="weather" and response.status_code in (502,503,504) and attempt+1<attempts:
                                             continue
+                                        if kind=="search" and response.status_code in (401,403):
+                                            raise Problem("INFO_ACCESS_DENIED",label+"：HTTP "+str(response.status_code),502)
                                         raise Problem("INFO_PROVIDER_ERROR",label+"：HTTP "+str(response.status_code),502)
                                     data=bytearray()
                                     async for chunk in response.aiter_bytes():

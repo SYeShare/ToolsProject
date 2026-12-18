@@ -1355,6 +1355,15 @@ class ChatService:
                     dialogue=""
                     if model["provider"]!="mock" and not exchange and "vision_guard" not in snap and snap.get("tool_mode","off")=="off":
                         dialogue=dialogue_guide(trigger["content"],group)
+                        from .auto_info import capability_question
+                        if capability_question(trigger["content"]):
+                            enabled=False
+                            if index==1 and snap.get("lookup_revision"):
+                                from .auto_info import AutoInfo
+                                tools=self.get_info_tools()
+                                policy=AutoInfo(self,tools).policy(cid)
+                                enabled=policy.get("public_search") and policy["revision"]==snap["lookup_revision"] and tools.provider()!="off"
+                            dialogue+="\n本轮只解释能力，未搜索。"+("可按需搜索公开网页，不保证能读取实时榜单，也不能据此声称已登录网站。" if enabled else "本轮未启用公开搜索，不要声称永久无法联网。")
                         base+=size(dialogue)+1
                     recalled=self.recall(cid,ch,model,trigger["content"],snap.get("history_from_seq",1)) if "group_guard" not in snap else []
                     policy=self.policy_row(cid)

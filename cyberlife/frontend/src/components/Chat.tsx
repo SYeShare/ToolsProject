@@ -17,7 +17,7 @@ const lookupErrors:Record<string,string>={
   INFO_LOCATION_AMBIGUOUS:'城市未唯一匹配，请明确城市名称',INFO_DNS_ERROR:'域名解析失败',
   INFO_PROXY_REQUIRED:'未找到可用代理',INFO_PROXY_ERROR:'代理连接失败',INFO_TLS_ERROR:'安全连接失败',
   INFO_NETWORK_ERROR:'网络连接失败',NETWORK_TIMEOUT:'查询超时',SEARCH_KEY_REQUIRED:'未配置搜索密钥',SEARCH_MODEL_INVALID:'请检查角色绑定的官方模型或高级设置中的搜索密钥来源',
-  INFO_PROVIDER_ERROR:'服务异常或返回无效数据',BUDGET_EXCEEDED:'查询次数已用完或未启用',
+  INFO_ACCESS_DENIED:'搜索服务拒绝访问，请检查密钥与权限',INFO_PROVIDER_ERROR:'服务异常或返回无效数据',BUDGET_EXCEEDED:'查询次数已用完或未启用',
   APPROVAL_REQUIRED:'授权已变化，请重新开启地球开关',TOKEN_LIMIT:'剩余 Token 不足以加入资料',
   CONTEXT_LIMIT:'本轮上下文没有足够空间',ENDPOINT_BLOCKED:'服务地址不可用'
 }

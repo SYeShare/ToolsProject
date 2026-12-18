@@ -597,3 +597,7 @@ model_tools、auto_info、info_network、search_providers、memory_policy 共 49
 ## 2026-12-18 · 1.0.0-rc.14 连续输入
 
 类型检查及构建通过。首次 Edge 本地冒烟在授权撤销超时，改为等待发送按钮存在且可用后全程复跑通过。覆盖延迟 POST 时回车保焦、下一条草稿保留、停止不抢焦点。Q100-N21 待人工复验。
+
+## 2026-12-18 · 1.0.0-rc.15 公开榜单与联网能力
+
+model_tools、auto_info、info_network、search_providers、memory_policy、group_gateway 共 62 项通过、1 条警告。覆盖原句、联网能力追问、个人信息排除、401/403 与 503 区分。前端类型检查、构建及 Edge 本地冒烟通过。未调用付费搜索、未登录平台。Q100-N22 待人工复验。

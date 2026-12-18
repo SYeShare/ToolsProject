@@ -169,6 +169,8 @@ def test_preview_routes_without_external_requests(tmp_path):
 
 
 @pytest.mark.parametrize("question,choose,search",[
+    ("你可以到B站上看看最新的热度视频有哪些吗？",False,True),
+    ("你不是可以联网吗？",False,False),
     ("我今天有点累",False,False),("最近有什么电影推荐",True,True),
     ("最近有什么电影推荐",True,False),("搜索：Qt 版本",False,True)])
 def test_role_lookup(tmp_path,monkeypatch,question,choose,search):
@@ -179,13 +181,18 @@ def test_role_lookup(tmp_path,monkeypatch,question,choose,search):
         data=json.loads(req.content)
         calls.append(req.url.path)
         if req.url.path.endswith("/tools/search"):
-            assert data["query"] in (question,"Qt 版本")
+            expected="B站上看看最新的热度视频" if "B站" in question else question
+            assert data["query"] in (expected,"Qt 版本")
             assert "PRIVATE_ROLE_FIXTURE" not in str(data)
             return httpx.Response(200,json={"results":[{"title":"Release","url":"https://example.com/qt","snippet":"Public source"}]})
         assert "PRIVATE_ROLE_FIXTURE" in str(data["messages"])
         assert ("tools" in data)==(choose and len(calls)==1)
         if choose and search and len(calls)==1:
             return function_call("PRIVATE_ROLE_FIXTURE")
+        if search:
+            assert "不是用户粘贴" in data["messages"][0]["content"]
+        if question=="你不是可以联网吗？":
+            assert "可按需搜索公开网页" in data["messages"][0]["content"]
         assert ("Public source" in str(data))==search
         return stream(chunk({"content":"Answer"}),chunk({},"stop"),usage(35,7))
     with client(tmp_path,handler) as c:

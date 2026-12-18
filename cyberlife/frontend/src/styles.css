@@ -377,3 +377,9 @@ nav {display:flex;flex-direction:column;gap:2px;overflow:auto;min-height:0;scrol
 .life-memory{margin-top:6px;overflow-wrap:anywhere}
 .life-memory select{width:100%;max-width:100%;min-width:0}
 .life-memory small{line-height:1.65}
+
+.life-share summary{font-weight:600;cursor:pointer;color:#5543a7}
+.life-share-options{display:flex;gap:12px;align-items:end;flex-wrap:wrap}
+.life-share-options label{display:grid;gap:5px;max-width:100%}
+.life-share-options select{max-width:100%;min-width:0}
+.life-share p{line-height:1.65}

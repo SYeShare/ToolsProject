@@ -19,6 +19,15 @@ ROLE_DAILY=3
 AI_DAILY_CALLS=6
 AI_DAILY_TOKENS=12000
 AI_OUTPUT=512
+SHARE_TITLE="数字生活主动分享"
+SHARE_CONTENT="只分享近七天已留存的 B 站发现和角色看法，无合适内容时跳过。"
+
+
+def is_share(job):
+    return job["title"]==SHARE_TITLE and job["content"]==SHARE_CONTENT
+
+
+
 def context_material(svc,config,snap):
     cid=config["conversation_id"];ch=snap["character"];group=svc.conversation(cid)["kind"]=="group"
     if config.get("include_relation") and group:
@@ -141,15 +150,69 @@ class Scheduler:
         for j in items:
             approval=json.loads(j.pop("approval_json") or "null")
             j["approval_expires_at"]=approval["expires_at"] if approval else None
+            j["life_share"]=is_share(j)
             j["companion"]=bool(self.db.one("SELECT job_id FROM companion_jobs WHERE job_id=?",(j["id"],)))
         history=self.db.all("SELECT o.*,p.run_id,r.status AS run_status,r.error_code FROM scheduled_occurrences o JOIN scheduled_jobs j ON j.id=o.job_id LEFT JOIN proactive_runs p ON p.job_id=o.job_id AND p.scheduled_at=o.scheduled_at LEFT JOIN runs r ON r.id=p.run_id WHERE j.owner_id=? ORDER BY o.recorded_at DESC,o.rowid DESC LIMIT 100",(OWNER,))
         return {"items":items,"history":history,"global_daily_limit":GLOBAL_DAILY,"role_daily_limit":ROLE_DAILY,"ai_daily_calls":AI_DAILY_CALLS,"ai_daily_tokens":AI_DAILY_TOKENS}
 
-    def save(self,jid,config,revision=None,approval=None,companion_request=None):
+    def share_candidate(self,job,when):
+        rid,cid=job["character_id"],job["conversation_id"]
+        life=self.svc.life
+        grant=json.loads(job["approval_json"] or "{}")
+        if grant.get("life_member")!=self.svc.members(cid)[0]["joined_at"]:
+            return "approval_expired",None
+        last=self.db.one("""SELECT o.recorded_at,m.seq,o.conversation_id FROM scheduled_occurrences o
+            JOIN scheduled_jobs j ON j.id=o.job_id JOIN messages m ON m.id=o.message_id
+            WHERE o.character_id=? AND j.title=? AND j.content=? AND o.status='sent'
+            ORDER BY o.recorded_at DESC LIMIT 1""",(rid,SHARE_TITLE,SHARE_CONTENT))
+        if last and when-parse(last["recorded_at"])<timedelta(hours=24):
+            return "cooldown",None
+        if last and last["conversation_id"]==cid and not self.db.one(
+                "SELECT id FROM messages WHERE conversation_id=? AND seq>? AND sender_kind='user' AND status='committed' LIMIT 1",
+                (cid,last["seq"])):
+            return "awaiting_reply",None
+        recent=self.db.one("SELECT created_at FROM messages WHERE conversation_id=? ORDER BY seq DESC LIMIT 1",(cid,))
+        if recent and when-parse(recent["created_at"])<timedelta(minutes=15):
+            return "not_idle",None
+        try:
+            profile=life.state(rid)
+        except Problem:
+            return "life_unavailable",None
+        sent={row["title"] for row in self.db.all("""SELECT o.title FROM scheduled_occurrences o
+            JOIN scheduled_jobs j ON j.id=o.job_id WHERE o.character_id=? AND o.status='sent'
+            AND j.title=? AND j.content=?""",(rid,SHARE_TITLE,SHARE_CONTENT))}
+        for key in sorted(profile.videos,key=lambda k:profile.times.get(k,""),reverse=True):
+            label="数字生活 · "+key
+            if label in sent or profile.results.get(key)!="saved":
+                continue
+            try:
+                life.experience(rid,key,profile.revision)
+                age=when-parse(profile.times[key])
+            except (Problem,KeyError,TypeError,ValueError):
+                continue
+            if not timedelta(0)<=age<timedelta(days=7):
+                continue
+            video=profile.videos[key]
+            opinion=profile.opinions[key]
+            # Preserve the role's own words. Never turn a search snippet into a viewing claim.
+            link=f"https://www.bilibili.com/video/{key}/"
+            variants=(
+                f"之前在 B 站搜到《{video.title}》，想和你分享。",
+                f"搜到一个挺有意思的标题：《{video.title}》。",
+                f"《{video.title}》这个标题让我有点在意。",
+            )
+            return None,(label,f"{variants[len(sent)%len(variants)]}\n\n{opinion}\n\n{link}")
+        return "no_discovery",None
+
+    def save(self,jid,config,revision=None,approval=None,companion_request=None,share_role=None):
         if self.svc.closing or self.svc.storage_fault:
             raise Problem("STORAGE_ERROR","任务调度不可用",503)
         with self.db.tx():
             existing=self.db.one("SELECT * FROM scheduled_jobs WHERE id=? AND owner_id=?",(jid,OWNER))
+            if existing and is_share(existing):
+                raise Problem("REVISION_CONFLICT","主动分享已设置，请在任务中心停止原任务后再设置",409)
+            if config and is_share(config) and not share_role:
+                raise Problem("INVALID_ARGUMENT","请使用数字生活主动分享入口")
             managed=self.db.one("SELECT job_id FROM companion_jobs WHERE job_id=?",(jid,))
             if managed:raise Problem("COMPANION_MANAGED","陪伴任务不可普通编辑或重新启用，请重新预览创建",409)
             companion=None
@@ -181,6 +244,13 @@ class Scheduler:
             else:
                 role=self.role(config["conversation_id"]) if config["enabled"] or revision is None or config["conversation_id"]!=old["conversation_id"] else None
                 rid=role["id"] if role else old["character_id"]
+            if share_role:
+                if existing or not is_share(config) or share_role!=rid:
+                    raise Problem("REVISION_CONFLICT","角色或私聊已变化",409)
+                if self.db.one("""SELECT id FROM scheduled_jobs WHERE character_id=? AND title=? AND content=?
+                                AND enabled=1 AND archived_at IS NULL""",(rid,SHARE_TITLE,SHARE_CONTENT)):
+                    raise Problem("REVISION_CONFLICT","该角色已启用主动分享，请先停止原任务",409)
+                grant=encode({"life_member":self.svc.members(config["conversation_id"])[0]["joined_at"],"expires_at":None})
             due=next_due(config,self.clock()) if config["enabled"] else None
             if config["enabled"] and due is None:
                 raise Problem("INVALID_ARGUMENT","单次任务时间必须在未来")
@@ -292,6 +362,11 @@ class Scheduler:
                             reason="daily_limit"
                 if reason is None:
                     reason=self.companion.reason(job,when)
+                label,content=job["title"],job["content"]
+                if reason is None and is_share(job):
+                    reason,candidate=self.share_candidate(job,when)
+                    if candidate:
+                        label,content=candidate
                 if reason is None and plan:
                     try:
                         self.svc.check_capacity(job["conversation_id"])
@@ -301,12 +376,12 @@ class Scheduler:
                 if reason is None:
                     mid=uid()
                     cid=job["conversation_id"]
-                    self.db.execute("INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?,?,?)",(mid,cid,self.svc.next_seq(cid),"system" if plan else "character",None if plan else role["id"],"主动任务" if plan else role["name"],job["content"],"committed",None,None,current))
+                    self.db.execute("INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?,?,?)",(mid,cid,self.svc.next_seq(cid),"system" if plan else "character",None if plan else role["id"],"主动任务" if plan else role["name"],content,"committed",None,None,current))
                     if plan:
                         run_id=self.svc.create_run(cid,mid,plan)
                         self.db.execute("UPDATE messages SET run_id=? WHERE id=?",(run_id,mid))
                 self.db.execute("INSERT INTO scheduled_occurrences(job_id,scheduled_at,recorded_at,character_id,conversation_id,title,status,reason,message_id) VALUES(?,?,?,?,?,?,?,?,?)",
-                                (job["id"],scheduled,current,job["character_id"],job["conversation_id"],job["title"],"skipped" if reason else "sent",reason,mid))
+                                (job["id"],scheduled,current,job["character_id"],job["conversation_id"],label,"skipped" if reason else "sent",reason,mid))
                 self.advance(job,when)
                 if reason=="approval_expired":
                     self.db.execute("UPDATE scheduled_jobs SET enabled=0,next_due_at=NULL,approval_json=NULL WHERE id=?",(job["id"],))

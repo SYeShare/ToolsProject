@@ -16,7 +16,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .config import Settings
 from .storage import Store, OWNER, TERMINAL, uid, encode, now
 from .service import ChatService, Problem
-from .scheduler import Scheduler
+from .scheduler import Scheduler, SHARE_TITLE, SHARE_CONTENT
 from .digital_life import DigitalLife, Profile as LifeProfile
 from .channels import Channels
 from .channel_schedules import ChannelSchedules
@@ -305,6 +305,14 @@ class JobConfig(StrictModel):
         if self.frequency=="daily":
             self.local_date=None
         return self
+
+class LifeShare(StrictModel):
+    id: UUID
+    conversation_id: UUID
+    character_id: UUID
+    clock: str=Field(pattern="^(?:0[89]|1[0-9]|2[01]):[0-5][0-9]$")
+    offset_minutes: int=Field(ge=-720,le=840,strict=True)
+
 
 class JobCreate(StrictModel):
     id: UUID
@@ -1093,6 +1101,13 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     @app.post(prefix+"/companion-jobs",status_code=201)
     async def companion_create(body:CompanionConfirm,request:Request,svc:Auth):
         return request.app.state.scheduler.save(str(body.id),None,companion_request=body)
+
+    @app.post(prefix+"/digital-life/sharing",status_code=201)
+    async def enable_life_share(body:LifeShare,request:Request,svc:Auth):
+        config=JobConfig(conversation_id=body.conversation_id,title=SHARE_TITLE,content=SHARE_CONTENT,
+                         clock=body.clock,offset_minutes=body.offset_minutes,enabled=True,
+                         idle_minutes=15,cooldown_minutes=60)
+        return request.app.state.scheduler.save(str(body.id),config.model_dump(mode="json"),share_role=str(body.character_id))
 
     @app.get(prefix+"/scheduled-jobs")
     async def scheduled_jobs(request:Request,svc:Auth):

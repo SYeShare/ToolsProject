@@ -16,8 +16,8 @@ class Companion:
         if self.svc.conversation(cid)["kind"]!="private":
             raise Problem("INVALID_ARGUMENT","陪伴策略暂仅支持私聊")
         snap=self.svc.snapshot(cid)
-        if snap["model"]["provider"]!="mock":
-            raise Problem("INVALID_ARGUMENT","陪伴策略暂仅支持Mock角色")
+        if not snap["model"]["enabled"]:
+            raise Problem("INVALID_ARGUMENT","请先启用角色绑定的模型")
         return self.svc.group_guard(cid)
 
     def row(self,cid):
@@ -87,7 +87,7 @@ class Companion:
                 raise Problem("REVISION_CONFLICT","事件未批准、已失效或发生变化",409)
             if b.local_date.isoformat()>er["event_date"]:
                 raise Problem("INVALID_ARGUMENT","提醒日期不能晚于事件日期")
-            content="提醒：你记录的「"+er["title"]+"」日期为 "+er["event_date"]+"。"
+            content="还记得你提过的「"+er["title"]+"」，就在 "+er["event_date"]+"。准备得怎么样了？"
             title="生活事件提醒"
         else:
             if not p["allow_greeting"] or eid or b.event_revision is not None:raise Problem("INVALID_ARGUMENT","未授权轻量问候")

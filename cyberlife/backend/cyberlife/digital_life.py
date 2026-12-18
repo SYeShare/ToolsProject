@@ -56,6 +56,8 @@ class Profile(BaseModel):
     interests: list[str] = Field(max_length=12, default_factory=list)
     exclude: list[str] = Field(max_length=12, default_factory=list)
     topic: Literal["","科技","电影","摄影","游戏","音乐","旅行"] = ""
+    auto_judge: bool = False
+    judge_binding: str = Field(default="",max_length=160)
     enabled: bool = False
     clock: str = Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$", default="10:00")
 
@@ -179,6 +181,15 @@ class DigitalLife:
                 raise Problem("INVALID_ARGUMENT","请将所选公开主题加入兴趣词")
             tools,p.guard=self.scope(rid)
             tools.require_provider(tools.provider())
+        if p.auto_judge:
+            role=self.svc.character(rid)
+            model=self.svc.model(role["model_profile_id"])
+            if not (p.enabled and p.topic and model["provider"]!="mock"):
+                raise Problem("INVALID_ARGUMENT","自动判断需要每日公开搜索和已启用的外部模型")
+            if p.judge_binding!=judgment_scope(role,model):
+                raise Problem("REVISION_CONFLICT","绑定已变更，请重新读取后开启",409)
+        else:
+            p.judge_binding=""
         valid=dict(matches(p))
         for k in list(p.results):
             same_source=(p.topic and k in p.videos and p.videos[k].topic==p.topic) or (not p.topic and k in SAMPLES)
@@ -262,14 +273,28 @@ class DigitalLife:
                 if not p.enabled or not p.topic:
                     continue
                 try:
+                    previous=set(p.videos)
                     await self.online(rid,p,revision)
+                    fresh=set(p.videos)-previous
                 except Problem as exc:
                     p=self.state(rid,revision)
                     p.notice="定时搜索未完成 · "+exc.code
                     if exc.code=="REVISION_CONFLICT":
                         p.enabled=False
+                        p.auto_judge=False
                         p.notice+=" · 请重新保存"
+                    self.commit(rid,p)
+                    continue
                 self.commit(rid,p)
+                if fresh and p.auto_judge:
+                    from .life_judgment import judge
+                    try:
+                        await judge(self,rid,p.revision,p.judge_binding,fresh)
+                    except Problem as exc:
+                        current=self.state(rid)
+                        if current.revision==p.revision:
+                            current.notice="已完成搜索，自动判断跳过 · "+exc.code
+                            self.commit(rid,current)
             except Problem:
                 continue
 
@@ -292,11 +317,11 @@ class DigitalLife:
         self.commit(rid,p)
         return self.view(rid)
 
-    def experience(self,rid,key,revision):
+    def experience(self,rid,key,revision,*,allow_pick=False):
         p=self.state(rid,revision)
         video=p.videos.get(key)
         opinion=p.opinions.get(key)
-        if (not video or not opinion or p.results.get(key)!="saved" or
+        if (not video or not opinion or p.results.get(key) not in (("pending","saved") if allow_pick else ("saved",)) or
                 not re.fullmatch(r"BV[A-Za-z0-9]{10}",key) or opinion.startswith("模拟选择，")):
             raise Problem("INVALID_ARGUMENT","仅支持已留存并有真实角色看法的 B 站候选")
         date=p.times[key][:10]

@@ -26,9 +26,9 @@ export function CompanionPanel({conversations,initial,busy,paused,action}:{conve
  const canPlan=!!policy?.active&&!paused&&!changed&&!disabled&&!!day&&!!clock&&(kind==="event"?!!selected&&!!policy.allow_event:!!policy.allow_greeting)
  function preview(){if(!canPlan)return;void action(async()=>{setPlan(await api<Plan>("/companion-jobs/preview",{method:"POST",body:payload}));setNotice("")})}
  function confirm(){if(!plan||!canPlan||!window.confirm("确认创建本次陪伴任务？仅在显示的时间与会话发送显示的固定正文；不补发。"))return;void action(async()=>{await api("/companion-jobs",{method:"POST",body:{...payload,id:crypto.randomUUID(),approval_token:plan.approval_token,confirm:true}});setPlan(null);setNotice("陪伴任务已创建")})}
- return <section className="detail-card memory-controls companion-panel"><h2>主动陪伴策略</h2><p>独立授权，默认关闭。仅Mock私聊，固定文本0次模型调用；每日每会话1条、全局3条（UTC日），仍受普通任务限额、安静时段与冷却限制。不会自动创建任务或要求回复。</p>
+ return <section className="detail-card memory-controls companion-panel"><h2>主动陪伴策略</h2><p>独立授权，默认关闭。支持已启用模型的私聊，固定文本 0 次模型调用；每日每会话1条、全局3条（UTC日），仍受普通任务限额、安静时段与冷却限制。不会自动创建任务或要求回复。</p>
  <label>陪伴会话<select aria-label="陪伴会话" value={cid} disabled={busy||!conversations.length} onChange={e=>setCid(e.target.value)}>{conversations.map(c=><option key={c.id} value={c.id}>{c.title}</option>)}</select></label>
- {!conversations.length&&<p>请先创建可用的Mock私聊。</p>}
+ {!conversations.length&&<p>请先创建可用的私聊。</p>}
  {policy&&<><p>策略状态：{policy.active?"已授权":policy.enabled?"已失效":"未启用"} · revision {policy.revision}{policy.expires_at?" · 授权至 "+new Date(policy.expires_at).toLocaleString("zh-CN"):""}</p>
  <form className="memory-controls" onSubmit={e=>{e.preventDefault();save()}}>
  <label className="check-label"><input aria-label="启用陪伴策略" type="checkbox" checked={draft.enabled} disabled={disabled||paused&&!draft.enabled} onChange={e=>change({enabled:e.target.checked})}/>启用陪伴策略（7天授权）</label>

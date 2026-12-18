@@ -116,3 +116,46 @@ def test_recent_chat_blocks_delivery(tmp_path):
         clock.move(2);tick(c)
         assert data(c)["history"][0]["reason"]=="not_idle"
         assert not any(KEY in m["content"] for m in history(c,cid))
+
+
+def test_preference_window_and_memory(tmp_path):
+    clock=Clock()
+    with client(tmp_path,clock) as c:
+        a,cid,other=setup(c,clock)
+        seed(c,a,clock(),status="pending")
+        body=dict(id=str(uuid4()),character_id=a,conversation_id=cid,clock="08:01",window_end="08:02",
+                  offset_minutes=480,preferences=["机器人"],allow_pick=True,remember=True)
+        assert c.post(ROUTE,json={**body,"window_end":"08:00"}).status_code==400
+        assert c.post(ROUTE,json=body).status_code==201
+        assert data(c)["items"][0]["life_options"]["allow_pick"]
+        clock.move(1);tick(c)
+        assert len(history(c,cid))==1 and KEY in history(c,cid)[0]["content"]
+        assert KEY in c.get("/api/v1/conversations/"+cid+"/memories").text
+        assert KEY not in c.get("/api/v1/conversations/"+other+"/memories").text
+
+
+def test_preference_miss_stays_quiet(tmp_path):
+    clock=Clock()
+    with client(tmp_path,clock) as c:
+        a,cid,_=setup(c,clock)
+        seed(c,a,clock())
+        body=dict(id=str(uuid4()),character_id=a,conversation_id=cid,clock="08:01",offset_minutes=480,preferences=["旅行"])
+        assert c.post(ROUTE,json=body).status_code==201
+        clock.move(1);tick(c)
+        assert not history(c,cid)
+
+
+def test_light_chat_only_after_activity(tmp_path):
+    from test_group import finish,send
+    clock=Clock()
+    with client(tmp_path,clock) as c:
+        a,cid,_=setup(c,clock)
+        body=dict(id=str(uuid4()),character_id=a,conversation_id=cid,clock="08:01",offset_minutes=480,smalltalk=True)
+        assert c.post(ROUTE,json=body).status_code==201
+        clock.move(1);tick(c)
+        assert not history(c,cid)
+        finish(c,send(c,cid,"你好"))
+        clock.move(1440);tick(c)
+        assert len(history(c,cid))==3
+        clock.move(1440);tick(c)
+        assert len(history(c,cid))==3

@@ -307,6 +307,11 @@ class JobConfig(StrictModel):
         return self
 
 class LifeShare(StrictModel):
+    window_end: str | None=Field(default=None,pattern="^(?:0[89]|1[0-9]|2[01]):[0-5][0-9]$|^22:00$")
+    preferences: list[str]=Field(default_factory=list,max_length=10)
+    allow_pick: bool=Field(default=False,strict=True)
+    remember: bool=Field(default=False,strict=True)
+    smalltalk: bool=Field(default=False,strict=True)
     id: UUID
     conversation_id: UUID
     character_id: UUID
@@ -1104,10 +1109,15 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.post(prefix+"/digital-life/sharing",status_code=201)
     async def enable_life_share(body:LifeShare,request:Request,svc:Auth):
-        config=JobConfig(conversation_id=body.conversation_id,title=SHARE_TITLE,content=SHARE_CONTENT,
+        if body.window_end and body.window_end<=body.clock:
+            raise Problem("INVALID_ARGUMENT","结束时间应晚于开始时间")
+        if any(not word.strip() or len(word)>30 for word in body.preferences):
+            raise Problem("INVALID_ARGUMENT","偏好词应为 1 至 30 字")
+        config=JobConfig(window_end=body.window_end,conversation_id=body.conversation_id,title=SHARE_TITLE,content=SHARE_CONTENT,
                          clock=body.clock,offset_minutes=body.offset_minutes,enabled=True,
                          idle_minutes=15,cooldown_minutes=60)
-        return request.app.state.scheduler.save(str(body.id),config.model_dump(mode="json"),share_role=str(body.character_id))
+        return request.app.state.scheduler.save(str(body.id),config.model_dump(mode="json"),share_role=str(body.character_id),
+            share_options=body.model_dump(include={"preferences","allow_pick","remember","smalltalk"}))
 
     @app.get(prefix+"/scheduled-jobs")
     async def scheduled_jobs(request:Request,svc:Auth):

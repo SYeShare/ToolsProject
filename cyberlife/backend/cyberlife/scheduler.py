@@ -151,6 +151,8 @@ class Scheduler:
             approval=json.loads(j.pop("approval_json") or "null")
             j["approval_expires_at"]=approval["expires_at"] if approval else None
             j["life_share"]=is_share(j)
+            if j["life_share"]:
+                j["life_options"]=(approval or {}).get("options",{})
             j["companion"]=bool(self.db.one("SELECT job_id FROM companion_jobs WHERE job_id=?",(j["id"],)))
         history=self.db.all("SELECT o.*,p.run_id,r.status AS run_status,r.error_code FROM scheduled_occurrences o JOIN scheduled_jobs j ON j.id=o.job_id LEFT JOIN proactive_runs p ON p.job_id=o.job_id AND p.scheduled_at=o.scheduled_at LEFT JOIN runs r ON r.id=p.run_id WHERE j.owner_id=? ORDER BY o.recorded_at DESC,o.rowid DESC LIMIT 100",(OWNER,))
         return {"items":items,"history":history,"global_daily_limit":GLOBAL_DAILY,"role_daily_limit":ROLE_DAILY,"ai_daily_calls":AI_DAILY_CALLS,"ai_daily_tokens":AI_DAILY_TOKENS}
@@ -178,21 +180,26 @@ class Scheduler:
             profile=life.state(rid)
         except Problem:
             return "life_unavailable",None
+        options=grant.get("options",{})
+        allowed=("pending","saved") if options.get("allow_pick") else ("saved",)
+        prefs=[x.strip().casefold() for x in options.get("preferences",[])]
         sent={row["title"] for row in self.db.all("""SELECT o.title FROM scheduled_occurrences o
             JOIN scheduled_jobs j ON j.id=o.job_id WHERE o.character_id=? AND o.status='sent'
             AND j.title=? AND j.content=?""",(rid,SHARE_TITLE,SHARE_CONTENT))}
         for key in sorted(profile.videos,key=lambda k:profile.times.get(k,""),reverse=True):
             label="数字生活 · "+key
-            if label in sent or profile.results.get(key)!="saved":
+            if label in sent or profile.results.get(key) not in allowed:
                 continue
             try:
-                life.experience(rid,key,profile.revision)
+                memory=life.experience(rid,key,profile.revision,allow_pick=bool(options.get("allow_pick")))
                 age=when-parse(profile.times[key])
             except (Problem,KeyError,TypeError,ValueError):
                 continue
             if not timedelta(0)<=age<timedelta(days=7):
                 continue
             video=profile.videos[key]
+            if prefs and not any(word in (video.title+" "+video.snippet+" "+video.topic).casefold() for word in prefs):
+                continue
             opinion=profile.opinions[key]
             # Preserve the role's own words. Never turn a search snippet into a viewing claim.
             link=f"https://www.bilibili.com/video/{key}/"
@@ -201,10 +208,16 @@ class Scheduler:
                 f"搜到一个挺有意思的标题：《{video.title}》。",
                 f"《{video.title}》这个标题让我有点在意。",
             )
-            return None,(label,f"{variants[len(sent)%len(variants)]}\n\n{opinion}\n\n{link}")
+            return None,(label,f"{variants[len(sent)%len(variants)]}\n\n{opinion}\n\n{link}",memory if options.get("remember") else None)
+        # An optional check-in needs an established conversation and a quiet interval.
+        if options.get("smalltalk") and recent and when-parse(recent["created_at"])>=timedelta(hours=24):
+            if self.db.one("SELECT id FROM messages WHERE conversation_id=? AND sender_kind='user' AND status='committed' LIMIT 1",(cid,)):
+                greetings=("今天过得怎么样？有空再聊就好。","最近有没有什么让你开心的小事？","忙完了的话，来聊聊今天最有意思的一件事？")
+                greeting=greetings[len(sent)%len(greetings)]
+                return None,("轻松闲聊 · "+when.date().isoformat(),greeting,None)
         return "no_discovery",None
 
-    def save(self,jid,config,revision=None,approval=None,companion_request=None,share_role=None):
+    def save(self,jid,config,revision=None,approval=None,companion_request=None,share_role=None,share_options=None):
         if self.svc.closing or self.svc.storage_fault:
             raise Problem("STORAGE_ERROR","任务调度不可用",503)
         with self.db.tx():
@@ -250,7 +263,7 @@ class Scheduler:
                 if self.db.one("""SELECT id FROM scheduled_jobs WHERE character_id=? AND title=? AND content=?
                                 AND enabled=1 AND archived_at IS NULL""",(rid,SHARE_TITLE,SHARE_CONTENT)):
                     raise Problem("REVISION_CONFLICT","该角色已启用主动分享，请先停止原任务",409)
-                grant=encode({"life_member":self.svc.members(config["conversation_id"])[0]["joined_at"],"expires_at":None})
+                grant=encode({"options":share_options or {},"life_member":self.svc.members(config["conversation_id"])[0]["joined_at"],"expires_at":None})
             due=next_due(config,self.clock()) if config["enabled"] else None
             if config["enabled"] and due is None:
                 raise Problem("INVALID_ARGUMENT","单次任务时间必须在未来")
@@ -366,7 +379,13 @@ class Scheduler:
                 if reason is None and is_share(job):
                     reason,candidate=self.share_candidate(job,when)
                     if candidate:
-                        label,content=candidate
+                        label,content,memory=candidate
+                        if memory:
+                            try:
+                                self.svc.memory_insert(job["conversation_id"],memory)
+                            except Problem as exc:
+                                if exc.code!="DUPLICATE_MEMORY":
+                                    reason="memory_blocked"
                 if reason is None and plan:
                     try:
                         self.svc.check_capacity(job["conversation_id"])

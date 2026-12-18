@@ -35,20 +35,24 @@ def parse_answer(raw,count):
         raise Problem("LIFE_FORMAT","角色返回的选择格式无效，未修改候选，不自动重试",502) from None
 
 
-async def judge(life,rid,revision,scope):
+async def judge(life,rid,revision,scope,fresh=None):
     if rid in life.judging:
         raise Problem("RUN_BUSY","角色正在挑选，请稍后重新读取",409)
     life.judging.add(rid)
     try:
-        return await _judge(life,rid,revision,scope)
+        return await _judge(life,rid,revision,scope,fresh)
     finally:
         life.judging.discard(rid)
 
 
-async def _judge(life,rid,revision,scope):
+async def _judge(life,rid,revision,scope,fresh=None):
     svc=life.svc
     def check():
         p=life.state(rid,revision)
+        if fresh is not None:
+            if not p.auto_judge or not p.enabled or p.judge_binding!=scope:
+                raise Problem("REVISION_CONFLICT","自动判断已停止",409)
+            life.check_online(rid,p,revision)
         role=svc.character(rid)
         model=svc.model(role["model_profile_id"])
         if not role["enabled"] or not model["enabled"] or judgment_scope(role,model)!=scope:
@@ -58,7 +62,7 @@ async def _judge(life,rid,revision,scope):
         return p,role,model
 
     p,role,model=check()
-    keys=[k for k,_ in matches(p) if p.results.get(k)=="pending" and k not in p.opinions][:5]
+    keys=[k for k,_ in matches(p) if (fresh is None or k in fresh) and p.results.get(k)=="pending" and k not in p.opinions][:5]
     if not keys:
         return life.view(rid)
     if model["provider"]=="mock":
@@ -131,6 +135,6 @@ async def _judge(life,rid,revision,scope):
             raise
     for i,k in enumerate(keys,1):
         p.opinions[k]=thought if i==pick else ""
-    p.notice="已判断 "+str(len(keys))+" 条 · "+("选中 1 条" if pick else "这批都不感兴趣")
+    p.notice=("定时自动判断 " if fresh is not None else "已判断 ")+str(len(keys))+" 条 · "+("选中 1 条" if pick else "这批都不感兴趣")
     life.commit(rid,p)
     return life.view(rid)

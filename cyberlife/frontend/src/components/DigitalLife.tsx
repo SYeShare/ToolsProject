@@ -1,7 +1,7 @@
 import {useEffect,useState} from 'react'
 import {api,errorText} from '../api/client'
 
-type Profile={topic:string;revision:number;interests:string[];exclude:string[];enabled:boolean;clock:string}
+type Profile={auto_judge:boolean;judge_binding:string;topic:string;revision:number;interests:string[];exclude:string[];enabled:boolean;clock:string}
 type PickItem={opinion?:string|null;url?:string;provider?:string;id:string;title:string;hits:string[];status:'pending'|'saved';at:string}
 type View={judge_model:string;judge_mock:boolean;judge_scope:string;notice:string;profile:Profile;items:PickItem[];next_due:string|null;added?:number}
 type Row={rid:string;name:string;revision:number;item:PickItem}
@@ -72,6 +72,7 @@ export function DigitalLife({rid}:{rid:string}){
   const [topic,setTopic]=useState('')
   const [words,setWords]=useState('')
   const [exclude,setExclude]=useState('')
+  const [autoJudge,setAutoJudge]=useState(false)
   const [enabled,setEnabled]=useState(false)
   const [clock,setClock]=useState('10:00')
   const [busy,setBusy]=useState(false)
@@ -80,8 +81,8 @@ export function DigitalLife({rid}:{rid:string}){
     if(busy)return
     setBusy(true);setError('')
     try{
-      const v=run===undefined?await api<View>(path(rid)):await api<View>(path(rid)+'?run='+run,{method:'POST',body:{revision:view!.profile.revision,topic,interests:split(words),exclude:split(exclude),enabled,clock}})
-      setView(v);setTopic(v.profile.topic);setWords(v.profile.interests.join('，'));setExclude(v.profile.exclude.join('，'));setEnabled(v.profile.enabled);setClock(v.profile.clock)
+      const v=run===undefined?await api<View>(path(rid)):await api<View>(path(rid)+'?run='+run,{method:'POST',body:{revision:view!.profile.revision,auto_judge:autoJudge,judge_binding:autoJudge?view!.judge_scope:"",topic,interests:split(words),exclude:split(exclude),enabled,clock}})
+      setView(v);setAutoJudge(v.profile.auto_judge&&v.profile.judge_binding===v.judge_scope);setTopic(v.profile.topic);setWords(v.profile.interests.join('，'));setExclude(v.profile.exclude.join('，'));setEnabled(v.profile.enabled);setClock(v.profile.clock)
     }catch(e){setError(errorText(e))}finally{setBusy(false)}
   }
   async function judge(){
@@ -95,12 +96,12 @@ export function DigitalLife({rid}:{rid:string}){
   const selected=split(words)
   return <details className="voice-presets life-panel" onToggle={e=>{if(e.currentTarget.open&&!view)void load()}}>
     <summary>数字生活 · {view?.profile.topic?'B 站公开搜索':'离线样本'}</summary>
-    <p>本栏单独保存。切换来源会取消定时勾选，保存后生效。不生成回复或发布内容。</p>
+    <p>本栏单独保存。切换来源会取消定时勾选，保存后生效。分享和记忆另在任务中心设置。</p>
     {error&&<p role="alert">{error}</p>}
     {view&&<fieldset disabled={busy} onKeyDown={e=>{if(e.key==='Enter'&&e.target instanceof HTMLInputElement)e.preventDefault()}}>
       <label>内容来源<select aria-label="数字生活来源" value={topic} onChange={e=>{
         const next=e.target.value
-        setTopic(next);setEnabled(false)
+        setTopic(next);setEnabled(false);setAutoJudge(false)
         if(next&&!selected.includes(next))setWords([...selected,next].join('，'))
       }}>
         <option value="">离线 · 6 条模拟视频</option>
@@ -110,8 +111,13 @@ export function DigitalLife({rid}:{rid:string}){
       <div>{topics.map(t=><button type="button" key={t} disabled={topic===t} aria-pressed={selected.includes(t)} onClick={()=>setWords((selected.includes(t)?selected.filter(x=>x!==t):[...selected,t]).join('，'))}>{t}</button>)}</div>
       <label>兴趣词<input value={words} placeholder="点选上方标签或用逗号分隔" onChange={e=>setWords(e.target.value)}/></label>
       <label>排除词<input value={exclude} placeholder="例如手机、评测" onChange={e=>setExclude(e.target.value)}/></label>
-      <label className="check-label"><input type="checkbox" checked={enabled} onChange={e=>setEnabled(e.target.checked)}/>{topic?'每天联网搜索一次（可能计费）':'每天自动筛选'}（本机时间，服务运行时）</label>
+      <label className="check-label"><input type="checkbox" checked={enabled} onChange={e=>{setEnabled(e.target.checked);if(!e.target.checked)setAutoJudge(false)}}/>{topic?'每天联网搜索一次（可能计费）':'每天自动筛选'}（本机时间，服务运行时）</label>
       {enabled&&<input type="time" aria-label="每日筛选时间" value={clock} onChange={e=>setClock(e.target.value)}/>}
+      {enabled&&topic&&!view.judge_mock&&<>
+        <label className="check-label"><input type="checkbox" checked={autoJudge} onChange={e=>setAutoJudge(e.target.checked)}/>定时搜索后让角色自动挑选</label>
+        <small>仅有新增时调用 {view.judge_model} 一次，可能计费。发送角色名、人格、说话风格及本批新增标题和摘要。默认进入待审核，不自动留存。</small>
+        {view.profile.auto_judge&&view.profile.judge_binding!==view.judge_scope&&<small>模型或角色已变化，请重新选择并保存。</small>}
+      </>}
       <div><button type="button" onClick={()=>void load(false)}>保存数字生活</button><button type="button" aria-pressed="true" onClick={()=>void load(true)}>{topic?'保存并联网搜索一次':'保存并筛选一次'}</button></div>
       <small role="status">{view.notice?view.notice+" · ":view.added!==undefined?(view.added===null?'已保存':('新增 '+view.added+' 条候选'))+' · ':''}{view.next_due?'下次 '+stamp(view.next_due):'未安排自动筛选'} · 已保存{view.profile.topic?' · B 站'+view.profile.topic:' · 离线'}</small>
       {count>0&&<section>

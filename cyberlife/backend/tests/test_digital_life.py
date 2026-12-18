@@ -250,3 +250,38 @@ def test_saved_discovery_private_recall(tmp_path,monkeypatch):
         grant(c,cid)
         result,_=run(c,cid,{"content":q["content"],"client_message_id":q["client_message_id"],"auto_context":True})
         assert result["status"]=="completed" and len(calls)==3
+
+
+def test_scheduled_pick_only_fresh_once(tmp_path,monkeypatch):
+    import httpx,json
+    from test_model_tools import setup,config,stream,chunk,usage
+    monkeypatch.setenv("CYBERLIFE_API_KEY_TEST","mock-a")
+    calls=[]
+    def handler(req):
+        calls.append(req.url.path)
+        if req.url.path.endswith("/search"):
+            return httpx.Response(200,json={"results":[{"title":"机器人","url":"https://www.bilibili.com/video/BV1xH3Ez3EVo/"}]})
+        assert "机器人" in str(json.loads(req.content)) and "私人兴趣" not in str(json.loads(req.content))
+        return stream(chunk({"content":'{"pick":1,"thought":"想知道它如何保持平衡。"}'}),chunk({},"stop"),usage(70,10))
+    with client(tmp_path,handler) as c:
+        _,cid=setup(c,True)
+        assert config(c,provider="auto").status_code==200
+        rid=c.get("/api/v1/conversations/"+cid).json()["member_ids"][0]
+        a="/api/v1/characters/"+rid+"/digital-life"
+        when=datetime.now(timezone.utc)+timedelta(minutes=10)
+        life=c.app.state.chat.life
+        async def tick(t):
+            life.tick(t)
+            if life.worker:
+                await life.worker
+        v=c.get(a).json()
+        assert not v["profile"]["auto_judge"]
+        p=dict(topic="科技",interests=["科技","私人兴趣"],enabled=True,auto_judge=True,clock=when.astimezone().strftime("%H:%M"))
+        assert c.post(a,json=p).status_code==409
+        assert c.post(a,json={**p,"judge_binding":v["judge_scope"]}).status_code==200
+        assert not calls
+        c.portal.call(tick,when)
+        item=c.get(a).json()["items"][0]
+        assert item["opinion"]=="想知道它如何保持平衡。" and item["status"]=="pending"
+        c.portal.call(tick,when+timedelta(days=1))
+        assert calls==["/v1/tools/search","/v1/chat/completions"]

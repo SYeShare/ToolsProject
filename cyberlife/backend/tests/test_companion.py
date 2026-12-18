@@ -96,3 +96,15 @@ def test_companion_restart_expiry_revision_and_restore(tmp_path):
         auth(c);assert not c.get(root(cid)).json()["enabled"]
         assert not any(x["enabled"] for x in data(c)["items"])
         clock.move(2);tick(c);assert not history(c,cid)
+
+def test_external_role_preview_stays_local(tmp_path):
+    from datetime import datetime, timezone
+    from test_gateway import client as remote_client
+    from test_model_tools import setup
+    calls=[]
+    with remote_client(tmp_path,lambda req: calls.append(req)) as c:
+        _,cid=setup(c,True)
+        assert policy(c,cid).status_code==200
+        tomorrow=(datetime.now(timezone.utc)+timedelta(days=1)).date().isoformat()
+        assert preview(c,body(cid,local_date=tomorrow,clock="12:00"))["approval_token"]
+        assert not calls

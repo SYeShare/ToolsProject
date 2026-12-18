@@ -406,6 +406,8 @@ try{
     await check('document.querySelectorAll(".life-panel blockquote").length===2','role picks two offline tech samples')
     await click(button('保存并筛选一次'))
     await check('document.querySelector(".life-panel [role=status]").textContent.includes("新增 0")','life deduplicates repeated scan')
+    await click('document.querySelector(".life-judge")')
+    await check('document.querySelector(".life-thought")?.textContent.includes("模拟选择")&&!document.querySelector(".life-judge")','role chooses once without publishing')
     await click('document.querySelector(".modal .modal-actions button")')
     await click(button('声音'))
     await check('document.querySelector("[aria-label=角色语音服务]")?.value==="off"','role voice default off')

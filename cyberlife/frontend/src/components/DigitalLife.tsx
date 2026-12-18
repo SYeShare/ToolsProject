@@ -2,13 +2,18 @@ import {useEffect,useState} from 'react'
 import {api,errorText} from '../api/client'
 
 type Profile={topic:string;revision:number;interests:string[];exclude:string[];enabled:boolean;clock:string}
-type PickItem={url?:string;provider?:string;id:string;title:string;hits:string[];status:'pending'|'saved';at:string}
-type View={notice:string;profile:Profile;items:PickItem[];next_due:string|null;added?:number}
+type PickItem={opinion?:string|null;url?:string;provider?:string;id:string;title:string;hits:string[];status:'pending'|'saved';at:string}
+type View={judge_model:string;judge_mock:boolean;judge_scope:string;notice:string;profile:Profile;items:PickItem[];next_due:string|null;added?:number}
 type Row={rid:string;name:string;revision:number;item:PickItem}
 const path=(rid:string)=>'/characters/'+rid+'/digital-life'
 const split=(text:string)=>text.split(/[,，、]/).map(x=>x.trim()).filter(Boolean)
 const stamp=(time:string)=>new Date(time).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})
 const topics=['科技','电影','摄影','游戏','音乐','旅行']
+
+function Opinion({item}:{item:PickItem}){
+  if(item.opinion==null)return null
+  return item.opinion?<p className="life-thought"><strong>角色看法</strong>　{item.opinion}</p>:<small>本次未选中</small>
+}
 
 function Source({item}:{item:PickItem}){
   const [message,setMessage]=useState('')
@@ -37,6 +42,14 @@ export function DigitalLife({rid}:{rid:string}){
       setView(v);setTopic(v.profile.topic);setWords(v.profile.interests.join('，'));setExclude(v.profile.exclude.join('，'));setEnabled(v.profile.enabled);setClock(v.profile.clock)
     }catch(e){setError(errorText(e))}finally{setBusy(false)}
   }
+  async function judge(){
+    if(!view||busy)return
+    setBusy(true);setError('')
+    try{
+      setView(await api<View>(path(rid)+'/judge',{method:'POST',body:{revision:view.profile.revision,scope:view.judge_scope}}))
+    }catch(e){setError(errorText(e)+' 请重新读取后核对。')}finally{setBusy(false)}
+  }
+  const count=Math.min(5,view?.items.filter(i=>i.status==='pending'&&i.opinion==null).length??0)
   const selected=split(words)
   return <details className="voice-presets life-panel" onToggle={e=>{if(e.currentTarget.open&&!view)void load()}}>
     <summary>数字生活 · {view?.profile.topic?'B 站公开搜索':'离线样本'}</summary>
@@ -59,7 +72,12 @@ export function DigitalLife({rid}:{rid:string}){
       {enabled&&<input type="time" aria-label="每日筛选时间" value={clock} onChange={e=>setClock(e.target.value)}/>}
       <div><button type="button" onClick={()=>void load(false)}>保存数字生活</button><button type="button" aria-pressed="true" onClick={()=>void load(true)}>{topic?'保存并联网搜索一次':'保存并筛选一次'}</button></div>
       <small role="status">{view.notice?view.notice+" · ":view.added!==undefined?(view.added===null?'已保存':('新增 '+view.added+' 条候选'))+' · ':''}{view.next_due?'下次 '+stamp(view.next_due):'未安排自动筛选'} · 已保存{view.profile.topic?' · B 站'+view.profile.topic:' · 离线'}</small>
-      {view.items.map(item=><blockquote key={item.id}>{item.title}<small>{item.hits.join('、')} · {item.status==='saved'?'已留存':'待审核'} · {!item.url&&stamp(item.at)}</small><Source item={item}/></blockquote>)}
+      {count>0&&<section>
+        <small>{view.judge_mock?'本地模拟选择第一条，不调用模型。':'将已保存的角色名、人格、说话风格和候选标题、摘要发给 '+view.judge_model+'。每批一次，可能计费。不发送聊天、记忆或自定义兴趣词。'}</small>
+        <button type="button" className="life-judge" onClick={()=>void judge()}>让角色挑一挑（{count} 条）</button>
+        <small>仅判断已保存的待审候选，可全不选。不会自动留存、发帖或发消息。</small>
+      </section>}
+      {view.items.map(item=><blockquote key={item.id}>{item.title}<small>{item.hits.join('、')} · {item.status==='saved'?'已留存':'待审核'} · {!item.url&&stamp(item.at)}</small><Opinion item={item}/><Source item={item}/></blockquote>)}
       <small>每次最多新增 3 条。前往审核中心留存或忽略，不会对外发布。</small>
     </fieldset>}
     <button type="button" disabled={busy} onClick={()=>void load()}>重新读取已保存设置</button>
@@ -83,7 +101,7 @@ export function LifeInbox(){
     <p>来源和检索时间见各条记录。留存可在角色编辑页查看，忽略后不再推荐。</p>
     {error&&<p role="alert">{error}</p>}
     {rows.map(row=><blockquote key={row.rid+row.item.id}><strong>{row.name}</strong> · {row.item.title}
-      <small>命中 {row.item.hits.join('、')} · {!row.item.url&&stamp(row.item.at)}</small><Source item={row.item}/>
+      <small>命中 {row.item.hits.join('、')} · {!row.item.url&&stamp(row.item.at)}</small><Opinion item={row.item}/><Source item={row.item}/>
       <div><button disabled={busy} onClick={()=>void refresh(row,'saved')}>留存</button><button disabled={busy} onClick={()=>void refresh(row,'ignored')}>忽略</button></div>
     </blockquote>)}
     <button disabled={busy} onClick={()=>void refresh()}>刷新候选</button>

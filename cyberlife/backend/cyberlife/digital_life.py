@@ -61,6 +61,7 @@ class Profile(BaseModel):
 
 
 class State(Profile):
+    opinions: dict[str,str] = Field(default_factory=dict)
     videos: dict[str,Video] = Field(default_factory=dict)
     guard: str = ""
     notice: str = ""
@@ -72,6 +73,7 @@ class State(Profile):
 class FileData(BaseModel):
     version: Literal[1,2]
     profiles: dict[str,State]
+    spending: dict[str,dict[str,int]] = Field(default_factory=dict)
 
 
 def matches(profile):
@@ -85,10 +87,15 @@ def matches(profile):
             yield key,hits
 
 
+def judgment_scope(role,model):
+    return str(role["revision"])+"|"+model["id"]+"|"+str(model["revision"])
+
+
 class DigitalLife:
     def __init__(self,svc,clock):
         self.svc,self.clock=svc,clock
         self.path=svc.settings.data_dir/"digital-life-v2.json"
+        self.judging=set()
         self.cache={}
         self.queue=asyncio.Lock()
         self.worker=None
@@ -119,9 +126,9 @@ class DigitalLife:
             raise Problem("REVISION_CONFLICT","候选或设置已更新，请刷新后重试",409)
         return p.model_copy(deep=True)
 
-    def commit(self,rid,p):
+    def commit(self,rid,p,spending=None):
         p.revision+=1
-        new=FileData(version=2,profiles={**self.data.profiles,rid:p})
+        new=FileData(version=2,spending=self.data.spending if spending is None else spending,profiles={**self.data.profiles,rid:p})
         temp=None
         try:
             with NamedTemporaryFile(dir=self.path.parent,delete=False) as out:
@@ -142,13 +149,16 @@ class DigitalLife:
         items=[dict(id=k,title=p.videos[k].title if p.topic else SAMPLES[k][0],
                     provider=p.videos[k].provider if p.topic else None,
                     url="https://www.bilibili.com/video/"+k+"/" if p.topic else None,
-                    hits=hits,status=p.results[k],at=p.times.get(k))
+                    opinion=p.opinions.get(k),hits=hits,status=p.results[k],at=p.times.get(k))
                for k,hits in matches(p) if p.results.get(k) in ("pending","saved")]
         when=self.clock().astimezone()
         due=when.replace(hour=int(p.clock[:2]),minute=int(p.clock[3:]),second=0,microsecond=0)
         if due<=when or p.last_day>=when.date().isoformat():
             due+=timedelta(days=1)
-        return dict(notice=p.notice,profile=p.model_dump(include=set(Profile.model_fields)),items=items,
+        role=self.svc.character(rid)
+        model=self.svc.model(role["model_profile_id"])
+        return dict(judge_model=model["label"],judge_mock=model["provider"]=="mock",
+                    judge_scope=judgment_scope(role,model),notice=p.notice,profile=p.model_dump(include=set(Profile.model_fields)),items=items,
                     next_due=due.isoformat() if p.enabled and self.svc.character(rid)["enabled"] else None)
 
     async def save(self,rid,profile,run):
@@ -176,6 +186,7 @@ class DigitalLife:
                 del p.results[k]
                 p.times.pop(k,None)
                 p.videos.pop(k,None)
+                p.opinions.pop(k,None)
         count=None
         if run:
             count=await self.online(rid,p,p.revision) if p.topic else self.pick(p,self.clock())
@@ -232,6 +243,7 @@ class DigitalLife:
                     expired=next((k for k in p.videos if p.results.get(k)=="ignored"),None)
                     if not expired:
                         raise Problem("LIFE_FULL","候选与留存已满，请先忽略部分候选",409)
+                    p.opinions.pop(expired,None)
                     del p.videos[expired],p.results[expired],p.times[expired]
                 p.videos[key]=Video(title=item["title"],snippet=item["description"],topic=p.topic,provider=tools.search_name())
                 p.results[key]="pending"

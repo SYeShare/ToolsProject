@@ -142,3 +142,61 @@ def test_scheduled_search_checks_scope_and_day(tmp_path,monkeypatch):
         c.portal.call(tick,when+timedelta(days=1))
         assert c.get(a).json()["profile"]["enabled"] is False
         assert calls==["/v1/tools/search"]
+
+
+def test_life_judge_one_batch(tmp_path,monkeypatch):
+    import json
+    from test_model_tools import setup,stream,chunk,usage
+    monkeypatch.setenv("CYBERLIFE_API_KEY_TEST","mock-a")
+    calls=[]
+    def handler(req):
+        body=json.loads(req.content)
+        calls.append(req.url.path)
+        assert len(body["messages"])==2 and "tools" not in body
+        assert "PRIVATE_ROLE_FIXTURE" in str(body)
+        assert "secret-interest" not in str(body)
+        assert len(json.loads(body["messages"][1]["content"]))==2
+        return stream(chunk({"content":json.dumps(dict(pick=1,thought="我想知道它怎么保持平衡。"),ensure_ascii=False)}),chunk({},"stop"),usage(100,20))
+    with client(tmp_path,handler) as c:
+        _,cid=setup(c,True)
+        rid=c.get("/api/v1/conversations/"+cid).json()["member_ids"][0]
+        a="/api/v1/characters/"+rid+"/digital-life"
+        v=c.post(a+"?run=true",json=dict(interests=["科技","secret-interest"])).json()
+        def payload(v):
+            return dict(revision=v["profile"]["revision"],scope=v["judge_scope"])
+        old=payload(v)
+        assert c.post(a+"/judge",json={**old,"scope":"wrong"}).status_code==409
+        r=c.post(a+"/judge",json=old)
+        assert r.status_code==200,r.text
+        assert [i["opinion"] for i in r.json()["items"]]==["我想知道它怎么保持平衡。",""]
+        assert c.post(a+"/judge",json=old).status_code==409
+        assert c.post(a+"/judge",json=payload(r.json())).status_code==200
+        assert len(calls)==1
+        assert c.get("/api/v1/usage").json()["global_daily_reserved"]==120
+        assert len(c.get("/api/v1/digital-life/inbox").json())==2
+        assert not c.get("/api/v1/conversations/"+cid+"/messages").json()["items"]
+
+
+def test_no_pick_and_bad_index():
+    import pytest
+    from cyberlife.life_judgment import parse_answer
+    from cyberlife.service import Problem
+    assert parse_answer('{"pick":0,"thought":""}',3)==(0,"")
+    for raw in ('{"pick":4,"thought":"bad"}','{"pick":true,"thought":"bad"}','{"pick":1,"thought":"ok","send":true}'):
+        with pytest.raises(Problem):
+            parse_answer(raw,3)
+
+
+def test_judge_budget_blocks_before_io(tmp_path,monkeypatch):
+    from test_model_tools import setup
+    monkeypatch.setenv("CYBERLIFE_API_KEY_TEST","mock-a")
+    calls=[]
+    with client(tmp_path,lambda req:calls.append(req)) as c:
+        _,cid=setup(c,True)
+        rid=c.get("/api/v1/conversations/"+cid).json()["member_ids"][0]
+        a="/api/v1/characters/"+rid+"/digital-life"
+        v=c.post(a+"?run=true",json=dict(interests=["科技"])).json()
+        c.app.state.chat.billing.limits["daily_limit"]=1
+        res=c.post(a+"/judge",json=dict(revision=v["profile"]["revision"],scope=v["judge_scope"]))
+        assert res.status_code==429 and not calls
+        assert c.get(a).json()["profile"]==v["profile"]

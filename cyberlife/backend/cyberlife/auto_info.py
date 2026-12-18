@@ -10,10 +10,10 @@ from .service import Problem
 # Only public ranking phrases, never account feeds or surrounding chat.
 _PUBLIC_CHART = re.compile(
     r"(?:请问|请|麻烦)?(?:你|您)?(?:可以|能不能|能|可不可以|能否)?(?:帮我|给我)?"
-    r"(?:查一下|查查|看看|看一下|找一下|搜一下|搜索|去|到|在)?"
+    r"(?:查一下|查查|看看|看下|看一下|找一下|搜一下|搜索|去|到|在)?"
     r"(?P<topic>(?:今天|今日|现在|最近|最新)?(?:的)?(?:B站|哔哩哔哩|bilibili|微博|知乎|抖音)?"
-    r"(?:上|里)?(?:看看|看一下|查一下|查查|搜一下)?(?:今天|今日|现在|最近|最新|实时)?(?:的)?"
-    r"(?:热门视频|热度视频|热搜榜?|热门榜|热榜|视频排行榜|排行榜|热门排行|人气榜|热门视频排行榜|热门))"
+    r"(?:上|里)?(?:看看|看下|看一下|查一下|查查|搜一下)?(?:今天|今日|现在|最近|最新|实时)?(?:的)?"
+    r"(?:热门信息|热门资讯|热门视频|热度视频|热搜榜?|热门榜|热榜|视频排行榜|排行榜|热门排行|人气榜|热门视频排行榜|热门))"
     r"(?:都)?(?:有哪些|有哪几个|是什么|有什么|前十名|前十|前五|前三|怎么样)?(?:吗|呢|吧|呀)?",re.I)
 _CAPABILITY = re.compile(r"(?:那|可是|所以)?你(?:不是|到底|现在|真的|还)?(?:可以|能不能|能|会|有没有|不能|可以不可以)(?:联网|上网)(?:搜索|查询|能力)?(?:吗|呢|吧|啊)?[？?！!。]*")
 
@@ -35,6 +35,13 @@ def intent(text):
             return {"kind":"search","query":q}
     # Short city names only. No arbitrary narrative, contact info or location lookup.
     v=re.sub(r"[？?。！!]+$","",value)
+    news=re.fullmatch(
+        r"(?:请|麻烦)?(?:你|您)?(?:可以|能不能|能)?(?:帮我|给我)?(?:看看|看一下|看下|搜一下|查查|查一下|了解一下)?"
+        r"(?P<topic>(?:最新|今天|今日|最近|近期|当前|本周|实时)?的?(?:科技|数码|人工智能|AI|游戏|体育|财经|国际|互联网)"
+        r"(?:的)?(?:最新|近期|今日)?(?:消息|信息|资讯|动态|快讯|新闻))"
+        r"(?:有哪些|有什么|怎么样)?(?:吗|呢|吧)?",v,re.I)
+    if news:
+        return {"kind":"search","query":news["topic"],"natural":True}
     chart=_PUBLIC_CHART.fullmatch(v)
     if chart and chart["topic"] not in ("热门","排行榜"):
         return {"kind":"search","query":chart["topic"],"natural":True}
@@ -198,7 +205,7 @@ def lookup_plan(svc,cid,text,revision,model,base):
     room=model["context_tokens"]-base
     # Explicit requests need just one generation. For ambiguous questions let
     # Flash decline the tool. Never let generated arguments control the query.
-    explicit=_PUBLIC_CHART.fullmatch(re.sub(r"[？?。！!]+$","",text.strip())) or re.search(r"搜索|查一下|帮我查|查询|天气|新闻|最新|实时|行情|汇率|比分",text)
+    explicit=_PUBLIC_CHART.fullmatch(re.sub(r"[？?。！!]+$","",text.strip())) or re.search(r"搜索|查一下|帮我查|查询|天气|新闻|最新|实时|行情|汇率|比分|消息|资讯|快讯|动态",text)
     choice=bool(plan.get("natural") and native_capable(model) and not explicit
                 and left>=2*base+4608 and room>=3584)
     overhead=2*base+2560 if choice else base+384

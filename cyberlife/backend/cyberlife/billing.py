@@ -138,8 +138,10 @@ class Billing:
                 FROM channel_model_attempts WHERE created_at LIKE :month
             )
         """,{"day":stamp[:10]+"%","month":stamp[:7]+"%"})
-        totals["global_daily_reserved"]=totals["daily_reserved"]+totals["channel_daily_reserved"]
-        totals["global_monthly_reserved"]=totals["monthly_reserved"]+totals["channel_monthly_reserved"]
+        for key,prefix in (("daily",stamp[:10]),("monthly",stamp[:7])):
+            totals["life_"+key+"_reserved"]=self.life_spend(prefix)
+        totals["global_daily_reserved"]=totals["life_daily_reserved"]+totals["daily_reserved"]+totals["channel_daily_reserved"]
+        totals["global_monthly_reserved"]=totals["life_monthly_reserved"]+totals["monthly_reserved"]+totals["channel_monthly_reserved"]
         return totals
 
     def check_token_budget(self,amount,stamp,message):
@@ -151,7 +153,15 @@ class Billing:
         model=snap["model"]
         if model["provider"]=="mock":
             return
-        vision="vision_guard" in snap
+        rate,currency,reserve=self.check_money(model,amount,stamp,"vision_guard" in snap)
+        self.db.execute("INSERT INTO billing_entries VALUES(?,?,?,?,?,?,?)",(usage_id,encode(rate),currency,reserve,None,None,"live"))
+
+    def life_spend(self,prefix,currency=None):
+        life=getattr(self.svc,"life",None)
+        if not life:return 0
+        return sum(row.get(currency or "tokens",0) for day,row in life.data.spending.items() if day.startswith(prefix))
+
+    def check_money(self,model,amount,stamp,vision=False):
         rate=None if vision else rate_for(self.db,model)
         if rate is None and self.db.one("SELECT currency FROM money_budgets WHERE daily_nanos IS NOT NULL OR monthly_nanos IS NOT NULL LIMIT 1"):
             raise Problem("PRICE_REQUIRED","已启用金额预算，外部模型须配置有效价格",429)
@@ -164,9 +174,9 @@ class Billing:
                     continue
                 values=self.db.all("SELECT COALESCE(b.cost_nanos,b.reserved_nanos) AS n FROM billing_entries b JOIN usage u ON u.id=b.usage_id WHERE b.currency=? AND u.created_at LIKE ?",(currency,prefix+"%"))
                 channel_reserved=self.db.one("SELECT COALESCE(SUM(nanos),0) n FROM channel_model_attempts WHERE currency=? AND created_at LIKE ?",(currency,prefix+"%"))["n"]
-                if sum(v["n"] or 0 for v in values)+channel_reserved+reserve>limit:
+                if sum(v["n"] or 0 for v in values)+channel_reserved+self.life_spend(prefix,currency)+reserve>limit:
                     raise Problem("MONEY_BUDGET_EXCEEDED","本地预估金额预算不足",429)
-        self.db.execute("INSERT INTO billing_entries VALUES(?,?,?,?,?,?,?)",(usage_id,encode(rate),currency,reserve,None,None,"live"))
+        return rate,currency,reserve
 
     def settle(self,turn,usage):
         a,b=usage[:2]

@@ -171,3 +171,10 @@ def test_public_charts_are_bounded():
         assert plan["natural"] and plan["query"] in text and plan["kind"]=="search"
     for text in ("你不是可以联网吗？","你能联网搜索吗","我今天刷了B站","别查B站热门视频","你可以到B站看看我的收藏吗","我的账号 B站热搜","最近有点累","B站热榜 user@example.com"):
         assert intent(text) is None,text
+
+
+def test_public_news_and_private_messages():
+    for text in ("看看最新科技消息","看下b站热门信息","帮我看看今天的科技资讯","看下B站热门视频"):
+        assert intent(text)["kind"]=="search"
+    for text in ("看下我的最新消息","看看聊天记录","看下b站私信","帮我看看消息","看看最新内部科技消息"):
+        assert intent(text) is None

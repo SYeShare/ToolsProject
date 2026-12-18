@@ -370,3 +370,6 @@ nav {display:flex;flex-direction:column;gap:2px;overflow:auto;min-height:0;scrol
 .life-panel blockquote{overflow-wrap:anywhere}
 .life-panel [role=alert]{color:#a63347}
 .life-panel button:focus-visible{outline:2px solid #6554cd}
+
+.life-panel .life-thought{padding:7px 10px;background:#f1efff;border-left:3px solid #8774e8;border-radius:5px;color:#423586}
+.life-panel button.life-judge{background:#6246cd;color:white}

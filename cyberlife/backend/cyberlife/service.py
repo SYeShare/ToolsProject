@@ -1356,6 +1356,10 @@ class ChatService:
                     if model["provider"]!="mock" and not exchange and "vision_guard" not in snap and snap.get("tool_mode","off")=="off":
                         dialogue=dialogue_guide(trigger["content"],group)
                         from .auto_info import capability_question
+                        if index==1 and not snap.get("lookup_revision"):
+                            from .auto_info import intent
+                            if intent(trigger["content"]):
+                                dialogue+="\n当前会话本轮未开启公开搜索。需要实时资料时提示打开输入框旁的地球开关，不要编造结果。"
                         if capability_question(trigger["content"]):
                             enabled=False
                             if index==1 and snap.get("lookup_revision"):

@@ -150,6 +150,11 @@ class STTPreview(StrictModel):
 class MediaArchive(StrictModel):
     expected_revision: int=Field(ge=1,strict=True)
 
+class LifeJudgment(StrictModel):
+    revision: int = Field(ge=0,strict=True)
+    scope: str = Field(max_length=160)
+
+
 class CharacterDraft(StrictModel):
     name: str=Field(min_length=1,max_length=64)
     persona: str=Field(default="",max_length=12000)
@@ -1303,6 +1308,11 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     @app.post(prefix+"/characters/{cid}/digital-life")
     async def life_save(cid:UUID,body:LifeProfile,svc:Auth,run:bool=False):
         return await svc.life.save(str(cid),body,run)
+
+    @app.post(prefix+"/characters/{cid}/digital-life/judge")
+    async def life_judge(cid:UUID,body:LifeJudgment,svc:Auth):
+        from .life_judgment import judge
+        return await judge(svc.life,str(cid),body.revision,body.scope)
 
     @app.post(prefix+"/characters/{cid}/digital-life/{key}/{decision}")
     async def life_review(cid:UUID,key:str,decision:Literal["saved","ignored"],revision:int,svc:Auth):

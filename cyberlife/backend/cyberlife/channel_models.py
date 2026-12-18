@@ -78,7 +78,7 @@ class ChannelModels:
                 if limit is None:continue
                 n=self.db.one("SELECT COALESCE(SUM(COALESCE(b.cost_nanos,b.reserved_nanos)),0) n FROM billing_entries b JOIN usage u ON u.id=b.usage_id WHERE b.currency=? AND u.created_at LIKE ?",(s["currency"],prefix+"%"))["n"]
                 n+=self.db.one("SELECT COALESCE(SUM(nanos),0) n FROM channel_model_attempts WHERE currency=? AND created_at LIKE ?",(s["currency"],prefix+"%"))["n"]
-                if n+s["nanos"]>limit:raise Problem("MONEY_BUDGET_EXCEEDED","全局金额预算不足",429)
+                if n+self.svc.billing.life_spend(prefix,s["currency"])+s["nanos"]>limit:raise Problem("MONEY_BUDGET_EXCEEDED","全局金额预算不足",429)
 
     def sign(self,digest,expiry):
         return hmac.new(self.svc.approval_key,(str(expiry)+":"+digest).encode(),hashlib.sha256).hexdigest()

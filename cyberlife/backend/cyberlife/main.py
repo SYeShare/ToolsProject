@@ -288,13 +288,14 @@ class JobConfig(StrictModel):
     turns: int=Field(default=1,ge=1,le=3,strict=True)
     include_memory: bool=False
     include_relation: bool=False
+    autonomous: bool=Field(default=False,strict=True)
     cooldown_minutes: int=Field(default=0,ge=0,le=10080,strict=True)
 
     @model_validator(mode="after")
     def check(self):
         if self.window_end is not None and (self.frequency!="daily" or self.clock>=self.window_end):
             raise ValueError("Invalid random window")
-        if self.generation=="text" and (self.include_memory or self.include_relation):
+        if self.generation=="text" and (self.include_memory or self.include_relation or self.autonomous):
             raise ValueError("Context requires AI task")
         if self.generation=="text" and self.turns!=1:
             raise ValueError("Text task must have one turn")

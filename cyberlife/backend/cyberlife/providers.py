@@ -35,6 +35,8 @@ class MockProvider:
     async def stream(self, request: ModelRequest):
         name = request.character["name"]
         text = f"【Mock / {name}】收到你的消息。这是本地模拟回复，未调用真实模型。"
+        if request.extra_context.startswith("这是一次私聊主动交流机会"):
+            text='{"message":"【Mock】刚想起你定的那个话题，有空一起聊聊吗？"}'
         if request.attachments:
             text += f"（收到 {len(request.attachments)} 张图片附件，仅模拟接收，未识别图像内容）"
         if request.memories:

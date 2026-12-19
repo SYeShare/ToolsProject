@@ -383,3 +383,7 @@ GET /info/status 增加 follow_role，provider 保留无角色请求所用的系
 ## 2026-12-19 · 1.0.0-rc.23 近期私聊与主动关心
 
 分享请求新增可选布尔 contextual，默认 false。沿用任务 options、列表 life_options 和现有消息，数据库结构不变。requested_quiet 表示用户近期希望暂停。
+
+## 2026-12-19 · 1.0.0-rc.24 自主表达
+
+AI 私聊任务新增可选布尔 autonomous，默认 false，随授权 JSON 保存，停用只保留模式标记。模型只返回 message 字段，值为 null 或不超过 240 字的非空正文。chose_silence 表示主动沉默，conversation_changed 表示对话已更新。无数据库迁移。

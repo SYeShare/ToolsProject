@@ -55,6 +55,28 @@ def task_guard(svc,config,plan=None):
 
 INSTRUCTION='这是用户设定的定时主动交流任务。根据指定主题生成简短友善的虚构角色消息，不要求用户回复，不施加情绪压力，不编造用户事实。只输出消息正文。'
 
+AUTONOMOUS=(
+    '这是一次私聊主动交流机会。结合你的性格、说话方式、任务当地时间、主题和获准使用的经历与关系，'
+    '判断现在是否有值得说的具体事情、对方是否适合被打扰。没有自然动机、信息过时或拿不准时保持沉默。'
+    '不推测用户现状，不编造共同经历，不施压，不要求回复。只输出一个 JSON 对象，'
+    '沉默用 {"message":null}，想说话用 {"message":"符合你口吻的一条自然短消息，最多240字"}。不要解释判断过程。'
+)
+
+
+def decision(raw):
+    try:
+        obj=json.loads(raw)
+        if type(obj) is dict and set(obj)=={"message"}:
+            value=obj["message"]
+            if value is None:
+                return None
+            if isinstance(value,str) and 0<len(value.strip())<=240:
+                return value.strip()
+    except (ValueError,RecursionError):
+        pass
+    raise Problem("PROVIDER_ERROR","主动表达格式无效，未发送",502)
+
+
 def stamp(dt):
     return dt.astimezone(UTC).isoformat(timespec="microseconds")
 
@@ -108,6 +130,8 @@ class Scheduler:
         cid=config["conversation_id"]
         conv=self.svc.conversation(cid)
         members=self.svc.members(cid)
+        if config.get("autonomous") and conv["kind"]!="private":
+            raise Problem("INVALID_ARGUMENT","自主表达仅支持私聊")
         ids=[m["character_id"] for m in members]
         if not ids or (conv["kind"]=="private" and config["turns"]!=1) or (conv["kind"]=="group" and not 2<=config["turns"]<=min(3,len(ids))):
             raise Problem("INVALID_ARGUMENT","私聊1轮，群聊2至3轮且不超过成员数量")
@@ -120,7 +144,7 @@ class Scheduler:
         plan=self.ai_plan(config)
         guard=task_guard(self.svc,config,plan)
         token=hmac.new(self.svc.approval_key,encode([config,guard]).encode(),hashlib.sha256).hexdigest()
-        return {"approval_token":token,"guard":guard,"topic":config["content"],"instruction":INSTRUCTION,
+        return {"approval_token":token,"guard":guard,"topic":config["content"],"instruction":AUTONOMOUS if config.get("autonomous") else INSTRUCTION,
                 "roles":[{"name":s["character"]["name"],"persona":{k:s["character"][k] for k in ("persona","style","background","boundaries")},
                           "provider":s["model"]["provider"],"model_name":s["model"]["model_name"],"base_url":s["model"]["base_url"],
                           "max_output_tokens":min(AI_OUTPUT,s["model"]["max_output_tokens"],self.svc.settings.max_output_tokens),"context_text":context_material(self.svc,config,s)[0]} for s in plan],
@@ -150,6 +174,7 @@ class Scheduler:
         for j in items:
             approval=json.loads(j.pop("approval_json") or "null")
             j["approval_expires_at"]=approval["expires_at"] if approval else None
+            j["autonomous"]=bool((approval or {}).get("autonomous"))
             j["life_share"]=is_share(j)
             if j["life_share"]:
                 j["life_options"]=(approval or {}).get("options",{})
@@ -320,7 +345,8 @@ class Scheduler:
                 companion=self.companion.confirm(companion_request)
                 config=companion["config"]
             if revision is None and existing:
-                if existing["archived_at"] or any(existing[k]!=v for k,v in config.items()):
+                old_auto=bool(json.loads(existing["approval_json"] or "{}").get("autonomous"))
+                if existing["archived_at"] or old_auto!=config.get("autonomous",False) or any(existing[k]!=v for k,v in config.items() if k!="autonomous"):
                     raise Problem("IDEMPOTENCY_CONFLICT","任务ID已使用",409)
                 return existing
             if revision is not None:
@@ -335,7 +361,7 @@ class Scheduler:
                     preview=self.preview(config)
                     if not approval or not hmac.compare_digest(approval,preview["approval_token"]):
                         raise Problem("APPROVAL_REQUIRED","请确认主动任务的模型及发送范围",403)
-                    grant=encode({"guard":preview["guard"],"expires_at":stamp(self.clock()+timedelta(days=7))})
+                    grant=encode({"autonomous":config.get("autonomous",False),"guard":preview["guard"],"expires_at":stamp(self.clock()+timedelta(days=7))})
                 if config["enabled"] or revision is None or config["conversation_id"]!=old["conversation_id"]:
                     rid=self.ai_plan(config)[0]["character"]["id"]
                 else:
@@ -353,6 +379,10 @@ class Scheduler:
             due=next_due(config,self.clock()) if config["enabled"] else None
             if config["enabled"] and due is None:
                 raise Problem("INVALID_ARGUMENT","单次任务时间必须在未来")
+            config=dict(config)
+            if config.pop("autonomous",False) and not grant:
+                self.ai_plan(config | {"autonomous":True})
+                grant=encode({"autonomous":True,"expires_at":None})
             values={**config,"approval_json":grant,"character_id":rid,"next_due_at":due,"updated_at":stamp(self.clock())}
             if revision is None:
                 values.update(id=jid,owner_id=OWNER,revision=1,created_at=values["updated_at"])
@@ -477,8 +507,29 @@ class Scheduler:
                         self.svc.check_capacity(job["conversation_id"])
                     except Problem:
                         reason="busy"
+                autonomous=bool(plan and grant and grant.get("autonomous"))
                 mid=None
-                if reason is None:
+                if reason is None and autonomous:
+                    cid=job["conversation_id"]
+                    # Anchor the run to an existing response without adding a visible task prompt.
+                    anchor=self.db.one("SELECT id,seq,created_at FROM messages WHERE conversation_id=? AND sender_kind='character' AND status='committed' ORDER BY seq DESC LIMIT 1",(cid,))
+                    user=self.db.one("SELECT seq FROM messages WHERE conversation_id=? AND sender_kind='user' AND status='committed' ORDER BY seq DESC LIMIT 1",(cid,))
+                    previous=self.db.one("""SELECT m.seq FROM scheduled_occurrences o JOIN messages m ON o.message_id=m.id
+                        WHERE o.conversation_id=? AND o.status='sent' ORDER BY m.seq DESC LIMIT 1""",(cid,))
+                    if not anchor or not user or user["seq"]>anchor["seq"]:
+                        reason="no_dialogue"
+                    elif self.db.one("SELECT id FROM messages WHERE conversation_id=? AND seq>? LIMIT 1",(cid,anchor["seq"])):
+                        reason="no_dialogue"
+                    elif previous and user["seq"]<=previous["seq"]:
+                        reason="awaiting_reply"
+                    elif when-parse(anchor["created_at"])<timedelta(minutes=15):
+                        reason="not_idle"
+                    elif self.recent_context(cid,when,job["offset_minutes"],None,role,set())[0]:
+                        reason="requested_quiet"
+                    else:
+                        run_id=self.svc.create_run(cid,anchor["id"],plan)
+                        reason="no_delivery"
+                elif reason is None:
                     mid=uid()
                     cid=job["conversation_id"]
                     self.db.execute("INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?,?,?)",(mid,cid,self.svc.next_seq(cid),"system" if plan else "character",None if plan else role["id"],"主动任务" if plan else role["name"],content,"committed",None,None,current))
@@ -489,7 +540,8 @@ class Scheduler:
                                 (job["id"],scheduled,current,job["character_id"],job["conversation_id"],label,"skipped" if reason else "sent",reason,mid))
                 self.advance(job,when)
                 if reason=="approval_expired":
-                    self.db.execute("UPDATE scheduled_jobs SET enabled=0,next_due_at=NULL,approval_json=NULL WHERE id=?",(job["id"],))
+                    disabled=encode({"autonomous":True,"expires_at":None}) if (json.loads(job["approval_json"] or "{}") or {}).get("autonomous") else None
+                    self.db.execute("UPDATE scheduled_jobs SET enabled=0,next_due_at=NULL,approval_json=? WHERE id=?",(disabled,job["id"]))
                 if run_id:
                     self.db.execute("INSERT INTO proactive_runs VALUES(?,?,?,?)",(run_id,job["id"],scheduled,job["revision"]+1))
             if run_id:
@@ -559,7 +611,12 @@ async def execute_proactive(svc,entry):
             for m in db.all("SELECT * FROM messages WHERE run_id=? AND sender_kind='character' ORDER BY seq",(rid,)):
                 history.append({"sender_kind":"user","content":m["display_name_snapshot"]+"："+m["content"]})
             context,context_guard=context_material(svc,job,snap)
-            extra=INSTRUCTION+("\n\n"+context if context else "")
+            autonomous=json.loads(job["approval_json"]).get("autonomous",False)
+            instruction=INSTRUCTION
+            if autonomous:
+                local=svc.scheduler_clock().astimezone(timezone(timedelta(minutes=job["offset_minutes"])))
+                instruction=AUTONOMOUS+"任务当地时间 "+local.strftime("%Y-%m-%d %H:%M")
+            extra=instruction+("\n\n"+context if context else "")
             limit=min(AI_OUTPUT,model["max_output_tokens"],svc.settings.max_output_tokens)
             amount=sum(len(ch[k].encode("utf-8")) for k in ("name","persona","style","background","boundaries"))+len(extra.encode("utf-8"))+len(runtime_context(model).encode("utf-8"))+256+limit+sum(len(m["content"].encode("utf-8"))+16 for m in history)
             if amount>model["context_tokens"]:
@@ -603,9 +660,25 @@ async def execute_proactive(svc,entry):
             if live["status"]!="running" or live["execution_token"]!=token:
                 return
             validate_proactive(svc,entry)
-            mid=uid()
             cid=run["conversation_id"]
-            db.execute("INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?,?,?)",(mid,cid,svc.next_seq(cid),"character",ch["id"],ch["name"],output,"committed",None,rid,now()))
+            if autonomous:
+                try:
+                    output=decision(output)
+                except Problem as exc:
+                    if usage is not None and model["provider"]!="mock":
+                        svc.billing.settle(turn["id"],usage)
+                    svc.finish(rid,"failed",exc.code)
+                    return
+                latest=db.one("SELECT id FROM messages WHERE conversation_id=? ORDER BY seq DESC LIMIT 1",(cid,))
+                stale=not latest or latest["id"]!=live["trigger_message_id"]
+                if stale:
+                    output=None
+            mid=uid() if output else None
+            if mid:
+                db.execute("INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?,?,?)",(mid,cid,svc.next_seq(cid),"character",ch["id"],ch["name"],output,"committed",None,rid,now()))
+            if autonomous:
+                db.execute("UPDATE scheduled_occurrences SET status=?,reason=?,message_id=? WHERE job_id=? AND scheduled_at=?",
+                           ("sent" if mid else "skipped",None if mid else ("conversation_changed" if stale else "chose_silence"),mid,entry["job_id"],entry["scheduled_at"]))
             if context:
                 snap["used_context"]={"text":context,"local_memories":[]}
             snap["elapsed_ms"]=round((monotonic()-started)*1000)
@@ -617,6 +690,9 @@ async def execute_proactive(svc,entry):
                 svc.billing.settle(turn["id"],usage)
             else:
                 db.execute("UPDATE usage SET status='unknown' WHERE turn_id=?",(turn["id"],))
+            if not mid:
+                svc.finish(rid,"completed")
+                return
             msg=db.one("SELECT * FROM messages WHERE id=?",(mid,))
             msg["turn_index"]=index
             msg=svc.message_view(msg)

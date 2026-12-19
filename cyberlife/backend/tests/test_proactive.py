@@ -150,3 +150,71 @@ def test_proactive_group_context_member_scope(tmp_path):
         assert "GROUP_PUBLIC" in provider.requests[0].extra_context
         assert "GROUP_PUBLIC" not in provider.requests[2].extra_context
         assert all("PRIVATE_SENTINEL" not in r.extra_context for r in provider.requests)
+
+
+def test_autonomous_private_decision(tmp_path):
+    from test_group import send,finish
+    from cyberlife.providers import ModelEvent
+    class Decisions(RecordingMock):
+        async def stream(self,request):
+            if request.extra_context.startswith("这是一次私聊主动交流机会"):
+                self.requests.append(request)
+                yield ModelEvent("delta",self.reply)
+                yield ModelEvent("finish")
+            else:
+                async for event in super().stream(request):
+                    yield event
+    for i,reply in enumerate(['{"message":null}','{"message":"来听听这首歌？"}','bad']):
+        clock=Clock()
+        clock.value=clock.value.replace(year=2031)
+        provider=Decisions()
+        provider.reply=reply
+        with client(tmp_path/str(i),clock,provider) as c:
+            a,b=roles(c,2)
+            cid=create(c,[a],"private")["id"]
+            finish(c,send(c,cid,"PRIVATE_SENTINEL"))
+            before=history(c,cid)
+            provider.requests.clear()
+            _,p=enable(c,config(cid,autonomous=True))
+            assert "沉默" in p["instruction"] and data(c)["items"][0]["autonomous"]
+            clock.move(1);tick(c)
+            result=end(c,data(c)["history"][0]["run_id"])
+            assert len(provider.requests)==1
+            assert "PRIVATE_SENTINEL" not in str(provider.requests[0].history)
+            assert "08:01" in provider.requests[0].extra_context
+            row=data(c)["history"][0]
+            after=history(c,cid)
+            if i==1:
+                assert row["status"]=="sent" and len(after)==len(before)+1
+                assert after[-1]["content"]=="来听听这首歌？"
+                clock.move(1440);tick(c)
+                assert data(c)["history"][0]["reason"]=="awaiting_reply"
+                assert len(provider.requests)==1
+            else:
+                assert after==before and row["status"]=="skipped"
+                assert row["reason"]==("chose_silence" if i==0 else "no_delivery")
+                assert result["status"]==("completed" if i==0 else "failed")
+
+
+def test_autonomous_local_gates(tmp_path):
+    from test_group import send,finish
+    clock=Clock()
+    clock.value=clock.value.replace(year=2031)
+    provider=RecordingMock()
+    with client(tmp_path,clock,provider) as c:
+        a,b=roles(c,2)
+        group=create(c,[a,b],"group")["id"]
+        assert c.post("/api/v1/scheduled-jobs/preview",json=config(group,turns=2,autonomous=True)).status_code==400
+        cid=create(c,[a],"private")["id"]
+        enable(c,config(cid,autonomous=True))
+        clock.move(1);tick(c)
+        assert data(c)["history"][0]["reason"]=="no_dialogue"
+        assert not provider.requests
+        finish(c,send(c,cid,"今天别打扰我"))
+        def adjust():
+            c.app.state.chat.db.execute("UPDATE messages SET created_at=? WHERE conversation_id=?",(clock().isoformat(),cid))
+        c.portal.call(adjust)
+        provider.requests.clear()
+        clock.move(1440);tick(c)
+        assert data(c)["history"][0]["reason"]=="requested_quiet"
+        assert not provider.requests

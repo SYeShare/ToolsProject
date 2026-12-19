@@ -157,6 +157,48 @@ class Scheduler:
         history=self.db.all("SELECT o.*,p.run_id,r.status AS run_status,r.error_code FROM scheduled_occurrences o JOIN scheduled_jobs j ON j.id=o.job_id LEFT JOIN proactive_runs p ON p.job_id=o.job_id AND p.scheduled_at=o.scheduled_at LEFT JOIN runs r ON r.id=p.run_id WHERE j.owner_id=? ORDER BY o.recorded_at DESC,o.rowid DESC LIMIT 100",(OWNER,))
         return {"items":items,"history":history,"global_daily_limit":GLOBAL_DAILY,"role_daily_limit":ROLE_DAILY,"ai_daily_calls":AI_DAILY_CALLS,"ai_daily_tokens":AI_DAILY_TOKENS}
 
+    def recent_context(self,cid,when,offset,last,role,words):
+        rows=self.db.all("""SELECT seq,content,created_at FROM messages WHERE conversation_id=?
+            AND sender_kind='user' AND status='committed' ORDER BY seq DESC LIMIT 6""",(cid,))
+        zone=timezone(timedelta(minutes=offset))
+        feedback={}
+        quiet=None
+        prompt=None
+        style=(role["style"] or "")+" "+(role["persona"] or "")
+        reserved=any(w in style for w in ("内向","寡言","慢热","克制","高冷"))
+        lively=not reserved and any(w in style for w in ("活泼","热情","开朗","俏皮"))
+        for row in rows:
+            at=parse(row["created_at"])
+            if not timedelta(0)<=when-at<timedelta(days=7):
+                continue
+            text=row["content"].strip().casefold()
+            if quiet is None:
+                if any(x in text for x in ("不想聊","别打扰","不要打扰","别问","别再发","想静静","不想说","别联系","别发了")):
+                    quiet=True
+                elif any(x in text for x in ("可以聊了","继续聊吧","可以发了")):
+                    quiet=False
+            for word in words-feedback.keys():
+                if any(x+word in text for x in ("不喜欢","不爱看","别发","不想看","少发")):
+                    feedback[word]=-1
+                elif any(x+word in text for x in ("我喜欢","我想看","多发","爱看")):
+                    feedback[word]=1
+            if prompt is not None or (last and row["seq"]<=last["seq"]):
+                continue
+            days=(when.astimezone(zone).date()-at.astimezone(zone).date()).days
+            if days>3:
+                continue
+            if any(x in text for x in ("没事了","好多了","不难过","不焦虑","聊完了","取消了","结束了","不用面试","不去面试","别提","不想聊","不想说","别问","不是心情不好")):
+                prompt=""
+            elif any(x in text for x in ("心情不好","心情不太好","我很难过","我好累","我有点焦虑","我好烦")):
+                prompt="今天好些了吗？我在。" if reserved else "上次听你说有点难受，今天有没有轻松一点？不想说也没关系。"
+            elif days>=1 and not any(x in text for x in ("他明天","她明天","朋友明天","同事明天")) and any(x in text for x in ("明天面试","明天要面试","明天去面试","明天要去面试")):
+                prompt="面试那边怎么样了？" if reserved else "还记得你提过面试，现在进展怎么样？想聊的话我在。"
+            elif any(x in text for x in ("下次接着聊","回头再聊这个","明天接着聊","下次继续聊")):
+                prompt="接着上次的话题聊？" if reserved else "上回说好接着聊的，今天有空继续吗？"
+        if lively and prompt and prompt.startswith("上回"):
+            prompt="我还惦记着上回没聊完的事呢，接着聊呀？"
+        return quiet,feedback,prompt,reserved
+
     def share_candidate(self,job,when):
         rid,cid=job["character_id"],job["conversation_id"]
         life=self.svc.life
@@ -194,6 +236,17 @@ class Scheduler:
               AND j.title=? AND j.content=? AND o.title LIKE '数字生活 · BV%'
             ORDER BY o.recorded_at DESC LIMIT 2""",(rid,cid,SHARE_TITLE,SHARE_CONTENT))
         words={w.strip().casefold() for w in [*profile.interests,*prefs] if len(w.strip())>=2}
+        feedback={}
+        if options.get("contextual"):
+            local_last=last if last and last["conversation_id"]==cid else None
+            quiet,feedback,prompt,reserved=self.recent_context(
+                cid,when,job["offset_minutes"],local_last,self.svc.character(rid),words)
+            if quiet:
+                return "requested_quiet",None
+            if reserved and last and when-parse(last["recorded_at"])<timedelta(hours=48):
+                return "cooldown",None
+            if prompt and recent and when-parse(recent["created_at"])>=timedelta(hours=24):
+                return None,("主动关心 · "+when.date().isoformat(),prompt,None)
         def focus(key):
             v=profile.videos.get(key)
             if not v or profile.results.get(key) not in allowed:
@@ -204,7 +257,8 @@ class Scheduler:
         def rank(key):
             overlap=focus(key)&past[0] if past else set()
             repeated=len(past)>1 and bool(overlap & past[1])
-            return (-1 if repeated else int(bool(overlap)),profile.times.get(key,""))
+            preferred=any(feedback.get(w)==1 for w in focus(key))
+            return (-1 if repeated else int(bool(overlap))+2*preferred,profile.times.get(key,""))
         for key in sorted(profile.videos,key=rank,reverse=True):
             label="数字生活 · "+key
             if label in sent or profile.results.get(key) not in allowed:
@@ -217,6 +271,8 @@ class Scheduler:
             if not timedelta(0)<=age<timedelta(days=7):
                 continue
             video=profile.videos[key]
+            if any(value<0 and word in (video.title+" "+video.snippet).casefold() for word,value in feedback.items()):
+                continue
             if prefs and not any(word in (video.title+" "+video.snippet+" "+video.topic).casefold() for word in prefs):
                 continue
             opinion=profile.opinions[key]
@@ -228,7 +284,7 @@ class Scheduler:
                 f"《{video.title}》这个标题让我有点在意。",
             )
             intro=variants[sum(ord(ch) for ch in key)%len(variants)]
-            if rank(key)[0]>0:
+            if past and focus(key)&past[0] and rank(key)[0]>0:
                 intro=f"上回给你发的那个话题，我还挺感兴趣的。还有个相关的搜索结果：《{video.title}》。"
             elif len(past)==2 and past[0]&past[1] and focus(key) and not focus(key)&past[0]:
                 intro=f"这回换个话题。搜到《{video.title}》，想听听你的看法。"

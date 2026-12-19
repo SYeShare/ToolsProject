@@ -793,7 +793,7 @@ try{
     await check('!!'+button('开启主动分享')+'?.disabled','sharing needs an explicit private target')
     await evaluate('(()=>{const s=document.querySelector(".life-share select");s.selectedIndex=1;s.dispatchEvent(new Event("change",{bubbles:true}));return true})()')
     await check('!'+button('开启主动分享')+'?.disabled','private target selected')
-    await check('document.querySelectorAll(".share-preferences input[type=checkbox]").length===3&&!document.querySelector(".share-preferences input:checked")','autonomy defaults off')
+    await check('document.querySelectorAll(".share-preferences input[type=checkbox]").length===4&&!document.querySelector(".share-preferences input:checked")','autonomy defaults off')
     await click(button('开启主动分享'))
     await check('!!document.querySelector(".life-share [role=status]")&&!!'+button('停止分享')+'&&!'+button('停止分享')+'?.disabled','sharing has a stop action')
     await click(button('停止分享'))

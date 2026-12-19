@@ -312,6 +312,7 @@ class LifeShare(StrictModel):
     allow_pick: bool=Field(default=False,strict=True)
     remember: bool=Field(default=False,strict=True)
     smalltalk: bool=Field(default=False,strict=True)
+    contextual: bool=Field(default=False,strict=True)
     id: UUID
     conversation_id: UUID
     character_id: UUID
@@ -1117,7 +1118,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
                          clock=body.clock,offset_minutes=body.offset_minutes,enabled=True,
                          idle_minutes=15,cooldown_minutes=60)
         return request.app.state.scheduler.save(str(body.id),config.model_dump(mode="json"),share_role=str(body.character_id),
-            share_options=body.model_dump(include={"preferences","allow_pick","remember","smalltalk"}))
+            share_options=body.model_dump(include={"preferences","allow_pick","remember","smalltalk","contextual"}))
 
     @app.get(prefix+"/scheduled-jobs")
     async def scheduled_jobs(request:Request,svc:Auth):

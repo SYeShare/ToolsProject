@@ -379,3 +379,7 @@ GET /info/status 增加 follow_role，provider 保留无角色请求所用的系
 ## 2026-12-19 · 1.0.0-rc.22 近期兴趣与主动交流
 
 复用 scheduled_occurrences、消息和数字生活候选，不新增字段或迁移。近期兴趣只在选取时计算，不改变角色资料、用户偏好和记忆授权。
+
+## 2026-12-19 · 1.0.0-rc.23 近期私聊与主动关心
+
+分享请求新增可选布尔 contextual，默认 false。沿用任务 options、列表 life_options 和现有消息，数据库结构不变。requested_quiet 表示用户近期希望暂停。

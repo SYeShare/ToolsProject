@@ -184,3 +184,74 @@ def test_interest_continues_then_rotates(tmp_path):
         clock.move(1440);tick(c)
         third=history(c,cid)[-1]["content"]
         assert "相机防抖" in third and "换个话题" in third
+
+
+def contextual_chat(c,clock,text,enabled=True):
+    from test_group import send,finish
+    a,cid,_=setup(c,clock)
+    finish(c,send(c,cid,text))
+    def adjust():
+        c.app.state.chat.db.execute("UPDATE messages SET created_at=? WHERE conversation_id=?",
+            ((clock()-timedelta(days=1)).isoformat(),cid))
+    c.portal.call(adjust)
+    body=dict(id=str(uuid4()),character_id=a,conversation_id=cid,clock="08:01",
+              offset_minutes=480,preferences=["机器人","相机"],contextual=enabled)
+    assert c.post(ROUTE,json=body).status_code==201
+    return a,cid
+
+
+def test_context_care_once(tmp_path):
+    clock=Clock()
+    with client(tmp_path,clock) as c:
+        a,cid=contextual_chat(c,clock,"我明天要去面试")
+        seed(c,a,clock())
+        clock.move(1);tick(c)
+        assert "面试" in history(c,cid)[-1]["content"]
+        clock.move(1440);tick(c)
+        assert data(c)["history"][0]["reason"]=="awaiting_reply"
+
+
+def test_context_refusal(tmp_path):
+    clock=Clock()
+    with client(tmp_path,clock) as c:
+        a,cid=contextual_chat(c,clock,"心情不好，别打扰")
+        seed(c,a,clock())
+        clock.move(1);tick(c)
+        assert data(c)["history"][0]["reason"]=="requested_quiet"
+
+
+def test_context_preferences(tmp_path):
+    clock=Clock()
+    with client(tmp_path,clock) as c:
+        a,cid=contextual_chat(c,clock,"我不喜欢机器人，我喜欢相机")
+        seed(c,a,clock()-timedelta(hours=1),title="相机防抖")
+        seed(c,a,clock(),"BV1xH3Ez3EVa",title="机器人步态")
+        clock.move(1);tick(c)
+        assert KEY in history(c,cid)[-1]["content"]
+
+
+def test_context_off(tmp_path):
+    clock=Clock()
+    with client(tmp_path,clock) as c:
+        a,cid=contextual_chat(c,clock,"心情不好",False)
+        clock.move(1);tick(c)
+        assert data(c)["history"][0]["reason"]=="no_discovery"
+
+
+def test_context_signals_and_resume():
+    from types import SimpleNamespace
+    from datetime import datetime,timezone
+    from cyberlife import scheduler
+    now=datetime.now(timezone.utc)
+    rows=[]
+    fake=SimpleNamespace(db=SimpleNamespace(all=lambda *args: rows))
+    def check(*texts,style="内向"):
+        rows[:]=[dict(content=t,seq=10-i,created_at=(now-timedelta(days=1)).isoformat())
+                 for i,t in enumerate(texts)]
+        return scheduler.Scheduler.recent_context(fake,"private",now,480,None,
+            {"style":style,"persona":""},set())
+    assert check("心情不好")[2:] == ("今天好些了吗？我在。",True)
+    assert not check("好多了","心情不好")[2]
+    assert not check("可以聊了","别打扰")[0]
+    assert not check("朋友明天面试")[2]
+    assert "惦记" in check("下次接着聊",style="活泼")[2]

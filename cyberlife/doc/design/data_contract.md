@@ -375,3 +375,7 @@ GET /info/status 增加 follow_role，provider 保留无角色请求所用的系
 ## 2026-12-19 · 1.0.0-rc.21 数字生活与主动陪伴
 
 数字生活配置新增 auto_judge 和 judge_binding，默认关闭且绑定为空。分享请求增加 window_end、preferences（最多 10 个，每个 1–30 字）、allow_pick、remember、smalltalk。任务授权保存 options，列表返回 life_options。旧任务缺省关闭全部新能力。数据库仍为 schema 46。降级前停止新任务并恢复升级前备份，旧版可能拒读带新字段的配置。
+
+## 2026-12-19 · 1.0.0-rc.22 近期兴趣与主动交流
+
+复用 scheduled_occurrences、消息和数字生活候选，不新增字段或迁移。近期兴趣只在选取时计算，不改变角色资料、用户偏好和记忆授权。

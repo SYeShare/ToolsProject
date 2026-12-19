@@ -186,7 +186,26 @@ class Scheduler:
         sent={row["title"] for row in self.db.all("""SELECT o.title FROM scheduled_occurrences o
             JOIN scheduled_jobs j ON j.id=o.job_id WHERE o.character_id=? AND o.status='sent'
             AND j.title=? AND j.content=?""",(rid,SHARE_TITLE,SHARE_CONTENT))}
-        for key in sorted(profile.videos,key=lambda k:profile.times.get(k,""),reverse=True):
+        # A rolling focus belongs to this conversation. Never infer preferences from replies.
+        recent_shares=self.db.all("""
+            SELECT o.title,o.recorded_at FROM scheduled_occurrences o
+            JOIN scheduled_jobs j ON j.id=o.job_id JOIN messages m ON m.id=o.message_id
+            WHERE o.character_id=? AND o.conversation_id=? AND o.status='sent'
+              AND j.title=? AND j.content=? AND o.title LIKE '数字生活 · BV%'
+            ORDER BY o.recorded_at DESC LIMIT 2""",(rid,cid,SHARE_TITLE,SHARE_CONTENT))
+        words={w.strip().casefold() for w in [*profile.interests,*prefs] if len(w.strip())>=2}
+        def focus(key):
+            v=profile.videos.get(key)
+            if not v or profile.results.get(key) not in allowed:
+                return set()
+            return {w for w in words if w!=v.topic.casefold() and w in v.title.casefold()}
+        past=[focus(r["title"].removeprefix("数字生活 · ")) for r in recent_shares
+              if timedelta(0)<=when-parse(r["recorded_at"])<timedelta(days=7)]
+        def rank(key):
+            overlap=focus(key)&past[0] if past else set()
+            repeated=len(past)>1 and bool(overlap & past[1])
+            return (-1 if repeated else int(bool(overlap)),profile.times.get(key,""))
+        for key in sorted(profile.videos,key=rank,reverse=True):
             label="数字生活 · "+key
             if label in sent or profile.results.get(key) not in allowed:
                 continue
@@ -208,12 +227,23 @@ class Scheduler:
                 f"搜到一个挺有意思的标题：《{video.title}》。",
                 f"《{video.title}》这个标题让我有点在意。",
             )
-            return None,(label,f"{variants[len(sent)%len(variants)]}\n\n{opinion}\n\n{link}",memory if options.get("remember") else None)
+            intro=variants[sum(ord(ch) for ch in key)%len(variants)]
+            if rank(key)[0]>0:
+                intro=f"上回给你发的那个话题，我还挺感兴趣的。还有个相关的搜索结果：《{video.title}》。"
+            elif len(past)==2 and past[0]&past[1] and focus(key) and not focus(key)&past[0]:
+                intro=f"这回换个话题。搜到《{video.title}》，想听听你的看法。"
+            return None,(label,f"{intro}\n\n{opinion}\n\n{link}",memory if options.get("remember") else None)
         # An optional check-in needs an established conversation and a quiet interval.
         if options.get("smalltalk") and recent and when-parse(recent["created_at"])>=timedelta(hours=24):
             if self.db.one("SELECT id FROM messages WHERE conversation_id=? AND sender_kind='user' AND status='committed' LIMIT 1",(cid,)):
-                greetings=("今天过得怎么样？有空再聊就好。","最近有没有什么让你开心的小事？","忙完了的话，来聊聊今天最有意思的一件事？")
-                greeting=greetings[len(sent)%len(greetings)]
+                hour=when.astimezone(timezone(timedelta(minutes=job["offset_minutes"]))).hour
+                if hour<12:
+                    greetings=("早呀，今天有什么期待的事吗？","早，今天想怎么安排？")
+                elif hour<18:
+                    greetings=("忙到现在，有空歇一会儿吗？","今天到现在，有什么想跟我聊的吗？")
+                else:
+                    greetings=("今天过得怎么样？有空再聊就好。","晚上好，今天最想跟我分享哪件小事？")
+                greeting=greetings[sum(x.startswith("轻松闲聊") for x in sent)%len(greetings)]
                 return None,("轻松闲聊 · "+when.date().isoformat(),greeting,None)
         return "no_discovery",None
 

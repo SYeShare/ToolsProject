@@ -19,11 +19,11 @@ def enable(c,rid,cid,at="08:01"):
     return c.post(ROUTE,json=dict(id=str(uuid4()),character_id=rid,conversation_id=cid,clock=at,offset_minutes=480))
 
 
-def seed(c,rid,when,key=KEY,status="saved",opinion="我好奇它如何保持平衡。"):
+def seed(c,rid,when,key=KEY,status="saved",opinion="我好奇它如何保持平衡。",title="机器人"):
     def write():
         life=c.app.state.chat.life
         p=life.state(rid)
-        p.videos[key]=Video(title="机器人",topic="科技",provider="fixture")
+        p.videos[key]=Video(title=title,topic="科技",provider="fixture")
         p.results[key]=status
         p.times[key]=when.isoformat()
         p.opinions[key]=opinion
@@ -157,5 +157,30 @@ def test_light_chat_only_after_activity(tmp_path):
         finish(c,send(c,cid,"你好"))
         clock.move(1440);tick(c)
         assert len(history(c,cid))==3
+        assert "早" in history(c,cid)[-1]["content"]
         clock.move(1440);tick(c)
         assert len(history(c,cid))==3
+
+
+def test_interest_continues_then_rotates(tmp_path):
+    from test_group import send,finish
+    clock=Clock()
+    with client(tmp_path,clock) as c:
+        a,cid,_=setup(c,clock)
+        seed(c,a,clock(),title="机器人平衡")
+        body=dict(id=str(uuid4()),character_id=a,conversation_id=cid,clock="08:01",
+                  offset_minutes=480,preferences=["机器人","相机"])
+        assert c.post(ROUTE,json=body).status_code==201
+        clock.move(1);tick(c)
+        finish(c,send(c,cid,"继续"))
+        seed(c,a,clock(),"BV1xH3Ez3EVa",title="机器人步态")
+        clock.move(1)
+        seed(c,a,clock(),"BV1xH3Ez3EVb",title="相机防抖")
+        clock.move(1439);tick(c)
+        second=history(c,cid)[-1]["content"]
+        assert "机器人步态" in second and "上回" in second
+        finish(c,send(c,cid,"有意思"))
+        seed(c,a,clock(),"BV1xH3Ez3EVc",title="机器人视觉")
+        clock.move(1440);tick(c)
+        third=history(c,cid)[-1]["content"]
+        assert "相机防抖" in third and "换个话题" in third

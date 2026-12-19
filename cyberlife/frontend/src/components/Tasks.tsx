@@ -89,7 +89,7 @@ export function Tasks({conversations,roles,models,initial,paused,onChat}:{conver
         <label className="check-label"><input type="checkbox" checked={allowPick} onChange={e=>setAllowPick(e.target.checked)}/>也分享角色选中但我尚未审核的内容</label>
         <label className="check-label"><input type="checkbox" checked={remember} onChange={e=>setRemember(e.target.checked)}/>分享时把标题和看法记入该私聊的启用记忆</label>
         <label className="check-label"><input type="checkbox" checked={smalltalk} onChange={e=>setSmalltalk(e.target.checked)}/>没有合适内容且已超过 24 小时没聊天时，允许一句日常问候</label>
-        <small>分享会进入聊天历史，启用记忆按会话设置使用，后续对话可能提供给绑定模型。问候使用本地短句。</small>
+        <small>分享会进入聊天历史，启用记忆按会话设置使用，后续对话可能提供给绑定模型。会优先接着聊这段私聊近 7 天分享过的具体兴趣，连续两次后优先换题。问候按任务时区选用早、中、晚短句。</small>
       </fieldset>
       {windowEnd&&(windowEnd<=shareTime||windowEnd>'22:00')&&<p role="alert">结束时间须晚于开始时间，且不晚于 22:00。</p>}
       <div className="life-share-options">

@@ -43,6 +43,28 @@ class LockstepTests(unittest.TestCase):
         self.assertEqual(restored.send.groupDelayMs, 3000)
         self.assertEqual(restored.send.startDelayMs, 25)
 
+    def test_group_limit(self):
+        self.group.send.totalSend = 1
+        self.group.send.totalGroups = 2
+        self.group.send.groupDelayMs = 0
+        restored = group_from_dict(group_to_dict(self.group))
+        self.assertEqual(restored.send.totalGroups, 2)
+        for _ in range(4):
+            self.assertFalse(self.worker.round_done())
+            self.worker._pump_send()
+            self.worker._handle_frame(b"OK")
+        self.assertTrue(self.worker.round_done())
+        self.worker._pump_send()
+        self.assertEqual(self.worker.stats.sent, 4)
+
+    def test_legacy_limit(self):
+        self.group.send.totalSend = 1
+        self.worker._pump_send()
+        self.assertTrue(self.worker.round_done())
+        self.group.send.totalGroups = 5
+        self.group.send.mode = "fixed"
+        self.assertTrue(self.worker.round_done())
+
     def test_zero_delay(self):
         self.group.protocol.templates = ["A"]
         self.group.send.groupDelayMs = 0

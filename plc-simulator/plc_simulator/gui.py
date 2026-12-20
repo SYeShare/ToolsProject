@@ -982,6 +982,10 @@ class MainWindow(QMainWindow):
         self.sp_total = QSpinBox()
         self.sp_total.setRange(0, 100_000_000)
         self.sp_total.setSpecialValueText("无限")
+        self.sp_groups = QSpinBox()
+        self.sp_groups.setRange(0, 100_000_000)
+        self.sp_groups.setSpecialValueText("按条数")
+        self.sp_groups.setToolTip("每条连接循环全部模板的次数。0 按总条数发送，两项均为 0 时无限循环。")
         self.sp_delay = QSpinBox()
         self.sp_delay.setRange(0, 600_000)
         self.sp_group_delay = QSpinBox()
@@ -989,12 +993,14 @@ class MainWindow(QMainWindow):
         self.sp_group_delay.setToolTip("全部模板为一组。末条收到回复后开始等待，0 表示立即继续。末条超时不额外等待。")
 
         # 行 0：模式 + 总量（manual 下 totalSend 不生效，随模式隐藏）
-        self._pair_total = _pair("总量", self.sp_total)
+        self._pair_total = _pair("总量（条）", self.sp_total)
+        self._pair_groups = _pair("发送组数", self.sp_groups)
         top_row = QWidget()
         top_lay = QHBoxLayout(top_row)
         top_lay.setContentsMargins(0, 0, 0, 0)
         top_lay.setSpacing(8)
         top_lay.addWidget(_pair("模式", self.cmb_mode))
+        top_lay.addWidget(self._pair_groups)
         top_lay.addWidget(self._pair_total)
         top_lay.addStretch(1)
 
@@ -1074,7 +1080,7 @@ class MainWindow(QMainWindow):
         panel.setMinimumHeight(400)
         for w in (self.cmb_format, self.cmb_tail, self.sp_port, self.sp_conns,
                   self.cmb_mode, self.sp_interval, self.sp_rmin, self.sp_rmax,
-                  self.sp_burst, self.sp_burst_every, self.sp_total,
+                  self.sp_burst, self.sp_burst_every, self.sp_total, self.sp_groups,
                   self.sp_delay, self.sp_group_delay, self.sp_split, self.sp_split_delay,
                   self.sp_coalesce, self.sp_timeout):
             w.setMaximumWidth(132)
@@ -1090,8 +1096,9 @@ class MainWindow(QMainWindow):
         self.cmb_tail.currentTextChanged.connect(self._on_config_changed)
         self.ed_custom_tail.textChanged.connect(self._on_config_changed)
         self.cmb_mode.currentTextChanged.connect(self._on_mode_changed)
+        self.sp_groups.valueChanged.connect(self._on_mode_changed)
         self.cmb_mode.currentTextChanged.connect(self._on_config_changed)
-        for sp in (self.sp_group_delay, self.sp_interval, self.sp_rmin, self.sp_rmax, self.sp_burst,
+        for sp in (self.sp_groups, self.sp_group_delay, self.sp_interval, self.sp_rmin, self.sp_rmax, self.sp_burst,
                    self.sp_burst_every, self.sp_total, self.sp_delay,
                    self.sp_split, self.sp_split_delay, self.sp_coalesce,
                    self.sp_timeout):
@@ -1583,7 +1590,7 @@ class MainWindow(QMainWindow):
     def _set_config_enabled(self, enabled: bool) -> None:
         for w in (self.ed_name, self.ed_host, self.sp_port, self.sp_conns,
                   self.chk_reconnect, self.cmb_format, self.ed_templates,
-                  self.cmb_tail, self.cmb_mode, self.sp_group_delay,
+                  self.cmb_tail, self.cmb_mode, self.sp_group_delay, self.sp_groups,
                   self.sp_interval, self.sp_rmin, self.sp_rmax, self.sp_burst,
                   self.sp_burst_every, self.sp_total, self.sp_delay,
                   self.sp_split, self.sp_split_delay, self.sp_coalesce,
@@ -1622,7 +1629,9 @@ class MainWindow(QMainWindow):
         text = hints.get(mode, "")
         self._mode_hint.setText(text)
         self._mode_hint.setVisible(bool(text))
-        self._pair_total.setVisible(mode != "manual")
+        self._pair_groups.setVisible(mode == "lockstep")
+        self._pair_total.setVisible(mode != "manual" and
+                                    (mode != "lockstep" or not self.sp_groups.value()))
 
     def _fill_config_form(self) -> None:
         current = self._current_group()
@@ -1650,6 +1659,7 @@ class MainWindow(QMainWindow):
             self.sp_burst.setValue(g.send.burstCount)
             self.sp_burst_every.setValue(g.send.burstEveryMs)
             self.sp_total.setValue(g.send.totalSend)
+            self.sp_groups.setValue(g.send.totalGroups)
             self.sp_delay.setValue(g.send.startDelayMs)
             self.sp_group_delay.setValue(g.send.groupDelayMs)
             self.sp_split.setValue(g.framing.splitChunks)
@@ -1693,6 +1703,7 @@ class MainWindow(QMainWindow):
         g.send.burstCount = self.sp_burst.value()
         g.send.burstEveryMs = self.sp_burst_every.value()
         g.send.totalSend = self.sp_total.value()
+        g.send.totalGroups = self.sp_groups.value()
         g.send.startDelayMs = self.sp_delay.value()
         g.send.groupDelayMs = self.sp_group_delay.value()
         g.framing.splitChunks = self.sp_split.value()

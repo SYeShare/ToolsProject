@@ -42,6 +42,7 @@ class SendConfig:
     totalSend: int = 0
     startDelayMs: int = 0
     groupDelayMs: int = 0  # lockstep：末条回复到下一轮首条的最短间隔
+    totalGroups: int = 0  # lockstep：0 沿用 totalSend
 
 
 @dataclass
@@ -150,6 +151,7 @@ def _build_send(data: dict) -> SendConfig:
         totalSend=max(0, int(s.get("totalSend") or 0)),
         startDelayMs=max(0, int(s.get("startDelayMs") or 0)),
         groupDelayMs=max(0, int(s.get("groupDelayMs") or 0)),
+        totalGroups=max(0, int(s.get("totalGroups") or 0)),
     )
 
 

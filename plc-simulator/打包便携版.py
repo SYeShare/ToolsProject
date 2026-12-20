@@ -17,7 +17,7 @@ Python/PySide6 版本变化时才需要重建，日常功能改动只是 3 个�
       离线使用说明.md
 
 实现要点：**只复制需要的文件**，不做「先全量复制再删除」的裁剪，
-因此脚本本身不产生批量删除动作，重复执行只会在目标目录上覆盖。
+因此脚本本身不产生批量删除动作，重复执行更新程序文件，场景只补缺失文件。
 """
 
 from __future__ import annotations
@@ -102,6 +102,21 @@ def dir_size(path: Path) -> int:
     return sum(p.stat().st_size for p in path.rglob("*") if p.is_file())
 
 
+def _copy_new_scenario(src, dst):
+    """独占创建，已有现场配置即使与开发目录同名也不会被覆盖。"""
+    try:
+        target = open(dst, "xb")
+    except FileExistsError:
+        return dst
+    try:
+        with target, open(src, "rb") as source:
+            shutil.copyfileobj(source, target)
+    except OSError:
+        Path(dst).unlink(missing_ok=True)
+        raise
+    return dst
+
+
 def sync_sources() -> None:
     """同步源码/场景/启动脚本/离线说明到 dist（不触碰 runtime）。
 
@@ -109,11 +124,13 @@ def sync_sources() -> None:
     保证离线包内容与开发目录一致（旧 .pyc 虽会因 mtime 失效，但留着不干净）。
     """
     DIST.mkdir(parents=True, exist_ok=True)
-    for pkg in ("plc_simulator", "scenarios"):
-        shutil.copytree(HERE / pkg, DIST / pkg, dirs_exist_ok=True,
-                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-        for cache in (DIST / pkg).rglob("__pycache__"):
-            shutil.rmtree(cache, ignore_errors=True)
+    ignore = shutil.ignore_patterns("__pycache__", "*.pyc")
+    package = DIST / "plc_simulator"
+    shutil.copytree(HERE / "plc_simulator", package, dirs_exist_ok=True, ignore=ignore)
+    for cache in package.rglob("__pycache__"):
+        shutil.rmtree(cache, ignore_errors=True)
+    shutil.copytree(HERE / "scenarios", DIST / "scenarios", dirs_exist_ok=True,
+                    ignore=ignore, copy_function=_copy_new_scenario)
     for name in ("run_gui.bat", "run_cli.bat", "_find_python.bat",
                  "requirements.txt", "README.md"):
         src = HERE / name

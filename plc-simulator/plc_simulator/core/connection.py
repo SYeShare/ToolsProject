@@ -69,10 +69,16 @@ class ConnectionWorker(threading.Thread):
         """
         self._restart.set()
 
-    def round_done(self) -> bool:
-        """本轮是否已发满 totalSend（0=无限则恒为 False）。"""
+    def _send_limit(self) -> int:
         cfg = self.group.send
-        return bool(cfg.totalSend) and self._sent_total >= cfg.totalSend
+        if cfg.mode == "lockstep" and cfg.totalGroups:
+            return cfg.totalGroups * max(1, len(self.group.protocol.templates))
+        return cfg.totalSend
+
+    def round_done(self) -> bool:
+        """本轮是否已达到自动发送上限，0 表示无限。"""
+        limit = self._send_limit()
+        return bool(limit) and self._sent_total >= limit
 
     # ---------------- 内部工具 ----------------
 
@@ -293,7 +299,7 @@ class ConnectionWorker(threading.Thread):
                 self._template_idx = 0
                 self._group_wait_until = 0.0
                 self._next_send_at = time.monotonic()
-                total = self.group.send.totalSend
+                total = self._send_limit()
                 self._emit("info", text="再次触发：本轮计数清零，重新开始发送"
                            + (f"（总量 {total} 条）" if total else "（无限）"))
 
@@ -365,7 +371,7 @@ class ConnectionWorker(threading.Thread):
         if cfg.mode == "manual":
             return
 
-        if cfg.totalSend and self._sent_total >= cfg.totalSend:
+        if self.round_done():
             return  # 达到总量，转为只收不发
 
         if cfg.mode == "lockstep":

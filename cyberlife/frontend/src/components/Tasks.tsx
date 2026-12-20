@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from 'react'
 import {api,errorText} from '../api/client'
 import {statusText} from '../types'
+import {BehaviorDebug} from './BehaviorDebug'
 import {CompanionPanel} from './CompanionPanel'
 import type {Conversation,Character,RunStatus,ModelProfile} from '../types'
 type Config={autonomous?:boolean;conversation_id:string;title:string;content:string;kind:'greeting'|'reminder';frequency:'daily'|'once';local_date:string|null;clock:string;offset_minutes:number;quiet_start:string;quiet_end:string;enabled:boolean;generation:'text'|'ai';window_end:string|null;idle_minutes:number;turns:number;include_memory:boolean;include_relation:boolean;cooldown_minutes:number}
@@ -73,6 +74,7 @@ export function Tasks({conversations,roles,models,initial,paused,onChat}:{conver
   return <section className="page task-page">
     <div className="page-heading"><div><h1>任务中心</h1><p>定时文本与受控 AI 主动任务 · 默认停用</p></div><button className="primary" disabled={busy||!data||!eligible.length} onClick={()=>edit(null)}>新建任务</button></div>
     <div className="detail-card task-overview"><p>{paused?'全局已暂停：到期任务跳过':'调度器运行中（服务开启时）'} · 每日全局 {data?.global_daily_limit??10} 条 / 单角色 {data?.role_daily_limit??3} 条（UTC 日）</p><p className="muted">错过、安静时段或会话忙碌时不补发。关闭浏览器不停止后端；退出软件则停止调度。定时消息进入聊天历史。AI任务须另行授权，最多7天；每日6次模型请求、12000 Token 本地预算，实际供应商计费可能不同。</p></div>
+    <BehaviorDebug models={models} reasons={reasons}/>
     <details className="detail-card life-share">
       <summary>数字生活 · 主动分享</summary>
       <p>每天检查一次。默认只向指定私聊分享近 7 天检索且有角色看法的已留存 B 站视频。填写结束时间后，每天在时段内随机检查一次。</p>

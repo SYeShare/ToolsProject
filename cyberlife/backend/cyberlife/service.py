@@ -291,7 +291,7 @@ class ChatService:
             self.db.execute("UPDATE model_profiles SET archived_at=?,enabled=0,secret_ref='',secret_source='env',revision=revision+1 WHERE id=?",(now(),mid))
         return {"id":mid,"archived":True}
 
-    def diagnostic_test(self,mid,revision):
+    def diagnostic_test(self,mid,revision,*,simulation=None):
         with self.db.tx():
             model=self.model(mid)
             if model["provider"]=="mock" or not model["enabled"] or not model["model_name"]:
@@ -308,9 +308,13 @@ class ChatService:
             self.db.execute("INSERT INTO conversations VALUES(?,?,?,?,?,?,?)",(cid,OWNER,"private","接口测试",stamp,None,1))
             self.db.execute("INSERT INTO members(conversation_id,character_id,joined_at,history_from_seq,left_at,position) VALUES(?,?,?,?,NULL,0)",(cid,role_id,stamp,1))
             self.db.execute("INSERT INTO conversation_memory_policies VALUES(?,?,?,?,?)",(cid,"off",1,None,stamp))
-            self.db.execute("INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?,?,?)",(msg_id,cid,1,"user",None,"我","请仅回复 OK，用于接口连通测试。","committed",uid(),None,stamp))
+            topic=simulation.history[0]["content"] if simulation else "请仅回复 OK，用于接口连通测试。"
+            self.db.execute("INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?,?,?)",(msg_id,cid,1,"user",None,"我",topic,"committed",uid(),None,stamp))
             snap=self.snapshot(cid)
-            snap["model"]["max_output_tokens"]=128
+            snap["model"]["max_output_tokens"]=simulation.max_output_tokens if simulation else 128
+            if simulation:
+                snap["character"].update(simulation.character)
+                snap["simulation_prompt"]=simulation.extra_context
             rid=self.create_run(cid,msg_id,[snap])
             self.db.execute("UPDATE messages SET run_id=? WHERE id=?",(rid,msg_id))
             self.db.execute("INSERT INTO diagnostic_runs VALUES(?,?,?,NULL)",(rid,cid,role_id))
@@ -1353,7 +1357,7 @@ class ChatService:
                     size=lambda x:len(x.encode("utf-8"))
                     base=sum(size(ch[k]) for k in ("name","persona","style","background","boundaries"))+256+size(runtime_context(model))
                     dialogue=""
-                    if model["provider"]!="mock" and not exchange and "vision_guard" not in snap and snap.get("tool_mode","off")=="off":
+                    if "simulation_prompt" not in snap and model["provider"]!="mock" and not exchange and "vision_guard" not in snap and snap.get("tool_mode","off")=="off":
                         dialogue=dialogue_guide(trigger["content"],group)
                         from .auto_info import capability_question
                         if index==1 and not snap.get("lookup_revision"):
@@ -1397,6 +1401,9 @@ class ChatService:
                         if guard!=snap["group_context_guard"]:
                             raise Problem("REVISION_CONFLICT","群聊记忆已修改，请重新确认",409)
                         base+=size(extra_context)+16 if extra_context else 0
+                    if "simulation_prompt" in snap:
+                        extra_context=snap["simulation_prompt"]
+                        base+=size(extra_context)+16
                     estimate=lambda:base+sum(size(x["content"])+16 for x in history)+limit
                     # A small model should not lose a turn just to fit optional style guidance.
                     if dialogue and estimate()>model["context_tokens"]:

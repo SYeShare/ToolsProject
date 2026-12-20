@@ -94,6 +94,21 @@ async def verify_public(url, *, deepseek_proxy=False):
         raise GatewayError("NETWORK_ERROR") from None
 
 
+def request_messages(request):
+    model = request.model
+    ch = request.character
+    system = "\n".join(f"{k}: {ch[k]}" for k in ("name", "persona", "style", "background", "boundaries"))
+    system += runtime_context(model)
+    if request.dialogue:
+        system += "\n" + request.dialogue
+    if request.extra_context:
+        system += "\n\n" + request.extra_context
+    messages = [{"role": "system", "content": system}]
+    messages.extend({"role": "assistant" if m["sender_kind"] == "character" else "user",
+                     "content": m["content"]} for m in request.history if m["sender_kind"] in ("character", "user"))
+    return messages
+
+
 class OpenAICompatible:
     def __init__(self, transport=None):
         self.transport = transport
@@ -163,16 +178,7 @@ class OpenAICompatible:
         model = request.model
         url, headers, extensions = await self.endpoint(model)
         headers["Accept"] = "text/event-stream"
-        ch = request.character
-        system = "\n".join(f"{k}: {ch[k]}" for k in ("name", "persona", "style", "background", "boundaries"))
-        system += runtime_context(model)
-        if request.dialogue:
-            system += "\n" + request.dialogue
-        if request.extra_context:
-            system += "\n\n" + request.extra_context
-        messages = [{"role": "system", "content": system}]
-        messages.extend({"role": "assistant" if m["sender_kind"] == "character" else "user",
-                         "content": m["content"]} for m in request.history if m["sender_kind"] in ("character", "user"))
+        messages = request_messages(request)
         if request.attachments or request.image_data:
             if (not request.vision_preflight or request.tool_mode!="off" or followup is not None or request.memories or request.extra_context
                     or len(messages)!=2 or messages[-1]["role"]!="user" or not isinstance(messages[-1]["content"],str)

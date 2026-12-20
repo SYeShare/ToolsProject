@@ -57,7 +57,9 @@ def test_external_stream_and_usage(tmp_path,monkeypatch):
         assert data["messages"][-1]=={"role":"user","content":"测试消息"}
         assert "友善" in data["messages"][0]["content"]
         assert "不是本地 Mock" in data["messages"][0]["content"]
-        assert "实时天气" in data["messages"][0]["content"] and "fake-model" in data["messages"][0]["content"]
+        # Generic chat carries the runtime policy without triggering a weather lookup.
+        assert all(word in data["messages"][0]["content"] for word in ("公开搜索由应用按本轮授权提供","不沿用历史中的能力否认","fake-model"))
+        assert "地球开关" not in data["messages"][0]["content"]
         assert "test-only-not-real" not in req.content.decode()
         return httpx.Response(200,headers={"content-type":"text/event-stream"},text=sse(
             {"choices":[{"delta":{"content":"测试回复"},"finish_reason":None}]},

@@ -270,6 +270,19 @@ class CompanionConfirm(CompanionPreview):
     approval_token: str=Field(max_length=100)
     confirm: Literal[True]
 
+class BehaviorScene(StrictModel):
+    local: str=Field(pattern=r"^\d{4}-\d\d-\d\dT\d\d:\d\d$")
+    idle: int=Field(ge=0,le=525600)
+    state: Literal["ready","empty","waiting"]
+    recent: str=Field(max_length=1000)
+    persona: str=Field(max_length=500)
+    topic: str=Field(min_length=1,max_length=1000)
+    context: str=Field(default="",max_length=1000)
+    model_id: UUID | None=None
+    raw: str | None=Field(default=None,max_length=4096)
+    approval: str | None=Field(default=None,pattern="^[a-f0-9]{64}$")
+
+
 class JobConfig(StrictModel):
     conversation_id: UUID
     title: str=Field(min_length=1,max_length=80)
@@ -1124,6 +1137,12 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     @app.get(prefix+"/scheduled-jobs")
     async def scheduled_jobs(request:Request,svc:Auth):
         return request.app.state.scheduler.list()
+
+    @app.post(prefix+"/behavior-debug")
+    async def behavior_debug(body:BehaviorScene,svc:Auth):
+        from .behavior_debug import simulate
+        result=await simulate(svc,body)
+        return JSONResponse(result,status_code=202) if body.approval else result
 
     @app.post(prefix+"/scheduled-jobs/preview")
     async def preview_job(body:JobConfig,request:Request,svc:Auth):

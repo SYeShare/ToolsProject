@@ -63,6 +63,18 @@ AUTONOMOUS=(
 )
 
 
+def autonomy_prompt(local):
+    return AUTONOMOUS+"任务当地时间 "+local.strftime("%Y-%m-%d %H:%M")
+
+
+def quiet_feedback(text):
+    if any(x in text for x in ("不想聊","别打扰","不要打扰","别问","别再发","想静静","不想说","别联系","别发了")):
+        return True
+    if any(x in text for x in ("可以聊了","继续聊吧","可以发了")):
+        return False
+    return None
+
+
 def decision(raw):
     try:
         obj=json.loads(raw)
@@ -198,10 +210,7 @@ class Scheduler:
                 continue
             text=row["content"].strip().casefold()
             if quiet is None:
-                if any(x in text for x in ("不想聊","别打扰","不要打扰","别问","别再发","想静静","不想说","别联系","别发了")):
-                    quiet=True
-                elif any(x in text for x in ("可以聊了","继续聊吧","可以发了")):
-                    quiet=False
+                quiet=quiet_feedback(text)
             for word in words-feedback.keys():
                 if any(x+word in text for x in ("不喜欢","不爱看","别发","不想看","少发")):
                     feedback[word]=-1
@@ -615,7 +624,7 @@ async def execute_proactive(svc,entry):
             instruction=INSTRUCTION
             if autonomous:
                 local=svc.scheduler_clock().astimezone(timezone(timedelta(minutes=job["offset_minutes"])))
-                instruction=AUTONOMOUS+"任务当地时间 "+local.strftime("%Y-%m-%d %H:%M")
+                instruction=autonomy_prompt(local)
             extra=instruction+("\n\n"+context if context else "")
             limit=min(AI_OUTPUT,model["max_output_tokens"],svc.settings.max_output_tokens)
             amount=sum(len(ch[k].encode("utf-8")) for k in ("name","persona","style","background","boundaries"))+len(extra.encode("utf-8"))+len(runtime_context(model).encode("utf-8"))+256+limit+sum(len(m["content"].encode("utf-8"))+16 for m in history)

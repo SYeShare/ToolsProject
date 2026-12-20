@@ -1,0 +1,10 @@
+.behavior-debug {min-width:0;overflow-wrap:anywhere}
+.behavior-debug summary {cursor:pointer;font-weight:600}
+.behavior-debug fieldset {border:0;padding:0;margin:0;min-width:0;display:grid;gap:12px}
+.behavior-debug .scene-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:12px}
+.behavior-debug label {display:grid;gap:6px;min-width:0}
+.behavior-debug :is(input,select,textarea) {width:100%;min-width:0;box-sizing:border-box}
+.behavior-debug textarea {min-height:60px;resize:vertical}
+.behavior-debug button {margin:3px 6px 3px 0}
+.behavior-debug section {margin-top:14px}
+.behavior-debug pre {white-space:pre-wrap;overflow-wrap:anywhere;background:rgba(128,128,128,.1);padding:12px;border-radius:10px;max-height:300px;overflow:auto}

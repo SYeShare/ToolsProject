@@ -45,6 +45,7 @@ class ConnectionWorker(threading.Thread):
         self._pending: deque[tuple[int, float]] = deque()  # (seq, send_ts)
         self._template_idx = 0
         self._next_send_at = 0.0
+        self._group_wait_until = 0.0
         self._recv_buffer = b""
         self._burst_left = 0
         self._sent_total = 0
@@ -206,6 +207,13 @@ class ConnectionWorker(threading.Thread):
             self._emit("ready", text=text)
             return
 
+        # 仅匹配当前轮末条的回复启动计时。主动推送、超时和上一轮遗留回复不计。
+        cfg = self.group.send
+        if (cfg.mode == "lockstep" and cfg.groupDelayMs and self._pending
+                and self._pending[0][0] == self._ctx.seq and self._template_idx
+                and self._template_idx % max(1, len(self.group.protocol.templates)) == 0):
+            self._group_wait_until = now + cfg.groupDelayMs / 1000.0
+
         if kind.value == "result":
             self.stats.results += 1
             if self._pending:
@@ -283,6 +291,7 @@ class ConnectionWorker(threading.Thread):
                 self._sent_total = 0
                 self._burst_left = 0
                 self._template_idx = 0
+                self._group_wait_until = 0.0
                 self._next_send_at = time.monotonic()
                 total = self.group.send.totalSend
                 self._emit("info", text="再次触发：本轮计数清零，重新开始发送"
@@ -362,7 +371,7 @@ class ConnectionWorker(threading.Thread):
         if cfg.mode == "lockstep":
             # 一问一答：上一条还没被回复（或没被超时清账）就不发下一条。
             # pending 在收到 result/BUSY/FQF 或超时时出队，因此这一句同时覆盖三种释放条件。
-            if self._pending:
+            if self._pending or time.monotonic() < self._group_wait_until:
                 return
             self._send_batch(1)
             return

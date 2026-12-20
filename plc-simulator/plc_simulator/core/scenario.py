@@ -41,6 +41,7 @@ class SendConfig:
     burstEveryMs: int = 2000
     totalSend: int = 0
     startDelayMs: int = 0
+    groupDelayMs: int = 0  # lockstep：末条回复到下一轮首条的最短间隔
 
 
 @dataclass
@@ -148,6 +149,7 @@ def _build_send(data: dict) -> SendConfig:
         burstEveryMs=int(s.get("burstEveryMs") or 2000),
         totalSend=max(0, int(s.get("totalSend") or 0)),
         startDelayMs=max(0, int(s.get("startDelayMs") or 0)),
+        groupDelayMs=max(0, int(s.get("groupDelayMs") or 0)),
     )
 
 

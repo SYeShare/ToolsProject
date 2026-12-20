@@ -984,6 +984,9 @@ class MainWindow(QMainWindow):
         self.sp_total.setSpecialValueText("无限")
         self.sp_delay = QSpinBox()
         self.sp_delay.setRange(0, 600_000)
+        self.sp_group_delay = QSpinBox()
+        self.sp_group_delay.setRange(0, 2_147_483_647)
+        self.sp_group_delay.setToolTip("全部模板为一组。末条收到回复后开始等待，0 表示立即继续。末条超时不额外等待。")
 
         # 行 0：模式 + 总量（manual 下 totalSend 不生效，随模式隐藏）
         self._pair_total = _pair("总量", self.sp_total)
@@ -997,6 +1000,7 @@ class MainWindow(QMainWindow):
 
         # 行 1：模式专属参数（互斥显隐）+ 模式说明
         self._pair_interval = _pair("固定间隔 ms", self.sp_interval)
+        self._pair_group_delay = _pair("组间等待 ms", self.sp_group_delay)
         self._pair_rmin = _pair("随机下限 ms", self.sp_rmin)
         self._pair_rmax = _pair("随机上限 ms", self.sp_rmax)
         self._pair_burst = _pair("突发条数", self.sp_burst)
@@ -1009,6 +1013,7 @@ class MainWindow(QMainWindow):
         mode_lay.setContentsMargins(0, 0, 0, 0)
         mode_lay.setSpacing(8)
         mode_lay.addWidget(self._pair_interval)
+        mode_lay.addWidget(self._pair_group_delay)
         mode_lay.addWidget(self._pair_rmin)
         mode_lay.addWidget(self._pair_rmax)
         mode_lay.addWidget(self._pair_burst)
@@ -1070,7 +1075,7 @@ class MainWindow(QMainWindow):
         for w in (self.cmb_format, self.cmb_tail, self.sp_port, self.sp_conns,
                   self.cmb_mode, self.sp_interval, self.sp_rmin, self.sp_rmax,
                   self.sp_burst, self.sp_burst_every, self.sp_total,
-                  self.sp_delay, self.sp_split, self.sp_split_delay,
+                  self.sp_delay, self.sp_group_delay, self.sp_split, self.sp_split_delay,
                   self.sp_coalesce, self.sp_timeout):
             w.setMaximumWidth(132)
 
@@ -1086,7 +1091,7 @@ class MainWindow(QMainWindow):
         self.ed_custom_tail.textChanged.connect(self._on_config_changed)
         self.cmb_mode.currentTextChanged.connect(self._on_mode_changed)
         self.cmb_mode.currentTextChanged.connect(self._on_config_changed)
-        for sp in (self.sp_interval, self.sp_rmin, self.sp_rmax, self.sp_burst,
+        for sp in (self.sp_group_delay, self.sp_interval, self.sp_rmin, self.sp_rmax, self.sp_burst,
                    self.sp_burst_every, self.sp_total, self.sp_delay,
                    self.sp_split, self.sp_split_delay, self.sp_coalesce,
                    self.sp_timeout):
@@ -1578,7 +1583,7 @@ class MainWindow(QMainWindow):
     def _set_config_enabled(self, enabled: bool) -> None:
         for w in (self.ed_name, self.ed_host, self.sp_port, self.sp_conns,
                   self.chk_reconnect, self.cmb_format, self.ed_templates,
-                  self.cmb_tail, self.cmb_mode,
+                  self.cmb_tail, self.cmb_mode, self.sp_group_delay,
                   self.sp_interval, self.sp_rmin, self.sp_rmax, self.sp_burst,
                   self.sp_burst_every, self.sp_total, self.sp_delay,
                   self.sp_split, self.sp_split_delay, self.sp_coalesce,
@@ -1597,20 +1602,21 @@ class MainWindow(QMainWindow):
         - fixed   → 固定间隔
         - random  → 随机下限 / 上限
         - burst   → 突发条数 / 周期
-        - lockstep→ 无节拍参数（节奏由回复驱动），显示说明
+        - lockstep→ 组间等待，组内由回复驱动
         - manual  → 无节拍参数、总量也不生效（手动发送不受 totalSend 限制），显示说明
         """
         mode = self.cmb_mode.currentData() or "fixed"
         visible = {
             "fixed": (self._pair_interval,),
+            "lockstep": (self._pair_group_delay,),
             "random": (self._pair_rmin, self._pair_rmax),
             "burst": (self._pair_burst, self._pair_burst_every),
         }.get(mode, ())
-        for pair in (self._pair_interval, self._pair_rmin, self._pair_rmax,
+        for pair in (self._pair_group_delay, self._pair_interval, self._pair_rmin, self._pair_rmax,
                      self._pair_burst, self._pair_burst_every):
             pair.setVisible(pair in visible)
         hints = {
-            "lockstep": "一问一答：上一条收到回复（或超时）后才发下一条，模板顺序即交互顺序",
+            "lockstep": "一问一答，末条收到回复后开始组间等待",
             "manual": "不自动发送：启动组后点「手动发一条」逐条触发",
         }
         text = hints.get(mode, "")
@@ -1645,6 +1651,7 @@ class MainWindow(QMainWindow):
             self.sp_burst_every.setValue(g.send.burstEveryMs)
             self.sp_total.setValue(g.send.totalSend)
             self.sp_delay.setValue(g.send.startDelayMs)
+            self.sp_group_delay.setValue(g.send.groupDelayMs)
             self.sp_split.setValue(g.framing.splitChunks)
             self.sp_split_delay.setValue(g.framing.splitDelayMs)
             self.sp_coalesce.setValue(g.framing.coalesceN)
@@ -1687,6 +1694,7 @@ class MainWindow(QMainWindow):
         g.send.burstEveryMs = self.sp_burst_every.value()
         g.send.totalSend = self.sp_total.value()
         g.send.startDelayMs = self.sp_delay.value()
+        g.send.groupDelayMs = self.sp_group_delay.value()
         g.framing.splitChunks = self.sp_split.value()
         g.framing.splitDelayMs = self.sp_split_delay.value()
         g.framing.coalesceN = self.sp_coalesce.value()

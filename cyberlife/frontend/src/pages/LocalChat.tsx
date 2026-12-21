@@ -8,7 +8,7 @@ import {active} from '../types'
 export type InfoPolicy={public_search?:boolean;mode:MemoryMode;revision:number;valid:boolean;expires_at:string|null}
 export type InfoAudit={id:string;kind:string;query:string;status:string;source:string;elapsed_ms:number|null;error_code:string|null;created_at:string}
 type Approval={attachment_ids?:string[];vision_approval?:string;approved_model_id?:string;approved_model_revision?:number;group_approval?:string;context_approval?:string;include_group_memory?:boolean;auto_context?:boolean}
-type Pending=({kind:'send';lookup_revision?:number;draftRevision:number;key:string;content:string;maxTurns:number;mention:string}|{kind:'retry';key:string;id:string}) & {approval:Approval}
+type Pending=({kind:'send';page_url?:string;lookup_revision?:number;draftRevision:number;key:string;content:string;maxTurns:number;mention:string}|{kind:'retry';key:string;id:string}) & {approval:Approval}
 export function LocalChat({onNetwork,onBudget,input,onDraft,conversation,role,roles,model,groupReady,groupExternal,runtimeBlocked,onManageMembers,onRun,onUsage,onNavLock}:{
   onNetwork:()=>void
   onBudget:()=>void
@@ -210,7 +210,7 @@ export function LocalChat({onNetwork,onBudget,input,onDraft,conversation,role,ro
     if(busyRef.current)return
     setWorking(true);setOperation(operation);setRejected(null);setError('')
     try{
-      const result=await api<Accepted>(operation.kind==='send'?root+'/messages':'/runs/'+operation.id+'/retry',{method:'POST',body:operation.kind==='send'?{client_message_id:operation.key,lookup_revision:operation.lookup_revision,content:operation.content,max_turns:operation.maxTurns,mention_ids:operation.mention?[operation.mention]:[],...operation.approval}:{client_request_id:operation.key,...operation.approval}})
+      const result=await api<Accepted>(operation.kind==='send'?root+'/messages':'/runs/'+operation.id+'/retry',{method:'POST',body:operation.kind==='send'?{client_message_id:operation.key,lookup_revision:operation.lookup_revision,page_url:operation.page_url,content:operation.content,max_turns:operation.maxTurns,mention_ids:operation.mention?[operation.mention]:[],...operation.approval}:{client_request_id:operation.key,...operation.approval}})
       setOperation(null)
       if(operation.kind==='send'){
         // 预览和查询期间仍可编辑。只清空这次实际提交的草稿版本。
@@ -286,9 +286,9 @@ export function LocalChat({onNetwork,onBudget,input,onDraft,conversation,role,ro
       void dispatch(review.operation)
     }else onNavLock(false)
   }
-  async function sendPrepared(content:string){
+  async function sendPrepared(content:string,page_url?:string){
     const a=await approval();if(!a)return
-    const op:Pending={kind:'send',draftRevision,lookup_revision:infoPolicy?.valid&&infoPolicy.public_search?infoPolicy.revision:undefined,key:crypto.randomUUID(),content,maxTurns:group?maxTurns:1,mention:group?mention:'',approval:a}
+    const op:Pending={kind:'send',draftRevision,page_url,lookup_revision:infoPolicy?.valid&&infoPolicy.public_search?infoPolicy.revision:undefined,key:crypto.randomUUID(),content,maxTurns:group?maxTurns:1,mention:group?mention:'',approval:a}
     if(a.auto_context)void dispatch(op)
     else if(group)void confirmGroup(op)
     else if(useContext&&model?.provider==='openai_compatible')void previewContext(op)
@@ -312,10 +312,10 @@ export function LocalChat({onNetwork,onBudget,input,onDraft,conversation,role,ro
     }catch(e){setError(errorText(e))}finally{setWorking(false);if(!op)onNavLock(false)}
     if(op)await dispatch(op)
   }
-  function send(){
+  function send(pageUrl?:string){
     if(busyRef.current||active(run)||!ready||runtimeBlocked)return
     if(pendingRef.current){if(pendingRef.current.kind==='send')void dispatch(pendingRef.current);return}
-    if(draft.trim()){if(attachments.length)void sendImages();else void sendPrepared(draft)}
+    if(draft.trim()){if(attachments.length)void sendImages();else void sendPrepared(draft,pageUrl)}
   }
   async function retry(){
     if(busyRef.current||active(run)||!ready||runtimeBlocked)return

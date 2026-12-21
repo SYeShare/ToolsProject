@@ -67,7 +67,7 @@ def test_proactive_revision_cancel_and_expiry(tmp_path):
         c.post("/api/v1/runtime/pause",json={"paused":False})
         assert c.patch("/api/v1/characters/"+a,json={"expected_revision":1,"changed_fields":{"persona":"changed"}}).status_code==200
         clock.move(1440);tick(c)
-        assert data(c)["history"][0]["reason"]=="approval_expired" and not data(c)["items"][0]["enabled"]
+        assert data(c)["history"][0]["reason"]=="approval_changed" and not data(c)["items"][0]["enabled"]
         assert len(provider.requests)==1
 
 def test_random_window_and_budget(tmp_path):
@@ -107,7 +107,7 @@ def test_reviewed_proactive_context_and_revocation(tmp_path):
         assert result["used_contexts"][0]["text"]==p["roles"][0]["context_text"]
         c.patch(root+"/memories/"+m["id"],json={"expected_revision":m["revision"],"content":"电影 更新兴趣","status":"approved"})
         clock.move(1440);tick(c)
-        assert data(c)["history"][0]["reason"]=="approval_expired"
+        assert data(c)["history"][0]["reason"]=="approval_changed"
         assert not data(c)["items"][0]["enabled"] and len(provider.requests)==1
 
 def test_proactive_cooldown_across_tasks(tmp_path):

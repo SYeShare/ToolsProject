@@ -384,6 +384,10 @@ GET /info/status 增加 follow_role，provider 保留无角色请求所用的系
 
 分享请求新增可选布尔 contextual，默认 false。沿用任务 options、列表 life_options 和现有消息，数据库结构不变。requested_quiet 表示用户近期希望暂停。
 
+## 2026-12-21 · 1.0.0-rc.26 记忆、时间与链接阅读
+
+普通私聊发送可选 page_url，与正文中的唯一 HTTPS 地址严格一致，需 lookup_revision，纳入幂等检查。lookup.kind 增加 page，未授权不读取。完成后 run.memory_note 表示本轮提供状态。approval_changed 区分授权材料变化。无迁移。
+
 ## 2026-12-21 · 1.0.0-rc.25 自主行为调试
 
 POST /behavior-debug 需要会话认证。local 为当地分钟，idle 为已过去分钟。返回 skipped、message、silence、invalid 或 preview。外部预览绑定场景及模型版本，五分钟内仅最近一次有效，确认后返回 202 和 run_id。无迁移。

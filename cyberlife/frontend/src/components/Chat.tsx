@@ -13,6 +13,7 @@ import {active} from '../types'
 import type {InfoPolicy,InfoAudit} from '../pages/LocalChat'
 
 const lookupErrors:Record<string,string>={
+  PAGE_DISABLED:'请在联网高级设置中选择 DeepSeek 并允许网页阅读',PAGE_RESTRICTED:'网页要求登录或验证，请粘贴正文或截图',
   INFO_NO_RESULTS:'未找到匹配的资料',INFO_CITY_NOT_FOUND:'未找到城市，请确认名称',
   INFO_LOCATION_AMBIGUOUS:'城市未唯一匹配，请明确城市名称',INFO_DNS_ERROR:'域名解析失败',
   INFO_PROXY_REQUIRED:'未找到可用代理',INFO_PROXY_ERROR:'代理连接失败',INFO_TLS_ERROR:'安全连接失败',
@@ -22,14 +23,14 @@ const lookupErrors:Record<string,string>={
   CONTEXT_LIMIT:'本轮上下文没有足够空间',ENDPOINT_BLOCKED:'服务地址不可用'
 }
 function LookupResult({item,onNetwork}:{onNetwork?:()=>void;item:NonNullable<TurnMetrics['lookup']>}){
-  const label=item.kind==='weather'?'天气':'网页搜索'
+  const label=item.kind==='page'?'网页阅读':item.kind==='weather'?'天气':'网页搜索'
   return <div className={'lookup-result '+item.status}>
     {item.status==='declined'?'角色选择直接回复，未搜索':item.status==='skipped'?'未联网':label+(item.status==='completed'?'查询成功':'查询失败')}
-    {item.source&&' · '+item.source}{item.code&&' · '+(lookupErrors[item.code]??'未获取到实时资料')}
+    {item.source&&' · '+item.source}{item.code&&' · '+(item.kind==='page'&&item.code==='SEARCH_KEY_REQUIRED'?'网页阅读需要独立的 CYBERLIFE_SEARCH_DEEPSEEK_KEY':lookupErrors[item.code]??'未获取到实时资料')}
     {onNetwork&&item.code?.startsWith('INFO_PROXY_')&&<button className="secondary" onClick={onNetwork}>检查联网设置</button>}
   </div>
 }
-type Props={previousText?:string;onNetwork?:()=>void;onBudget?:()=>void;querying?:boolean;onRevokeText?:()=>void;attachments?:Attachment[];onAttachments?:(v:Attachment[])=>void;toolPhase?:string;conversation:Conversation;roles:Character[];messages:Message[];run:Run|null;draft:string;onDraft:(text:string)=>void;onSend:()=>void;onStop:()=>void;busy:boolean;disabled?:boolean;pending?:boolean;partial:string;speaker?:Character;demo?:boolean;error?:string;onRetry?:()=>void;failedImage?:boolean;onReconnect?:()=>void;onExport?:()=>void;onOlder?:()=>void;hasOlder?:boolean;onMention?:(id:string)=>void;mention?:string;maxTurns?:number;onTurns?:(n:number)=>void;external?:boolean;onManageMembers?:()=>void;onExchange?:()=>void;memoryPolicy?:MemoryPolicy;onMemoryPolicy?:(v:MemoryMode)=>void;infoPolicy?:InfoPolicy;infoAudit?:InfoAudit[];onInfoPolicy?:(v:MemoryMode)=>void}
+type Props={previousText?:string;onNetwork?:()=>void;onBudget?:()=>void;querying?:boolean;onRevokeText?:()=>void;attachments?:Attachment[];onAttachments?:(v:Attachment[])=>void;toolPhase?:string;conversation:Conversation;roles:Character[];messages:Message[];run:Run|null;draft:string;onDraft:(text:string)=>void;onSend:(pageUrl?:string)=>void;onStop:()=>void;busy:boolean;disabled?:boolean;pending?:boolean;partial:string;speaker?:Character;demo?:boolean;error?:string;onRetry?:()=>void;failedImage?:boolean;onReconnect?:()=>void;onExport?:()=>void;onOlder?:()=>void;hasOlder?:boolean;onMention?:(id:string)=>void;mention?:string;maxTurns?:number;onTurns?:(n:number)=>void;external?:boolean;onManageMembers?:()=>void;onExchange?:()=>void;memoryPolicy?:MemoryPolicy;onMemoryPolicy?:(v:MemoryMode)=>void;infoPolicy?:InfoPolicy;infoAudit?:InfoAudit[];onInfoPolicy?:(v:MemoryMode)=>void}
 const time=(date:string)=>new Date(date).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false})
 export function Chat(p:Props){
   const viewport=useRef<HTMLDivElement>(null)
@@ -101,7 +102,19 @@ export function Chat(p:Props){
   useEffect(()=>{if(!p.hasOlder)prepend.current=null},[p.hasOlder])
   useEffect(()=>{if(p.disabled||p.busy||p.pending||running)setVoiceOpen(false)},[p.disabled,p.busy,p.pending,running])
   const canSend=!attachmentBusy&&!p.disabled&&!p.busy&&!running&&(p.pending||!!p.draft.trim())
-  function send(){if(canSend&&!voiceOpen&&!speech){setMore(false);setMentionOpen(false);p.onSend()}}
+  const links=p.draft.match(/https?:\/\/[^\s<>"'，。！？、；（）【】]+/gi)??[]
+  const url=links.length===1&&/^https:\/\/[a-z0-9.-]+\.[a-z]{2,}(:443)?(\/[^?#\\]*)?$/i.test(links[0])&&
+    (p.draft.match(/https?:\/\//gi)??[]).length===1?links[0]:''
+  const offer=!!(links.length&&p.memoryPolicy&&!group&&!p.attachments?.length&&!p.pending)
+  const [confirmed,setConfirmed]=useState('')
+  useEffect(()=>setConfirmed(''),[p.draft,p.conversation.id,p.infoPolicy?.revision,online])
+  function send(){
+    if(canSend&&!voiceOpen&&!speech){
+      setMore(false);setMentionOpen(false)
+      p.onSend(offer&&online&&url&&confirmed===url?url:undefined)
+      setConfirmed('')
+    }
+  }
   return <section className="chat" onDragOver={e=>{if(e.dataTransfer.types.includes("Files"))e.preventDefault()}} onDrop={e=>{if(e.dataTransfer.types.includes("Files"))e.preventDefault()}}>
     <div className="chat-header">
       <div className="chat-heading"><span className="group-avatar large">{group?<Users size={23}/>:<Avatar role={members[0]} size="small"/>}</span><h1>{group?'群聊':'私聊'} · {p.conversation.title}</h1><div className="member-pills">{members.map(r=><span key={r.id}><Avatar role={r} size="small"/>{r.name}</span>)}</div>
@@ -131,6 +144,7 @@ export function Chat(p:Props){
       {running&&(p.run?.status==='queued'||p.run?.completed_turns===undefined||p.run.current_turn>p.run.completed_turns)&&<div className="message ai-message"><Avatar role={p.speaker??members[0]}/><div className="message-body"><div className="message-meta"><strong>{p.speaker?.name??members[0]?.name??'角色'}</strong><span className="ai-badge">AI</span></div>{p.partial?(pace.enabled?parts(p.partial):[p.partial]).slice(0,pace.shown).map((text,i)=><div className="bubble typing" key={i}>{text}</div>):<div className="bubble typing"><><span className="typing-dots"><i/><i/><i/></span>{p.run?.status==='queued'?'等待运行…':p.toolPhase||'正在输入…'}</></div>}</div></div>}
       {p.run&&!running&&!pace.waiting&&p.run.status!=='completed'&&<div className="run-note">{p.run.status==='cancelled'?'已停止 · 未完成回复不会保存':p.run.status==='interrupted'?'运行已中断':'运行失败'}{p.run.error_code&&p.run.status!=='cancelled'?' · '+(p.run.error_code==='BUDGET_EXCEEDED'?'本轮预算不足，调整后可手动重试':p.run.error_code):''}{p.run.error_code==='BUDGET_EXCEEDED'&&p.onBudget&&<button className="secondary" disabled={p.busy||p.pending} onClick={p.onBudget}>打开预算设置</button>}{p.failedImage&&' · 请重新选择图片并确认发送'}</div>}
       {!!p.infoAudit?.length&&<details className="used-context info-audit"><summary>联网调用记录（最近 {p.infoAudit.length} 条）</summary>{p.infoAudit.map(a=><p key={a.id}>{a.kind==="weather"?"天气":"搜索"} · {a.query} · {a.source} · {a.status==="completed"?"成功":(a.error_code&&lookupErrors[a.error_code])||a.error_code||a.status} · {a.elapsed_ms===null?"—":(a.elapsed_ms/1000).toFixed(2)+"s"} · {new Date(a.created_at).toLocaleString()}</p>)}</details>}
+      {!running&&p.run?.memory_note&&<small className="muted">本轮 · {p.run.memory_note} · 原会话历史按容量保留，新私聊不自动继承</small>}
       {!running&&!!p.run?.used_contexts?.length&&<details className="used-context"><summary>查看本次使用记忆与关系</summary>{p.run.used_contexts.map(x=><section key={x.turn_index}><strong>第{x.turn_index}轮 · {x.character_name}</strong><pre className="context-preview">{[x.text,x.local_memories.join('\n')].filter(Boolean).join('\n\n')||'无额外资料'}</pre></section>)}<p className="muted">已完成轮次的实际资料快照（含虚构状态，如有）；删除原记忆不会删除历史快照。</p></details>}
     </div>
     {newBelow&&<button className="jump" onClick={()=>{follow.current=true;const el=viewport.current;if(el)el.scrollTop=el.scrollHeight;setNewBelow(false)}}><ArrowDown size={14}/>最新消息</button>}
@@ -160,6 +174,11 @@ export function Chat(p:Props){
         </select>
       </label>}
       <AutoSpeech onActive={setReading} onAttention={setAttention} key={p.conversation.id} cid={p.conversation.id} group={group} disabled={!!p.disabled} blocked={!!(p.busy||running||p.pending||voiceOpen||speech||attachmentBusy)} wake={(p.run?.id??'')+':'+(p.run?.status??'')+':'+(p.messages.at(-1)?.seq??0)} onRecord={()=>{setMore(false);setVoiceOpen(true)}}/>
+    </div>}
+    {offer&&<div className="lookup-result" style={{overflowWrap:'anywhere'}}>
+      {!url?'阅读仅支持一条不带查询参数或片段的公开 HTTPS 链接。':!online?'如需读取链接，请先开启地球开关。':
+        <label><input type="checkbox" aria-label="本次阅读公开链接" checked={confirmed===url} disabled={!canSend} onChange={e=>setConfirmed(e.target.checked?url:'')}/>
+          本次将网址交给 DeepSeek 阅读，正文节选发给当前角色模型，可能计费。只勾选公开页面，需在高级设置启用网页阅读。<br/>{url}</label>}
     </div>}
     <div className="composer">
       {!p.demo&&<button ref={toggle} className="icon-button more-toggle" aria-label="更多功能" title="更多功能" aria-expanded={more}

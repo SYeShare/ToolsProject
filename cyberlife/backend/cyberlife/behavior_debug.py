@@ -23,12 +23,12 @@ def skip_reason(scene, local):
 
 async def simulate(svc, scene):
     try:
-        local=datetime.fromisoformat(scene.local).replace(tzinfo=timezone.utc)
+        local=datetime.fromisoformat(scene.local).astimezone()
     except ValueError:
         raise Problem("INVALID_ARGUMENT","请检查模拟日期和时间") from None
     if not scene.topic.strip():
         raise Problem("INVALID_ARGUMENT","请填写交流主题")
-    reason=skip_reason(scene,local)
+    reason=skip_reason(scene,local.replace(tzinfo=timezone.utc))
     if reason:
         return {"status":"skipped","reason":reason}
     model=svc.model(str(scene.model_id)) if scene.model_id else {"provider":"mock","max_output_tokens":AI_OUTPUT}

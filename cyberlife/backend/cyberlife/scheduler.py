@@ -64,7 +64,8 @@ AUTONOMOUS=(
 
 
 def autonomy_prompt(local):
-    return AUTONOMOUS+"任务当地时间 "+local.strftime("%Y-%m-%d %H:%M")
+    from .awareness import calendar_note
+    return AUTONOMOUS+"任务当地时间 "+calendar_note(local)
 
 
 def quiet_feedback(text):
@@ -469,8 +470,10 @@ class Scheduler:
                     try:
                         if job["generation"]=="ai":
                             grant=json.loads(job["approval_json"] or "null")
-                            if not grant or grant["expires_at"]<=current or task_guard(self.svc,job)!=grant["guard"]:
+                            if not grant or not grant.get("expires_at") or grant["expires_at"]<=current:
                                 reason="approval_expired"
+                            elif task_guard(self.svc,job)!=grant["guard"]:
+                                reason="approval_changed"
                             else:
                                 plan=self.ai_plan(job)
                                 role=plan[0]["character"]
@@ -548,7 +551,7 @@ class Scheduler:
                 self.db.execute("INSERT INTO scheduled_occurrences(job_id,scheduled_at,recorded_at,character_id,conversation_id,title,status,reason,message_id) VALUES(?,?,?,?,?,?,?,?,?)",
                                 (job["id"],scheduled,current,job["character_id"],job["conversation_id"],label,"skipped" if reason else "sent",reason,mid))
                 self.advance(job,when)
-                if reason=="approval_expired":
+                if reason in ("approval_expired","approval_changed"):
                     disabled=encode({"autonomous":True,"expires_at":None}) if (json.loads(job["approval_json"] or "{}") or {}).get("autonomous") else None
                     self.db.execute("UPDATE scheduled_jobs SET enabled=0,next_due_at=NULL,approval_json=? WHERE id=?",(disabled,job["id"]))
                 if run_id:

@@ -154,6 +154,8 @@ class ChatService:
         row["completed_turns"]=self.db.one("SELECT COUNT(*) AS n FROM turns WHERE run_id=? AND status='completed'",(row["id"],))["n"]
         context=self.db.one("SELECT model_snapshot_json FROM turns WHERE run_id=? AND turn_index=1",(row["id"],))
         first_snapshot=json.loads(context["model_snapshot_json"]) if context else {}
+        if row["status"]=="completed" and "memory_note" in first_snapshot:
+            row["memory_note"]=first_snapshot["memory_note"]
         if "vision_guard" in first_snapshot:
             row["vision"]=True
         guard=first_snapshot.get("context_guard")
@@ -1076,7 +1078,7 @@ class ChatService:
         self.db.event(rid,"run.queued",status="queued")
         return rid
 
-    def submit(self,cid,client_id,content,approved_model_id=None,approved_model_revision=None,max_turns=None,mention=None,group_approval=None,context_approval=None,include_memory=False,auto_context=False,tool_mode="off",tool_confirm=False,tool_revision=None,attachment_ids=(),vision_approval=None,lookup_revision=None):
+    def submit(self,cid,client_id,content,approved_model_id=None,approved_model_revision=None,max_turns=None,mention=None,group_approval=None,context_approval=None,include_memory=False,auto_context=False,tool_mode="off",tool_confirm=False,tool_revision=None,attachment_ids=(),vision_approval=None,lookup_revision=None,page_url=None):
         conv=self.conversation(cid)
         from .vision import Vision
         vision=Vision(self)
@@ -1092,7 +1094,7 @@ class ChatService:
                 if [a["asset_id"] for a in vision.saved(previous["id"])]!=attachment_ids:
                     raise Problem("IDEMPOTENCY_CONFLICT","相同消息ID的图片不同",409)
                 previous_snap=json.loads(self.db.one("SELECT model_snapshot_json FROM turns WHERE run_id=? AND turn_index=1",(previous["run_id"],))["model_snapshot_json"])
-                if previous_snap.get("requested_tool_mode","off")!=tool_mode or previous_snap.get("lookup_revision")!=lookup_revision:
+                if previous_snap.get("requested_tool_mode","off")!=tool_mode or previous_snap.get("lookup_revision")!=lookup_revision or previous_snap.get("page_url")!=page_url:
                     raise Problem("IDEMPOTENCY_CONFLICT","相同消息ID的联网模式不同",409)
                 return self.accepted(previous["run_id"])
             self.check_capacity(cid)
@@ -1129,6 +1131,12 @@ class ChatService:
                 for snap in plan:
                     self.approve(snap,approved_model_id,approved_model_revision)
                 self.approve_context(cid,plan,["send",client_id,content,mention],content,context_approval)
+            if page_url is not None:
+                from .auto_info import validate_page
+                if lookup_revision is None or conv["kind"]!="private" or plan[0]["model"]["provider"]=="mock":
+                    raise Problem("INVALID_ARGUMENT","网页阅读仅支持已开启联网的外部模型私聊")
+                validate_page(content,page_url)
+                plan[0]["page_url"]=page_url
             if lookup_revision is not None:
                 if attachment_ids or tool_mode!="off":
                     raise Problem("INVALID_ARGUMENT","仅普通文字聊天可按需联网")
@@ -1372,6 +1380,13 @@ class ChatService:
                                 policy=AutoInfo(self,tools).policy(cid)
                                 enabled=policy.get("public_search") and policy["revision"]==snap["lookup_revision"] and tools.provider()!="off"
                             dialogue+="\n本轮只解释能力，未搜索。"+("可按需搜索公开网页，不保证能读取实时榜单，也不能据此声称已登录网站。" if enabled else "本轮未启用公开搜索，不要声称永久无法联网。")
+                        if not group:
+                            from .awareness import chat_note,memory_note
+                            status=memory_note(self.memory_policy(cid)["mode"],snap.get("context_guard"))
+                            snap["memory_note"]=status
+                            dialogue+=chat_note(self.scheduler_clock().astimezone(),status)
+                            if "https://" in trigger["content"].lower():
+                                dialogue+="\n仅凭本轮系统附加的网页资料说明读到了什么。未取得正文时说明本次未读取，可请对方贴原文，不要声称永远不能访问链接。"
                         base+=size(dialogue)+1
                     recalled=self.recall(cid,ch,model,trigger["content"],snap.get("history_from_seq",1)) if "group_guard" not in snap else []
                     policy=self.policy_row(cid)
@@ -1414,7 +1429,7 @@ class ChatService:
                         target=min(target,self.billing.remaining(now()))
                         if snap.get("lookup_revision") and index==1:
                             from .auto_info import intent
-                            if intent(trigger["content"]):
+                            if snap.get("page_url") or intent(trigger["content"]):
                                 target-=1408  # Leave room for the current lookup before trimming history.
                     while len(history)>1 and estimate()>target:
                         remove=next((i for i,m in enumerate(history) if m["seq"]!=trigger["seq"]),None)
@@ -1428,9 +1443,11 @@ class ChatService:
                         if live_role["model_profile_id"]!=model["id"]:
                             raise Problem("REVISION_CONFLICT","角色绑定已修改，请重新发送",409)
                         from .auto_info import lookup_plan
-                        lookup=lookup_plan(self,cid,trigger["content"],snap["lookup_revision"],model,estimate())
+                        lookup=lookup_plan(self,cid,trigger["content"],snap["lookup_revision"],model,estimate(),snap.get("page_url"))
                         if lookup and lookup.get("skip"):
                             snap["lookup"]={"status":"skipped","code":lookup["skip"]}
+                            if snap.get("page_url"):
+                                snap["lookup"]["kind"]="page"
                             lookup=None
                     tool_mode=snap.get("tool_mode","off")
                     if tool_mode!="off":

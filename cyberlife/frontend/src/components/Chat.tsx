@@ -15,6 +15,7 @@ import {active} from '../types'
 import type {InfoPolicy,InfoAudit} from '../pages/LocalChat'
 
 const lookupErrors:Record<string,string>={
+  PAGE_UNRELATED:'未匹配目标页面，可在「＋」使用浏览器摘录',
   PAGE_OFF:'联网已关闭，点击地球开启',PAGE_GRANT:'当前授权不含自动阅读，请重新开启地球',
   INVALID_ARGUMENT:'仅支持单条公开 HTTPS 链接，不含账号、参数或片段',PAGE_EMPTY:'阅读服务未返回正文',
   PAGE_DISABLED:'请允许网页阅读，自动跟随时请使用官方 DeepSeek 角色或切换到固定 DeepSeek',PAGE_RESTRICTED:'网页要求登录或验证，请粘贴正文或截图',
@@ -44,7 +45,7 @@ function LookupResult({item,onNetwork}:{onNetwork?:()=>void;item:NonNullable<Tur
     {item.kind==='page'?(item.status==='completed'?(item.summary?'未读到原文，仅有搜索摘要':'网页已读取'):'网页'+(item.status==='skipped'?'未读取':'读取失败')+' · '+stage+' · '+code):item.status==='declined'?'角色选择直接回复，未搜索':item.status==='skipped'?'未联网':label+(item.status==='completed'?'查询成功':'查询失败')}
     <PageAttempts items={item.attempts}/>
     {item.preview&&<> · 保留 {item.received} 字，模型收到 {item.supplied} 字
-      <button className="secondary" onClick={show}>{preview?'收起正文':'查看正文（15 分钟内）'}</button>
+      <button className="secondary" onClick={show}>{(preview?'收起':'查看')+(item.summary?'摘要':'正文')+(preview?'':'（15 分钟内）')}</button>
       {preview&&<pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',maxHeight:300,overflow:'auto'}}>{Array.from(preview).slice(0,item.supplied).join('')}{(item.received??0)>(item.supplied??0)&&'\n—— 以下未发给模型 ——\n'+Array.from(preview).slice(item.supplied).join('')}</pre>}</>}
     {item.source&&' · '+item.source}{item.code&&' · '+(item.kind==='page'&&item.code==='SEARCH_KEY_REQUIRED'?'网页阅读需要独立的 CYBERLIFE_SEARCH_DEEPSEEK_KEY':lookupErrors[item.code]??'未获取到实时资料')}
     {onNetwork&&item.code?.startsWith('INFO_PROXY_')&&<button className="secondary" onClick={onNetwork}>检查联网设置</button>}
@@ -59,6 +60,15 @@ export function Chat(p:Props){
   const [newBelow,setNewBelow]=useState(false)
   const [mentionOpen,setMentionOpen]=useState(false)
   const [more,setMore]=useState(false)
+  const excerpt=useRef<HTMLDialogElement>(null)
+  const [clip,setClip]=useState('')
+  const [clipOpen,setClipOpen]=useState(false)
+  useLayoutEffect(()=>{
+    if(clipOpen)excerpt.current?.showModal()
+  },[clipOpen])
+  useEffect(()=>{setClipOpen(false);setClip('')},[p.conversation.id])
+  const quoted=p.draft.startsWith('【浏览器摘录】')
+  const merged=(clip.trim().startsWith('【浏览器摘录】')?clip.trim():'【浏览器摘录】\n'+clip.trim()+'\n【摘录结束】')+'\n'+p.draft
   const [pickerOpen,setPickerOpen]=useState(false)
   const [reading,setReading]=useState(false)
   const [attention,setAttention]=useState('')
@@ -125,7 +135,7 @@ export function Chat(p:Props){
   const links=p.draft.match(/https?:\/\/[^\s<>"'，。！？、；（）【】]+/gi)??[]
   const url=links.length===1&&/^https:\/\/[a-z0-9.-]+\.[a-z]{2,}(:443)?(\/[^?#\\]*)?$/i.test(links[0])&&
     (p.draft.match(/https?:\/\//gi)??[]).length===1?links[0]:''
-  const offer=!!(links.length&&p.memoryPolicy&&!group&&!p.attachments?.length&&!p.pending)
+  const offer=!quoted&&!!(links.length&&p.memoryPolicy&&!group&&!p.attachments?.length&&!p.pending)
   function send(){
     if(canSend&&!voiceOpen&&!speech){
       setMore(false);setMentionOpen(false)
@@ -168,10 +178,24 @@ export function Chat(p:Props){
     {p.error&&p.previousText&&<details className="used-context"><summary>{p.pending?'查看待确认的上一条消息':'查看未发送的上一条消息'}</summary><pre className="context-preview">{p.previousText}</pre></details>}
     {p.error&&<div className="chat-error" role="alert"><span>{p.error}</span>{p.onReconnect&&<button onClick={p.onReconnect} disabled={p.busy}><RefreshCw size={14}/>重新同步</button>}</div>}
     <div className="composer-stack">
+    {!p.demo&&!group&&clipOpen&&<dialog ref={excerpt} key={p.conversation.id} aria-label="浏览器摘录" onClose={()=>{setClipOpen(false);setClip('')}}
+      style={{width:'min(510px,85vw)',maxHeight:'80vh',border:'1px solid #cec8df',borderRadius:16,color:'inherit',background:'Canvas'}}>
+      <h3>浏览器摘录</h3>
+      <p>直接粘贴网页选区，或在 Edge / Chrome 扩展管理页开启开发者模式，选择「加载解压缩的扩展」，选择 CyberLife 项目中的 browser-reader 文件夹。</p>
+      <p>在已打开的文章页点击扩展，核对并复制，再粘贴到下方。选中文字可只摘录指定内容。</p>
+      <textarea aria-label="摘录预览" value={clip} rows={9} style={{width:'100%',boxSizing:'border-box'}} onChange={ev=>setClip(ev.target.value)}/>
+      <p>合并草稿后 {merged.length} / 8000 字符。发送后会进入聊天记录并提供给当前模型，请先删除私密信息。</p>
+      <button className="secondary" onClick={()=>excerpt.current?.close()}>取消</button>
+      <button className="secondary" disabled={!clip.trim()||merged.length>8000||p.pending||p.busy||running||p.disabled}
+        onClick={()=>{p.onDraft(merged);excerpt.current?.close();editor.current?.focus()}}>加入草稿</button>
+    </dialog>}
+    {quoted&&<div className="lookup-result" data-browser-quote>浏览器摘录 · 本轮不自动搜索或抓取 · 可在末尾追加问题</div>}
     {!p.demo&&!group&&p.onAttachments&&<AttachmentPicker open={pickerOpen} setOpen={setPickerOpen} key={'attachment-'+p.conversation.id} selected={p.attachments??[]} onChange={p.onAttachments} onBusy={setAttachmentBusy} disabled={!!(p.busy||p.pending||running||p.disabled)}/>}
     {!p.demo&&<div className="more-panel" role="group" aria-label="更多功能" ref={panel} hidden={!more}>
       {!group&&p.onAttachments&&<button className="add-picture" disabled={!!(p.busy||p.pending||running||p.disabled||attachmentBusy||(p.attachments?.length??0)>=4)}
         onClick={()=>{setPickerOpen(true);setMore(false)}}><ImagePlus size={18}/>图片附件</button>}
+      {!group&&<button className="secondary" disabled={!!(p.busy||p.pending||running||p.disabled)}
+        onClick={()=>{setMore(false);setClip('');setClipOpen(true)}}>浏览器摘录</button>}
       <label className="pace-choice">回复节奏
         <select aria-label="回复节奏" value={pace.speed} onChange={e=>pace.choose(e.target.value as keyof typeof speeds)}>
           {Object.entries(speeds).map(([value,title])=><option key={value} value={value}>{title}</option>)}

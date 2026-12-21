@@ -1,6 +1,6 @@
 {
   "name": "cyberlife-frontend",
-  "version": "1.0.0-rc.27.3",
+  "version": "1.0.0-rc.27.4",
   "private": true,
   "type": "module",
   "scripts": {

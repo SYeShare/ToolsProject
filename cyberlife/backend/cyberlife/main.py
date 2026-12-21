@@ -696,6 +696,7 @@ class AutoInfoPolicy(StrictModel):
     public_search: bool = False
     public_pages: bool = False
     fallback: bool = False
+    share_title: bool = False
     mode: Literal["off","confirm","auto"]
     expected_revision: int=Field(ge=0,strict=True)
     confirm: Literal[True]
@@ -1414,7 +1415,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.patch(prefix+"/conversations/{cid}/info-policy")
     async def set_info_policy(cid:UUID,body:AutoInfoPolicy,svc:Auth):
-        return auto_info(svc).save(str(cid),body.mode,body.expected_revision,body.public_search,body.public_pages,body.fallback)
+        return auto_info(svc).save(str(cid),body.mode,body.expected_revision,body.public_search,body.public_pages,body.fallback,body.share_title)
 
     @app.get(prefix+"/info/page-preview/{key}")
     async def read_page_preview(key:str,svc:Auth):

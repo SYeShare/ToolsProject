@@ -1,5 +1,6 @@
-export type Attempt={channel:string;http?:number;size?:number;ms:number;chars?:number;code?:string}
+export type Attempt={channel:string;http?:number;size?:number;ms:number;chars?:number;code?:string;matched?:number;total?:number;query_kind?:string}
 const errors:Record<string,string>={
+  PAGE_UNRELATED:'无匹配原页面的摘要，已过滤',
   PAGE_HTTP:'站点拒绝或跳转，未跟随',PAGE_EMPTY:'空正文',PAGE_FORMAT:'格式不支持',PAGE_TOO_LARGE:'响应超过 512 KiB',
   PAGE_RESTRICTED:'登录或验证页',INFO_PROVIDER_ERROR:'服务异常或响应无效',PAGE_QUERY_LONG:'网址超过 128 字，未搜索',
   INFO_NO_RESULTS:'无可用摘要',BUDGET_EXCEEDED:'今日额度不足',INFO_NETWORK_ERROR:'通信失败',NETWORK_TIMEOUT:'请求超时',
@@ -14,6 +15,8 @@ export function PageAttempts({items}:{items?:Attempt[]}){
     {items.map(a=><div key={a.channel}>{a.channel} · {a.ms} ms
       {a.http&&' · HTTP '+a.http}{a.size!==undefined&&' · 已读 '+a.size+' B'}
       {a.chars!==undefined&&' · '+a.chars+' 字'}
+      {a.query_kind&&(a.query_kind==='title'?' · 标题、作者及回答编号':' · 原网址')}
+      {a.total!==undefined&&' · 匹配 '+a.matched+'/'+a.total}
       {a.code&&' · '+((a.channel!=='本地读取'&&a.http&&httpReason[a.http])||errors[a.code]||'未完成')+' · '+a.code}
     </div>)}
   </details>

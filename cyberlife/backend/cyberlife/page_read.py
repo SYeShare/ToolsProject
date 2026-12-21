@@ -84,7 +84,39 @@ async def local(tools,url,check,step):
             tools.finish_call(call,"completed" if ok else "failed",started,0)
 
 
-async def read(tools,url,check,attempts,fallback):
+def answer_id(url):
+    p=urlsplit(url)
+    if p.hostname in ("zhihu.com","www.zhihu.com","m.zhihu.com"):
+        m=re.fullmatch(r"/(?:question/\d+/)?answer/(\d+)/?",p.path)
+        if m:
+            return m[1]
+
+
+def same_page(url,candidate):
+    try:
+        target=urlsplit(url)
+        found=urlsplit(candidate)
+        if found.scheme!="https" or found.username is not None or found.port not in (None,443):
+            return False
+        if answer_id(url):
+            return answer_id(url)==answer_id(candidate)
+        return (target.hostname==found.hostname and (target.path or "/")== (found.path or "/")
+                and not found.query)
+    except ValueError:
+        return False
+
+
+def search_terms(url,share):
+    # Only accept the exact two-line Zhihu share layout. No trailing chat or arbitrary prefix.
+    if answer_id(url) and share.count("\n")==1:
+        title,line=share.split("\n")
+        m=re.fullmatch(r"([\w ，。！？、：·《》？?！!]{4,70}) - ([\w·]{1,18})的回答 - 知乎",title.strip())
+        if m and line.startswith(url) and not re.search(r"密码|密钥|账号|身份证|隐私|手机号码|\d{7,}",title):
+            return f"site:zhihu.com {m[1]} {m[2]} {answer_id(url)}"[:128]
+    return url
+
+
+async def read(tools,url,check,attempts,fallback,share=""):
     tools=copy(tools)
     channels=["DeepSeek"]+(["本地读取","搜索摘要"] if fallback else [])
     for index,channel in enumerate(channels):
@@ -99,9 +131,16 @@ async def read(tools,url,check,attempts,fallback):
             elif index==1:
                 page=await local(tools,url,check,step)
             else:
-                if len(url)>128:
+                query=search_terms(url,share)
+                step["query_kind"]="title" if query!=url else "url"
+                if len(query)>128:
                     raise Problem("PAGE_QUERY_LONG","网址超过搜索词上限",400)
-                items=(await tools.search(url))["items"]
+                items=(await tools.search(query))["items"]
+                matched=[i for i in items if same_page(url,i["url"]) and i["description"]]
+                step.update(total=len(items),matched=len(matched))
+                if items and not matched:
+                    raise Problem("PAGE_UNRELATED","没有与目标页面一致的可用摘要",404)
+                items=matched[:1]
                 snippets=[f'{i["title"]} {i["url"]}\n{i["description"]}' for i in items if i["description"]]
                 if not snippets:
                     raise Problem("INFO_NO_RESULTS","无摘要",404)

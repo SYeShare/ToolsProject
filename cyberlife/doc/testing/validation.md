@@ -661,3 +661,7 @@ model_tools、auto_info、info_network、search_providers、memory_policy、grou
 ## 2026-12-21 · 1.0.0-rc.27.3 网页读取诊断与补充
 
 隔离后端 page_read、awareness、auto_info、followup、model_tools、page_dns、search_providers、info_network、context 101 项通过。收紧错误处理并补充公网地址固定测试后复跑 page_read、awareness、page_dns 共 30 项通过。覆盖模拟 404、本机 HTML、搜索摘要标识、敏感内容隔离、拒绝重定向、额度和策略阻止。npm 构建及 node scripts/smoke-ui.mjs --local 通过。未使用真实密钥或正式服务，真实代理、知乎及付费响应待人工验证。
+
+## 2026-12-21 · 1.0.0-rc.27.4 浏览器摘录与搜索匹配
+
+隔离后端 page_read、awareness、auto_info、followup、model_tools、page_dns、search_providers、info_network、context 共 104 项通过。前端构建通过。首次 UI 测试因隐藏摘录框同名取消按钮误命中中止，改为按需挂载，node scripts/smoke-ui.mjs --local 完整复跑通过，包含模拟多回答 DOM 提取与浏览器引用跳过自动读取。Node 模拟扩展权限、预览和手动复制通过。未安装到用户浏览器，未访问真实登录页面或调用付费服务。

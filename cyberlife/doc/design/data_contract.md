@@ -384,6 +384,10 @@ GET /info/status 增加 follow_role，provider 保留无角色请求所用的系
 
 分享请求新增可选布尔 contextual，默认 false。沿用任务 options、列表 life_options 和现有消息，数据库结构不变。requested_quiet 表示用户近期希望暂停。
 
+## 2026-12-21 · 1.0.0-rc.27.4 浏览器摘录与搜索匹配
+
+info-policy 增加 share_title，旧策略默认关闭。搜索 attempts 返回 query_kind、matched 和 total。PAGE_UNRELATED 不注入摘要。私聊消息以【浏览器摘录】开头时跳过自动查询，引用作为普通聊天内容保存。
+
 ## 2026-12-21 · 1.0.0-rc.27.3 网页读取诊断与补充
 
 info-policy 增加 fallback。POST /info/page-test 接收 url、expected_provider、confirm、expected_revision、可选 search_model，返回 attempts 和 text/source/truncated 或 code。lookup.summary 标识仅有摘要，attempts 中 http、size、ms、chars 和 code 均按实际阶段提供，不保存远端错误正文。

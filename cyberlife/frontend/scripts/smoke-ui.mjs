@@ -544,6 +544,25 @@ try{
     const pageRead='document.querySelector("[aria-label=本次阅读公开链接]")'
     const automatic='document.querySelector("[data-auto-page]")'
     await check('!!'+automatic+'&&!'+pageRead,'automatic reading without checkbox')
+    await click('document.querySelector(".more-toggle")')
+    await click(button('浏览器摘录'))
+    await check('!!document.querySelector("dialog[open] [aria-label=摘录预览]")','browser excerpt dialog')
+    await evaluate('document.querySelector("dialog[open]").close()')
+    await input('【浏览器摘录】\\nhttps://example.com/article\\n正文')
+    await check('!!document.querySelector("[data-browser-quote]")&&!'+automatic,'browser excerpt suppresses automatic reading')
+    const extractor=await readFile(join(root,'../browser-reader/extract.js'),'utf8')
+    const extracted=await evaluate(`(()=>{
+      const fixture=document.createElement('div')
+      fixture.innerHTML='<div class="AnswerItem"><a href="https://www.zhihu.com/answer/123"></a><div class="RichContent-inner">其他回答</div></div><div class="AnswerItem"><a href="https://www.zhihu.com/answer/456"></a><div class="RichContent-inner"><nav>广告</nav><p>目标正文</p><span hidden>隐藏</span></div></div>'
+      document.body.append(fixture)
+      try{
+        const location={href:'https://www.zhihu.com/question/88/answer/456?token=private'}
+        const window={getSelection:()=>null}
+        ${extractor}
+        return extractPage()?.text
+      }finally{fixture.remove()}
+    })()`)
+    assert.ok(extracted?.includes('目标正文')&&!/其他回答|广告|隐藏|token=private/.test(extracted),'isolated browser extraction')
     await input('https://example.com/article?token=private')
     await check('!'+automatic,'query URL not offered')
     await input('https://example.com/story')

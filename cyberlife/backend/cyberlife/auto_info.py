@@ -102,18 +102,18 @@ class AutoInfo:
         if row["mode"]=="auto" and row["expires_at"] and row["expires_at"]>now():
             try:
                 guard=self.guard(cid)
-                valid=row["guard"] in (guard,"public:"+guard,"pages:"+guard,"cascade:"+guard)
+                valid=row["guard"] in (guard,"public:"+guard,"pages:"+guard,"cascade:"+guard,"share:"+guard)
             except Problem:pass
-        pages=valid and row["guard"].startswith(("pages:","cascade:"))
-        return {"fallback":valid and row["guard"].startswith("cascade:"),"public_pages":pages,"public_search":pages or (valid and row["guard"].startswith("public:")),"mode":row["mode"],"revision":row["revision"],"valid":valid,"expires_at":row["expires_at"]}
+        pages=valid and row["guard"].startswith(("pages:","cascade:","share:"))
+        return {"share_title":valid and row["guard"].startswith("share:"),"fallback":valid and row["guard"].startswith(("cascade:","share:")),"public_pages":pages,"public_search":pages or (valid and row["guard"].startswith("public:")),"mode":row["mode"],"revision":row["revision"],"valid":valid,"expires_at":row["expires_at"]}
 
-    def save(self,cid,mode,revision,public_search=False,public_pages=False,fallback=False):
+    def save(self,cid,mode,revision,public_search=False,public_pages=False,fallback=False,share_title=False):
         if cid in self.pending:
             raise Problem("RUN_BUSY","查询正在执行",409)
         with self.db.tx():
             if self.policy(cid)["revision"]!=revision:
                 raise Problem("REVISION_CONFLICT","联网授权已变化",409)
-            guard=((("cascade:" if fallback else "pages:") if public_pages and public_search else "public:" if public_search else "")+self.guard(cid)) if mode=="auto" else None
+            guard=(((("share:" if share_title else "cascade:") if fallback else "pages:") if public_pages and public_search else "public:" if public_search else "")+self.guard(cid)) if mode=="auto" else None
             expires=(datetime.now(timezone.utc)+timedelta(days=7)).isoformat() if guard else None
             self.db.execute("INSERT INTO info_policies VALUES(?,?,?,?,?) ON CONFLICT(conversation_id) DO UPDATE SET mode=excluded.mode,revision=excluded.revision,guard=excluded.guard,expires_at=excluded.expires_at",(cid,mode,revision+1,guard,expires))
         return self.policy(cid)
@@ -273,7 +273,9 @@ async def page_reply(info,adapter,request,cid,text,plan,live):
         check()
         from .page_read import read
         result["attempts"]=[]
-        page=await read(tools,url,check,result["attempts"],info.policy(cid).get("fallback",False))
+        grant=info.policy(cid)
+        page=await read(tools,url,check,result["attempts"],grant.get("fallback",False),
+                        text if grant.get("share_title") else "")
         check()
         body=page["text"].strip()
         result["summary"]=page.get("summary",False)

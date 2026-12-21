@@ -33,7 +33,7 @@ export function LocalChat({onNetwork,onBudget,input,onDraft,conversation,role,ro
   async function changeInfo(mode:MemoryMode){
     if(busyRef.current||pendingRef.current||active(run))return
     setWorking(true);onNavLock(true);setError('')
-    try{const current=await api<InfoPolicy>(root+'/info-policy');if(mode==='auto'&&!window.confirm('允许本会话的角色按需联网 7 天？'+(group?'':'私聊发送单条公开 HTTPS 链接将自动交给 DeepSeek 阅读，失败后可从本机访问站点（对方可见出口 IP），再用原网址搜索摘要。最多消耗 3 次额度，抓取和搜索可能分别计费。遇到 Fake-IP 时将域名交给 Google 公共 DNS 复核。正文节选发给角色模型。请勿发送私密链接。')+'搜索仅用当前消息的公开问题（可能含整条）或城市查询公开资料。自动跟随时，官方 DeepSeek 使用发言模型的密钥搜索，群聊取首位发言者。天气也可使用 Open-Meteo。查询可能另计费。角色、历史和记忆不会发给搜索服务。再次点击地球即可关闭。'))return;setInfoPolicy(await api<InfoPolicy>(root+'/info-policy',{method:'PATCH',body:{mode,fallback:!group&&mode==='auto',public_pages:!group&&mode==='auto',public_search:mode==='auto',expected_revision:current.revision,confirm:true}}))}catch(e){setError(errorText(e))}finally{setWorking(false);onNavLock(false)}
+    try{const current=await api<InfoPolicy>(root+'/info-policy');if(mode==='auto'&&!window.confirm('允许本会话的角色按需联网 7 天？'+(group?'':'私聊发送单条公开 HTTPS 链接将自动交给 DeepSeek 阅读，失败后可从本机访问站点（对方可见出口 IP），再用原网址搜索摘要。标准两行知乎分享会改用分享标题、作者和回答编号搜索。最多消耗 3 次额度，抓取和搜索可能分别计费。遇到 Fake-IP 时将域名交给 Google 公共 DNS 复核。正文节选发给角色模型。请勿发送私密链接。')+'搜索仅用当前消息的公开问题（可能含整条）或城市查询公开资料。自动跟随时，官方 DeepSeek 使用发言模型的密钥搜索，群聊取首位发言者。天气也可使用 Open-Meteo。查询可能另计费。角色、历史和记忆不会发给搜索服务。再次点击地球即可关闭。'))return;setInfoPolicy(await api<InfoPolicy>(root+'/info-policy',{method:'PATCH',body:{mode,share_title:!group&&mode==='auto',fallback:!group&&mode==='auto',public_pages:!group&&mode==='auto',public_search:mode==='auto',expected_revision:current.revision,confirm:true}}))}catch(e){setError(errorText(e))}finally{setWorking(false);onNavLock(false)}
   }
   const preferenceKey='cyberlife.memory.preview.'+conversation.id
   const [policy,setPolicy]=useState<MemoryPolicy>({mode:'off',revision:0,valid:false,configured:false})
@@ -288,7 +288,7 @@ export function LocalChat({onNetwork,onBudget,input,onDraft,conversation,role,ro
   }
   async function sendPrepared(content:string,page_url?:string){
     const a=await approval();if(!a)return
-    const op:Pending={kind:'send',draftRevision,page_url,lookup_revision:infoPolicy?.valid&&infoPolicy.public_search?infoPolicy.revision:undefined,key:crypto.randomUUID(),content,maxTurns:group?maxTurns:1,mention:group?mention:'',approval:a}
+    const op:Pending={kind:'send',draftRevision,page_url,lookup_revision:!content.startsWith('【浏览器摘录】')&&infoPolicy?.valid&&infoPolicy.public_search?infoPolicy.revision:undefined,key:crypto.randomUUID(),content,maxTurns:group?maxTurns:1,mention:group?mention:'',approval:a}
     if(a.auto_context)void dispatch(op)
     else if(group)void confirmGroup(op)
     else if(useContext&&model?.provider==='openai_compatible')void previewContext(op)

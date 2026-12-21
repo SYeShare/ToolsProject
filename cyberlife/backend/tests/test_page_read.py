@@ -61,3 +61,46 @@ def test_pin():
         with pytest.raises(Problem) as error:
             asyncio.run(verify("example.org",[public,ip_address(ip)],None,pin=True))
         assert error.value.code=="PAGE_NONPUBLIC"
+
+
+def test_share_match():
+    from cyberlife.page_read import same_page,search_terms
+    assert same_page(URL,"https://m.zhihu.com/answer/87654321?from=share")
+    for other in [URL+"1",URL.replace("www.zhihu.com","evil.example"),URL.split("/answer")[0]]:
+        assert not same_page(URL,other)
+    text="每天想刷手机，怎么办？ - 茅不明的回答 - 知乎\n"+URL+" 这是私人附言"
+    query=search_terms(URL,text)
+    assert "茅不明" in query and "87654321" in query and "私人附言" not in query
+    assert search_terms(URL,"隐私\n"+text)==URL
+    assert search_terms(URL,text.replace("每天","密码"))==URL
+
+
+def test_browser_and_unrelated(tmp_path,monkeypatch):
+    monkeypatch.setenv("CYBERLIFE_API_KEY_TEST","mock-model")
+    monkeypatch.setenv("CYBERLIFE_SEARCH_DEEPSEEK_KEY","mock-search")
+    calls=[]
+    def handler(req):
+        calls.append(req.url.path)
+        if req.url.path.endswith("/chat/completions"):
+            assert "无关摘要" not in req.content.decode()
+            return stream(chunk({"content":"Answer"}),chunk({},"stop"),usage(35,7))
+        if req.url.path.endswith("/tools/search"):
+            assert "茅不明" in json.loads(req.content)["query"]
+            return httpx.Response(200,json={"results":[{"title":"Title","url":URL+"1","snippet":"无关摘要"}]})
+        return httpx.Response(404)
+    with client(tmp_path,handler) as c:
+        model,cid=setup(c,True)
+        config(c)
+        path="/api/v1/conversations/"+cid
+        p=c.patch(path+"/info-policy",json=dict(mode="auto",expected_revision=0,
+            confirm=True,public_search=True,public_pages=True,fallback=True,share_title=True)).json()
+        for text in ["【浏览器摘录】\n"+URL+"\n正文\n【摘录结束】","每天想刷手机，怎么办？ - 茅不明的回答 - 知乎\n"+URL]:
+            body=payload(c,model,content=text,tool_mode="off",tool_confirm=False,lookup_revision=p["revision"])
+            result,_=run(c,cid,body)
+            assert result["status"]=="completed"
+            assert c.post(path+"/messages",json=body).json()["run_id"]==result["id"]
+            lookup=result["turn_metrics"][0]["lookup"]
+            if text.startswith("【"):
+                assert not lookup and len(calls)==1
+            else:
+                assert lookup["code"]=="PAGE_UNRELATED" and lookup["attempts"][-1]["matched"]==0

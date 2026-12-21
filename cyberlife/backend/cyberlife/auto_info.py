@@ -214,8 +214,10 @@ def lookup_plan(svc,cid,text,revision,model,base,page_url=None):
     policy=AutoInfo(svc,svc.get_info_tools()).policy(cid)
     if not policy.get("public_search") or policy["revision"]!=revision:
         return dict(skip="APPROVAL_REQUIRED",reserve=base)
-    if page_url and not svc.get_info_tools().fetch_enabled():
-        return dict(skip="PAGE_DISABLED",reserve=base)
+    if page_url:
+        tools=svc.get_info_tools()
+        if (tools.follows_role() and not tools.official(model)) or not tools.for_model(model).fetch_enabled():
+            return dict(skip="PAGE_DISABLED",reserve=base)
     if svc.get_info_tools().provider()=="off":
         return None
     left=svc.billing.remaining(now())
@@ -236,11 +238,12 @@ async def page_reply(info,adapter,request,cid,text,plan,live):
     from contextlib import aclosing
     from dataclasses import replace
     from .providers import ModelEvent
+    tools=info.tools.for_model(request.model)
 
     def check():
         live()
         policy=info.policy(cid)
-        if not policy.get("public_search") or policy["revision"]!=plan["revision"] or not info.tools.fetch_enabled():
+        if not policy.get("public_search") or policy["revision"]!=plan["revision"] or not tools.fetch_enabled():
             raise Problem("APPROVAL_REQUIRED","网页阅读授权已变化",403)
 
     url=plan["page_url"]
@@ -249,7 +252,7 @@ async def page_reply(info,adapter,request,cid,text,plan,live):
     result={"kind":"page","source":"DeepSeek"}
     try:
         check()
-        page=await info.tools.fetch(url)
+        page=await tools.fetch(url)
         check()
         body=page["text"].strip()
         if not body or re.search(r"登录后(查看|阅读|才能)|请先登录|请输入验证码|安全验证|访问受限|sign in to continue|verify you are human",body[:300],re.I):

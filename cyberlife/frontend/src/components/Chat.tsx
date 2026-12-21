@@ -13,7 +13,7 @@ import {active} from '../types'
 import type {InfoPolicy,InfoAudit} from '../pages/LocalChat'
 
 const lookupErrors:Record<string,string>={
-  PAGE_DISABLED:'请在联网高级设置中选择 DeepSeek 并允许网页阅读',PAGE_RESTRICTED:'网页要求登录或验证，请粘贴正文或截图',
+  PAGE_DISABLED:'请允许网页阅读，自动跟随时请使用官方 DeepSeek 角色或切换到固定 DeepSeek',PAGE_RESTRICTED:'网页要求登录或验证，请粘贴正文或截图',
   INFO_NO_RESULTS:'未找到匹配的资料',INFO_CITY_NOT_FOUND:'未找到城市，请确认名称',
   INFO_LOCATION_AMBIGUOUS:'城市未唯一匹配，请明确城市名称',INFO_DNS_ERROR:'域名解析失败',
   INFO_PROXY_REQUIRED:'未找到可用代理',INFO_PROXY_ERROR:'代理连接失败',INFO_TLS_ERROR:'安全连接失败',

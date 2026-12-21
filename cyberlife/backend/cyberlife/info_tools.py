@@ -448,7 +448,8 @@ class InfoTools:
         host=public_page_host(url)
         if self.svc.paused or self.svc.closing or self.svc.storage_fault:
             raise Problem("PAUSED","服务暂停或不可用",409)
-        key=self.search_key("CYBERLIFE_SEARCH_DEEPSEEK_KEY")
+        binding=self.binding()
+        key=self.model_key(binding) if binding else self.search_key("CYBERLIFE_SEARCH_DEEPSEEK_KEY")
         # Verify public DNS before transmitting a URL; isolated Mock never resolves externally.
         if self.transport is None:
             await public_addresses(host)

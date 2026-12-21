@@ -74,11 +74,18 @@ class PersonalMemory:
             self.db.execute("INSERT INTO life_events(id,conversation_id,kind,title,description,event_date,valid_from,valid_until,source_message_id,status,anchor_seq,created_at,updated_at,owner_id,revision) VALUES(?,?,?,?,?,?,?,?,?,'pending',?,?,?,?,1)",(eid,cid,*fields,source,anchor,stamp,stamp,OWNER))
         return self.event(cid,eid)
 
+    def stop_event_jobs(self,cid,eid):
+        self.db.execute("""UPDATE scheduled_jobs SET enabled=0,next_due_at=NULL,revision=revision+1,updated_at=?
+            WHERE enabled=1 AND id IN (SELECT job_id FROM companion_jobs WHERE conversation_id=? AND event_id=?)""",
+            (now(),cid,eid))
+
     def update(self,cid,eid,b):
         fields=self.fields(b)
         with self.db.tx():
             old=self.event(cid,eid)
             if old["revision"]!=b.expected_revision:raise Problem("REVISION_CONFLICT","事件版本已变化",409)
+            if old["event_date"]!=fields[3] or old["kind"]!=b.kind or b.status!="approved":
+                self.stop_event_jobs(cid,eid)
             self.db.execute("UPDATE life_events SET kind=?,title=?,description=?,event_date=?,valid_from=?,valid_until=?,status=?,revision=revision+1,updated_at=? WHERE id=?",(*fields,b.status,now(),eid))
         return self.event(cid,eid)
 
@@ -86,6 +93,7 @@ class PersonalMemory:
         with self.db.tx():
             old=self.event(cid,eid)
             if old["revision"]!=b.expected_revision:raise Problem("REVISION_CONFLICT","事件版本已变化",409)
+            self.stop_event_jobs(cid,eid)
             self.db.execute("DELETE FROM life_events WHERE id=?",(eid,))
         return {"deleted":True}
 

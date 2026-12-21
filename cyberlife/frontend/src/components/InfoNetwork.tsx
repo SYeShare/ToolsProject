@@ -21,7 +21,7 @@ export function InfoNetwork({models=[]}:{models?:ModelProfile[]}){
     if(!status||invalid)return
     const values=[searchLimit,weatherLimit,nativeLimit]
     if(values.some(v=>!/^\d+$/.test(v))||Number(searchLimit)>1000||Number(weatherLimit)>1000||Number(nativeLimit)>100){setError('请输入范围内的整数额度');return}
-    if(!window.confirm((provider==='deepseek'&&selected?'允许使用「'+selected.label+'」的密钥调用 DeepSeek 官方搜索，可能单独计费。':'')+'保存搜索供应商和额度？保存后请重新开启会话联网。'))return
+    if(!window.confirm((provider==='deepseek'&&selected?'允许使用「'+selected.label+'」的密钥调用 DeepSeek 官方搜索和已启用的网页阅读，可能单独计费。':'')+'保存搜索供应商和额度？保存后请重新开启会话联网。'))return
     void action(async()=>{const r=await api<InfoStatus>('/info/config',{method:'PATCH',body:{provider,search_model:provider==='deepseek'&&selected?{id:selected.id,revision:selected.revision}:null,daily_search_limit:Number(searchLimit),daily_weather_limit:Number(weatherLimit),daily_native_limit:Number(nativeLimit),fetch_enabled:fetch,expected_revision:status.revision,confirm:true}});applyStatus(r);setSaved(await api<Network>('/info/settings'));setNotice('搜索设置已保存，请回到会话重新开启地球开关。')})
   }
   useEffect(()=>{const c=new AbortController();void api<InfoStatus>('/info/status',{signal:c.signal}).then(applyStatus).catch(e=>{if(!c.signal.aborted)setError(errorText(e))});void api<Network>('/info/settings',{signal:c.signal}).then(r=>{setSaved(r);setMode(r.mode);setProxy(r.proxy)}).catch(e=>{if(!c.signal.aborted)setError(errorText(e))});return()=>c.abort()},[])
@@ -40,7 +40,7 @@ export function InfoNetwork({models=[]}:{models?:ModelProfile[]}){
   return <section className="detail-card info-network"><h2>联网服务设置</h2>
     <p className="network-summary">{!status?'正在读取…':status.follow_role?'自动跟随角色模型':status.provider==='off'?'已关闭搜索':'固定使用 '+status.provider_name}</p>
     {status?.follow_role&&<p className="muted">开启聊天地球后，官方 DeepSeek 模型自动使用自己的密钥搜索，可能另计费。其他模型使用 {status.provider_name}。群聊按首位发言角色选择。</p>}
-    <details className="network-advanced"><summary>高级设置</summary><p className="muted">只影响联网查询，不改变聊天模型的连接。系统代理读取系统/环境的 HTTPS 代理（不支持 PAC、SOCKS 或认证代理）；代理不可用时不会自动直连。</p>{status&&<><dl><dt>{status.follow_role?'其他模型的搜索服务':'搜索供应商'}</dt><dd>{status.provider_name}</dd><dt>公开网页阅读</dt><dd>{status.fetch_enabled?'已启用（共享搜索额度）':'关闭'}</dd><dt>搜索词上限</dt><dd>{status.search_max_chars} 字符</dd><dt>搜索及阅读次数（UTC日）</dt><dd>{status.used.search} / {status.limits.search}</dd><dt>支持供应商</dt><dd>{status.providers.map(p=>p.name).join(" / ")}</dd></dl><p className="muted">界面保存后覆盖 config.toml 初始值，0 禁用对应功能。{provider!=='auto'&&provider!=='off'&&!(provider==='deepseek'&&source)&&<>搜索密钥环境变量 {status.providers.find(p=>p.id===provider)?.key_env}</>}</p>
+    <details className="network-advanced"><summary>高级设置</summary><p className="muted">只影响联网查询，不改变聊天模型的连接。系统代理读取系统/环境的 HTTPS 代理（不支持 PAC、SOCKS 或认证代理）；代理不可用时不会自动直连。</p>{status&&<><dl><dt>{status.follow_role?'其他模型的搜索服务':'搜索供应商'}</dt><dd>{status.provider_name}</dd><dt>公开网页阅读</dt><dd>{status.follow_role&&status.fetch_preference?'已启用 · 跟随官方 DeepSeek 角色（共享搜索额度）':status.fetch_enabled?'已启用（共享搜索额度）':'关闭'}</dd><dt>搜索词上限</dt><dd>{status.search_max_chars} 字符</dd><dt>搜索及阅读次数（UTC日）</dt><dd>{status.used.search} / {status.limits.search}</dd><dt>支持供应商</dt><dd>{status.providers.map(p=>p.name).join(" / ")}</dd></dl><p className="muted">界面保存后覆盖 config.toml 初始值，0 禁用对应功能。{provider!=='auto'&&provider!=='off'&&!(provider==='deepseek'&&source)&&<>搜索密钥环境变量 {status.providers.find(p=>p.id===provider)?.key_env}</>}</p>
       <label>搜索供应商<select aria-label="搜索供应商" disabled={busy} value={provider} onChange={e=>setProvider(e.target.value)}><option value="auto">自动跟随角色模型（推荐）</option>{status.providers.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}<option value="off">关闭</option></select></label>
       {provider==='deepseek'&&<>
         <label>搜索密钥来源<select aria-label="搜索密钥来源" value={source} disabled={busy} onChange={e=>setSource(e.target.value)}>
@@ -53,7 +53,8 @@ export function InfoNetwork({models=[]}:{models?:ModelProfile[]}){
       {provider==='auto'&&<p className="muted">保存后，在目标会话发送「搜索：公开关键词」即可验证。无需单独配置官方模型的搜索密钥。</p>}
       <label>每日独立搜索及阅读额度<input aria-label="每日搜索额度" type="number" min={0} max={1000} value={searchLimit} disabled={busy} onChange={e=>setSearchLimit(e.target.value)}/></label>
       {provider!=='deepseek'&&<label>每日天气额度<input aria-label="每日天气额度" type="number" min={0} max={1000} value={weatherLimit} disabled={busy} onChange={e=>setWeatherLimit(e.target.value)}/></label>}
-      <label><input type="checkbox" checked={fetch} disabled={busy||provider!=='deepseek'} onChange={e=>setFetch(e.target.checked)}/>允许 DeepSeek 阅读公开网页（仍需独立环境变量）</label>
+      <label><input type="checkbox" aria-label="允许网页阅读" checked={fetch&&(provider==='auto'||provider==='deepseek')} disabled={busy||(provider!=='deepseek'&&provider!=='auto')} onChange={e=>setFetch(e.target.checked)}/>允许 DeepSeek 阅读公开网页</label>
+      <p className="muted">{provider==='auto'?'自动跟随时，官方 DeepSeek 角色使用自己的模型密钥阅读，不需单独配置。':provider==='deepseek'?(selected?'阅读使用上方选定的官方模型密钥。':'使用独立环境变量 CYBERLIFE_SEARCH_DEEPSEEK_KEY。'):'请选择自动跟随或 DeepSeek 后启用网页阅读。'} 保存后重新开启地球开关，粘贴链接并勾选本次阅读。阅读计入搜索额度，可能另计费。</p>
       <label>每日原生联网模型请求额度（默认关闭）<input aria-label="每日原生联网额度" type="number" min={0} max={100} value={nativeLimit} disabled={busy} onChange={e=>setNativeLimit(e.target.value)}/></label>
       <p className="muted">原生请求已用 {status.native_used} / {status.native_limit}。服务端实际搜索次数、Token 和金额不可在客户端精确预限制，金额预算开启时禁止原生模式。</p>
       <button className="primary" disabled={busy||dirty||invalid} onClick={saveConfig}>保存搜索与额度</button>

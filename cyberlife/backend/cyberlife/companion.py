@@ -5,6 +5,9 @@ from .storage import OWNER,encode
 from .service import Problem,require
 from .scheduler import stamp,next_due,quiet,parse
 
+FOLLOWUP="生活事件跟进"
+
+
 class Companion:
     def __init__(self,scheduler):
         self.scheduler=scheduler
@@ -59,6 +62,17 @@ class Companion:
     def event(self,cid,eid):
         return self.db.one("SELECT * FROM life_events WHERE conversation_id=? AND id=?",(cid,eid))
 
+    def followup_state(self,cid,e):
+        rows=self.db.all("""SELECT j.enabled,x.event_revision,
+            EXISTS(SELECT 1 FROM scheduled_occurrences o WHERE o.job_id=j.id AND o.status='sent') AS sent
+            FROM companion_jobs x JOIN scheduled_jobs j ON j.id=x.job_id
+            WHERE x.conversation_id=? AND x.event_id=? AND j.title=?""",(cid,e["id"],FOLLOWUP))
+        if any(r["sent"] for r in rows):
+            return "sent"
+        if any(r["enabled"] and r["event_revision"]==e["revision"] for r in rows):
+            return "scheduled"
+        return "available"
+
     def suggestions(self,cid):
         p=self.view(cid)
         if not p["active"]:return {"items":[]}
@@ -67,8 +81,11 @@ class Companion:
         if p["allow_event"]:
             for e in self.svc.personal_memory.events(cid)["items"]:
                 if e["kind"] not in ("plan","anniversary") or not e["event_date"] or not self.event_valid(e,self.clock()):continue
-                if today.isoformat()<=e["event_date"]<=(today+timedelta(days=7)).isoformat():
-                    rows.append({"id":e["id"],"revision":e["revision"],"title":e["title"],"event_date":e["event_date"],"content":"提醒：你记录的「"+e["title"]+"」日期为 "+e["event_date"]+"。"})
+                day=datetime.fromisoformat(e["event_date"]).date()
+                if abs((day-today).days)<=7:
+                    rows.append({"id":e["id"],"revision":e["revision"],"title":e["title"],"event_date":e["event_date"],
+                        "can_remind":day>=today,"followup":self.followup_state(cid,e),
+                        "content":"提醒：你记录的「"+e["title"]+"」日期为 "+e["event_date"]+"。"})
         return {"items":rows[:50]}
 
     def material(self,b):
@@ -80,15 +97,24 @@ class Companion:
             raise Problem("REVISION_CONFLICT","陪伴策略无效或已变化",409)
         eid=str(b.event_id) if b.event_id else None
         er=None
-        if b.kind=="event":
+        if b.kind in ("event","followup"):
             if not p["allow_event"] or not eid or b.event_revision is None:raise Problem("INVALID_ARGUMENT","请先授权事件提醒并选择事件")
             er=self.event(cid,eid)
             if not self.event_valid(er,when) or er["revision"]!=b.event_revision or er["kind"] not in ("plan","anniversary") or not er["event_date"]:
                 raise Problem("REVISION_CONFLICT","事件未批准、已失效或发生变化",409)
-            if b.local_date.isoformat()>er["event_date"]:
-                raise Problem("INVALID_ARGUMENT","提醒日期不能晚于事件日期")
-            content="还记得你提过的「"+er["title"]+"」，就在 "+er["event_date"]+"。准备得怎么样了？"
-            title="生活事件提醒"
+            if b.kind=="followup":
+                delta=(b.local_date-datetime.fromisoformat(er["event_date"]).date()).days
+                if not 0<=delta<=7:
+                    raise Problem("INVALID_ARGUMENT","跟进安排在事件当天至之后七天内")
+                if self.followup_state(cid,er)!="available":
+                    raise Problem("DUPLICATE_DRAFT","这个事件已经安排跟进或问过了",409)
+                title=FOLLOWUP
+                content="还记得你提过的「"+er["title"]+"」。后来怎么样了？想聊的话我在。"
+            else:
+                if b.local_date.isoformat()>er["event_date"]:
+                    raise Problem("INVALID_ARGUMENT","提醒日期不能晚于事件日期")
+                content="还记得你提过的「"+er["title"]+"」，就在 "+er["event_date"]+"。准备得怎么样了？"
+                title="生活事件提醒"
         else:
             if not p["allow_greeting"] or eid or b.event_revision is not None:raise Problem("INVALID_ARGUMENT","未授权轻量问候")
             title="轻量问候"
@@ -130,6 +156,19 @@ class Companion:
             e=self.event(job["conversation_id"],x["event_id"])
             if not p["allow_event"] or not self.event_valid(e,when) or e["revision"]!=x["event_revision"]:
                 return "companion_source_changed"
+            if job["title"]==FOLLOWUP:
+                cid=job["conversation_id"]
+                if self.followup_state(cid,e)=="sent":
+                    return "followup_sent"
+                if self.scheduler.recent_context(cid,when,job["offset_minutes"],None,self.scheduler.role(cid),set())[0]:
+                    return "requested_quiet"
+                last=self.db.one("""SELECT m.seq FROM scheduled_occurrences o JOIN messages m ON m.id=o.message_id
+                    WHERE o.conversation_id=? AND o.status='sent' ORDER BY m.seq DESC LIMIT 1""",(cid,))
+                if last and not self.db.one("SELECT 1 FROM messages WHERE conversation_id=? AND sender_kind='user' AND status='committed' AND seq>?",(cid,last["seq"])):
+                    return "awaiting_reply"
+                recent=self.db.one("SELECT created_at FROM messages WHERE conversation_id=? ORDER BY seq DESC LIMIT 1",(cid,))
+                if recent and when-parse(recent["created_at"])<timedelta(minutes=15):
+                    return "not_idle"
         elif not p["allow_greeting"]:return "companion_revoked"
         # Both the existing task limits and the tighter companion-only ceilings apply.
         if self.db.one("SELECT 1 FROM scheduled_occurrences o JOIN companion_jobs x ON x.job_id=o.job_id WHERE o.status='sent' AND o.recorded_at>?",(stamp(when),)):return "companion_revoked"

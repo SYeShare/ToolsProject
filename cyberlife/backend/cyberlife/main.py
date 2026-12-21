@@ -259,7 +259,7 @@ class CompanionPolicyPatch(StrictModel):
 class CompanionPreview(StrictModel):
     conversation_id: UUID
     expected_revision: int=Field(ge=1,strict=True)
-    kind: Literal["greeting","event"]
+    kind: Literal["greeting","event","followup"]
     event_id: UUID | None=None
     event_revision: int | None=Field(default=None,ge=1,strict=True)
     local_date: date

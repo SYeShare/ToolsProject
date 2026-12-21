@@ -384,6 +384,10 @@ GET /info/status 增加 follow_role，provider 保留无角色请求所用的系
 
 分享请求新增可选布尔 contextual，默认 false。沿用任务 options、列表 life_options 和现有消息，数据库结构不变。requested_quiet 表示用户近期希望暂停。
 
+## 2026-12-21 · 1.0.0-rc.27 事件跟进和网页阅读
+
+CompanionPreview.kind 支持 followup。事件建议返回 can_remind 和 followup（available、scheduled、sent）。已批准计划完成时沿用 occurred，取消时沿用 rejected。未更改数据库结构。
+
 ## 2026-12-21 · 1.0.0-rc.26 记忆、时间与链接阅读
 
 普通私聊发送可选 page_url，与正文中的唯一 HTTPS 地址严格一致，需 lookup_revision，纳入幂等检查。lookup.kind 增加 page，未授权不读取。完成后 run.memory_note 表示本轮提供状态。approval_changed 区分授权材料变化。无迁移。

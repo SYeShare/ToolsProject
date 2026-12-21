@@ -94,12 +94,16 @@ def normalize_proxy(value):
     except (ValueError,AttributeError):
         raise Problem("INVALID_ARGUMENT","代理须为无账号密码的本机或可信局域网 HTTP 地址，例如 http://127.0.0.1:7890") from None
 
-async def public_addresses(host, *, official_tool=False):
+async def resolve_addresses(host):
     try:
         records=await asyncio.wait_for(asyncio.get_running_loop().getaddrinfo(host,443,type=socket.SOCK_STREAM),8)
     except (OSError,TimeoutError):
         raise Problem("INFO_DNS_ERROR",host+"：DNS 解析失败或超时",502) from None
-    ips=list(dict.fromkeys(ipaddress.ip_address(r[4][0]) for r in records))
+    return list(dict.fromkeys(ipaddress.ip_address(r[4][0]) for r in records))
+
+
+async def public_addresses(host, *, official_tool=False):
+    ips=await resolve_addresses(host)
     # Never extend the gateway exception to links supplied by users.
     tun = official_tool and host == "api.deepseek.com"
     if not ips or any(not ip.is_global and not (tun and ip in DEEPSEEK_TUN_RANGE) for ip in ips):
@@ -441,7 +445,14 @@ class InfoTools:
             raise Problem("SEARCH_KEY_REQUIRED","请配置 "+key_env+" 环境变量并重启",400)
         return key
 
-    async def fetch(self,url):
+    async def check_page_dns(self,url):
+        from .page_dns import verify
+        host=public_page_host(url)
+        if self.svc.paused or self.svc.closing or self.svc.storage_fault:
+            raise Problem("PAUSED","服务暂停或不可用",409)
+        return await verify(host,await resolve_addresses(host),self)
+
+    async def fetch(self,url,*,recheck=None):
         self.require_provider("deepseek")
         if not self.fetch_enabled():
             raise Problem("SEARCH_DISABLED","网页阅读未启用",403)
@@ -452,7 +463,12 @@ class InfoTools:
         key=self.model_key(binding) if binding else self.search_key("CYBERLIFE_SEARCH_DEEPSEEK_KEY")
         # Verify public DNS before transmitting a URL; isolated Mock never resolves externally.
         if self.transport is None:
-            await public_addresses(host)
+            await self.check_page_dns(url)
+        if recheck:
+            recheck()
+        self.require_provider("deepseek")
+        if not self.fetch_enabled() or self.binding()!=binding:
+            raise Problem("APPROVAL_REQUIRED","阅读配置已变化",403)
         obj=await self.get("api.deepseek.com","/v1/tools/fetch",None,"search",{"Authorization":"Bearer "+key},json_body={"url":url})
         content=obj.get("content")
         if not isinstance(content,str) or not content.strip():

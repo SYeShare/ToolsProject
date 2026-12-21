@@ -1851,6 +1851,10 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     async def weather(body:WeatherQuery,svc:Auth):
         return await info(svc).weather(body.latitude,body.longitude)
 
+    @app.post(prefix+"/info/page-dns")
+    async def page_dns(body:InfoFetch,svc:Auth):
+        return {"mode":await info(svc).check_page_dns(body.url)}
+
     @app.post(prefix+"/info/fetch")
     async def fetch_page(body:InfoFetch,svc:Auth):
         info(svc).require_provider(body.expected_provider)

@@ -384,6 +384,10 @@ GET /info/status 增加 follow_role，provider 保留无角色请求所用的系
 
 分享请求新增可选布尔 contextual，默认 false。沿用任务 options、列表 life_options 和现有消息，数据库结构不变。requested_quiet 表示用户近期希望暂停。
 
+## 2026-12-21 · 1.0.0-rc.27.1 网页域名复核与记忆匹配
+
+POST /info/page-dns 复用 InfoFetch 确认字段，返回 mode 为 public 或 verified_fake_ip。PAGE_NONPUBLIC 表示含非公网地址，PAGE_DNS_UNVERIFIED 表示公网复核失败。诊断不调用搜索、阅读或模型，不新增存储。Python 包使用 1.0.0rc27.post1。
+
 ## 2026-12-21 · 1.0.0-rc.27 事件跟进和网页阅读
 
 CompanionPreview.kind 支持 followup。事件建议返回 can_remind 和 followup（available、scheduled、sent）。已批准计划完成时沿用 occurred，取消时沿用 rejected。未更改数据库结构。

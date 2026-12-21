@@ -82,10 +82,13 @@ def test_batch_budget_cancel_and_source_limit(tmp_path):
     def handler(req):
         data=json.loads(req.content);calls.append(data)
         return text_response("普通回复")
-    # Runtime capability text is part of the reserved input; allow three
-    # setup chats while still rejecting the larger batch instruction.
-    with client(tmp_path/"budget",handler,daily_token_limit=1700) as c:
+    # The ordinary prompt varies with calendar and memory context. Apply the
+    # small test budget only after all source messages have been generated.
+    with client(tmp_path/"budget",handler) as c:
         cid,a,m,sources=prepare(c)
+        assert len(calls)==3 and len(sources)==3
+        assert c.patch("/api/v1/token-budget",json=dict(enabled=True,daily_limit=1700,
+            monthly_limit=100000,expected_revision=0)).status_code==200
         b={**draft_body(),"source_ids":[s["id"] for s in sources[:2]]}
         p=draft_preview(c,cid,b)
         done=end(c,draft_start(c,cid,b,p))

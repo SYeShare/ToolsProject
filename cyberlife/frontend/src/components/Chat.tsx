@@ -20,7 +20,9 @@ const lookupErrors:Record<string,string>={
   INFO_NETWORK_ERROR:'网络连接失败',NETWORK_TIMEOUT:'查询超时',SEARCH_KEY_REQUIRED:'未配置搜索密钥',SEARCH_MODEL_INVALID:'请检查角色绑定的官方模型或高级设置中的搜索密钥来源',
   INFO_ACCESS_DENIED:'搜索服务拒绝访问，请检查密钥与权限',INFO_PROVIDER_ERROR:'服务异常或返回无效数据',BUDGET_EXCEEDED:'查询次数已用完或未启用',
   APPROVAL_REQUIRED:'授权已变化，请重新开启地球开关',TOKEN_LIMIT:'剩余 Token 不足以加入资料',
-  CONTEXT_LIMIT:'本轮上下文没有足够空间',ENDPOINT_BLOCKED:'服务地址不可用'
+  CONTEXT_LIMIT:'本轮上下文没有足够空间',ENDPOINT_BLOCKED:'联网服务地址未通过检查',
+  PAGE_NONPUBLIC:'目标域名包含非公网地址，已阻止阅读',
+  PAGE_DNS_UNVERIFIED:'检测到 Fake-IP，公网复核失败。请在联网高级设置检测网页域名'
 }
 function LookupResult({item,onNetwork}:{onNetwork?:()=>void;item:NonNullable<TurnMetrics['lookup']>}){
   const label=item.kind==='page'?'网页阅读':item.kind==='weather'?'天气':'网页搜索'
@@ -178,7 +180,7 @@ export function Chat(p:Props){
     {offer&&<div className="lookup-result" style={{overflowWrap:'anywhere'}}>
       {!url?'阅读仅支持一条不带查询参数或片段的公开 HTTPS 链接。':!online?'如需读取链接，请先开启地球开关。':
         <label><input type="checkbox" aria-label="本次阅读公开链接" checked={confirmed===url} disabled={!canSend} onChange={e=>setConfirmed(e.target.checked?url:'')}/>
-          本次将网址交给 DeepSeek 阅读，正文节选发给当前角色模型，可能计费。只勾选公开页面，需在高级设置启用网页阅读。<br/>{url}</label>}
+          本次将网址交给 DeepSeek 阅读，正文节选发给当前角色模型，可能计费。仅限公开页面，遇到 Fake-IP 会将域名交给 Google 公共 DNS 复核。<br/>{url}</label>}
     </div>}
     <div className="composer">
       {!p.demo&&<button ref={toggle} className="icon-button more-toggle" aria-label="更多功能" title="更多功能" aria-expanded={more}

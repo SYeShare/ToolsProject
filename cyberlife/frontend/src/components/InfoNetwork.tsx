@@ -27,6 +27,17 @@ export function InfoNetwork({models=[]}:{models?:ModelProfile[]}){
   useEffect(()=>{const c=new AbortController();void api<InfoStatus>('/info/status',{signal:c.signal}).then(applyStatus).catch(e=>{if(!c.signal.aborted)setError(errorText(e))});void api<Network>('/info/settings',{signal:c.signal}).then(r=>{setSaved(r);setMode(r.mode);setProxy(r.proxy)}).catch(e=>{if(!c.signal.aborted)setError(errorText(e))});return()=>c.abort()},[])
   async function action(fn:()=>Promise<void>){if(lock.current)return;lock.current=true;setBusy(true);setError('');setNotice('');try{await fn()}catch(e){setError(errorText(e))}finally{lock.current=false;setBusy(false)}}
   function save(){if(!saved||!window.confirm('保存联网查询连接方式？仅影响联网查询，不改变模型 API。代理可观察连接元数据，请仅使用信任的代理。'))return;void action(async()=>{const r=await api<Network>('/info/settings',{method:'PATCH',body:{mode,proxy:mode==='manual'?proxy:'',expected_revision:saved.revision,confirm:true}});setSaved(r);setMode(r.mode);setProxy(r.proxy);setStatus(await api<InfoStatus>('/info/status'));setNotice('联网设置已保存，立即生效。回到会话后请重新开启地球开关。')})}
+  const [domain,setDomain]=useState('www.zhihu.com')
+  const [dnsNote,setDnsNote]=useState('')
+  function diagnose(){
+    const host=domain.trim().toLowerCase()
+    if(!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(host)){setDnsNote('只填写公开域名，不含协议或路径');return}
+    setDnsNote('')
+    void action(async()=>{
+      const r=await api<{mode:string}>('/info/page-dns',{method:'POST',body:{url:'https://'+host,expected_provider:'deepseek',confirm:true}})
+      setDnsNote(host+' · '+(r.mode==='verified_fake_ip'?'检测到 Fake-IP，公网复核通过':'本机解析为公网地址')+'。尚未请求网页正文。')
+    })
+  }
   function test(){
     if(!status||!window.confirm('向 '+status.provider_name+' 发送固定公开关键词「DeepSeek API」测试搜索？可能计费。'))return
     void action(async()=>{
@@ -53,6 +64,12 @@ export function InfoNetwork({models=[]}:{models?:ModelProfile[]}){
       {provider==='auto'&&<p className="muted">保存后，在目标会话发送「搜索：公开关键词」即可验证。无需单独配置官方模型的搜索密钥。</p>}
       <label>每日独立搜索及阅读额度<input aria-label="每日搜索额度" type="number" min={0} max={1000} value={searchLimit} disabled={busy} onChange={e=>setSearchLimit(e.target.value)}/></label>
       {provider!=='deepseek'&&<label>每日天气额度<input aria-label="每日天气额度" type="number" min={0} max={1000} value={weatherLimit} disabled={busy} onChange={e=>setWeatherLimit(e.target.value)}/></label>}
+      <div className="detail-card">
+        <label>网页域名检测<input aria-label="网页域名检测" maxLength={253} value={domain} disabled={busy} onChange={e=>{setDomain(e.target.value);setDnsNote('')}}/></label>
+        <p className="muted">使用已保存的连接方式。仅遇到 Fake-IP 时向 Google 公共 DNS 发送域名，不读取网页，不消耗搜索和模型额度。</p>
+        <button type="button" className="secondary" disabled={busy||!domain.trim()} onClick={diagnose}>检测网页域名</button>
+        {dnsNote&&<p aria-live="polite">{dnsNote}</p>}
+      </div>
       <label><input type="checkbox" aria-label="允许网页阅读" checked={fetch&&(provider==='auto'||provider==='deepseek')} disabled={busy||(provider!=='deepseek'&&provider!=='auto')} onChange={e=>setFetch(e.target.checked)}/>允许 DeepSeek 阅读公开网页</label>
       <p className="muted">{provider==='auto'?'自动跟随时，官方 DeepSeek 角色使用自己的模型密钥阅读，不需单独配置。':provider==='deepseek'?(selected?'阅读使用上方选定的官方模型密钥。':'使用独立环境变量 CYBERLIFE_SEARCH_DEEPSEEK_KEY。'):'请选择自动跟随或 DeepSeek 后启用网页阅读。'} 保存后重新开启地球开关，粘贴链接并勾选本次阅读。阅读计入搜索额度，可能另计费。</p>
       <label>每日原生联网模型请求额度（默认关闭）<input aria-label="每日原生联网额度" type="number" min={0} max={100} value={nativeLimit} disabled={busy} onChange={e=>setNativeLimit(e.target.value)}/></label>

@@ -322,6 +322,7 @@ try{
     await click('document.querySelector(".network-advanced>summary")')
     await check('document.querySelector("[aria-label=搜索供应商]").value==="auto"&&!document.querySelector("[aria-label=搜索密钥来源]")','automatic needs no separate key')
     await check('!document.querySelector("[aria-label=允许网页阅读]").disabled','auto page reading editable')
+    await check('document.querySelector("[aria-label=网页域名检测]")?.value==="www.zhihu.com"&&!!'+button('检测网页域名'),'domain preflight available without a paid request')
     await check('!'+button('天气接口测试')+'&&!document.querySelector(".info-modal")','no standalone weather test')
     await check('!!document.querySelector("[aria-label=联网连接方式]")&&!'+button('保存联网设置')+'?.disabled','network settings loaded')
     await evaluate('window.confirm=()=>true')

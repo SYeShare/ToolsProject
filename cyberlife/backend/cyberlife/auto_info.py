@@ -252,7 +252,7 @@ async def page_reply(info,adapter,request,cid,text,plan,live):
     result={"kind":"page","source":"DeepSeek"}
     try:
         check()
-        page=await tools.fetch(url)
+        page=await tools.fetch(url,recheck=check)
         check()
         body=page["text"].strip()
         if not body or re.search(r"登录后(查看|阅读|才能)|请先登录|请输入验证码|安全验证|访问受限|sign in to continue|verify you are human",body[:300],re.I):

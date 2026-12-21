@@ -695,6 +695,7 @@ class ModelPatch(StrictModel):
 class AutoInfoPolicy(StrictModel):
     public_search: bool = False
     public_pages: bool = False
+    fallback: bool = False
     mode: Literal["off","confirm","auto"]
     expected_revision: int=Field(ge=0,strict=True)
     confirm: Literal[True]
@@ -751,6 +752,10 @@ class InfoFetch(StrictModel):
     url: str=Field(min_length=1,max_length=1000)
     expected_provider: Literal["deepseek"]
     confirm: Literal[True]
+
+class PageTest(InfoFetch):
+    search_model: SearchModelRef | None=None
+    expected_revision: int
 
 class WeatherQuery(StrictModel):
     latitude: float=Field(ge=-90,le=90,allow_inf_nan=False)
@@ -1409,7 +1414,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.patch(prefix+"/conversations/{cid}/info-policy")
     async def set_info_policy(cid:UUID,body:AutoInfoPolicy,svc:Auth):
-        return auto_info(svc).save(str(cid),body.mode,body.expected_revision,body.public_search,body.public_pages)
+        return auto_info(svc).save(str(cid),body.mode,body.expected_revision,body.public_search,body.public_pages,body.fallback)
 
     @app.get(prefix+"/info/page-preview/{key}")
     async def read_page_preview(key:str,svc:Auth):
@@ -1861,6 +1866,30 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     @app.post(prefix+"/info/page-dns")
     async def page_dns(body:InfoFetch,svc:Auth):
         return {"mode":await info(svc).check_page_dns(body.url)}
+
+    @app.post(prefix+"/info/page-test")
+    async def page_test(body:PageTest,svc:Auth):
+        from .page_read import read
+        from fastapi.responses import JSONResponse
+        tools=info(svc)
+        if tools.follows_role():
+            ref=body.search_model
+            if not ref:
+                raise Problem("SEARCH_MODEL_INVALID","请选择测试模型",400)
+            model=svc.model(str(ref.id))
+            if not tools.official(model) or model["revision"]!=ref.revision:
+                raise Problem("SEARCH_MODEL_INVALID","请重新选择官方模型",409)
+            tools=tools.for_model(model)
+        def check():
+            if tools.settings()["revision"]!=body.expected_revision or not tools.fetch_enabled():
+                raise Problem("APPROVAL_REQUIRED","请检查已保存的网页阅读设置",409)
+        attempts=[]
+        try:
+            page=await read(tools,body.url,check,attempts,True)
+            data={"text":page["text"],"source":page["channel"],"truncated":page["truncated"]}
+        except Problem as exc:
+            data={"code":exc.code}
+        return JSONResponse(dict(data,attempts=attempts),headers={"Cache-Control":"no-store"})
 
     @app.post(prefix+"/info/fetch")
     async def fetch_page(body:InfoFetch,svc:Auth):

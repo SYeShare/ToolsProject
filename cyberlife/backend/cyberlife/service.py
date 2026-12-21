@@ -377,7 +377,7 @@ class ChatService:
                 tuple(merged[k] for k in ("name","persona","style","background","boundaries","model_profile_id","enabled"))+(now(),cid))
             # Retain only active grants. Pending requests still bind to exact revisions.
             for conv,network in carry:
-                prefix="pages:" if network.get("public_pages") else "public:" if network.get("public_search") else ""
+                prefix="cascade:" if network.get("fallback") else "pages:" if network.get("public_pages") else "public:" if network.get("public_search") else ""
                 self.db.execute("UPDATE info_policies SET guard=? WHERE conversation_id=?",(prefix+info.guard(conv),conv))
         return self.character(cid)
 

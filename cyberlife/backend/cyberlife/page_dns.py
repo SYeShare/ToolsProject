@@ -1,4 +1,4 @@
-"""Only for provider-side page reads. Never use the result as a connection address."""
+"""Validate all records before returning a pinned public address for TLS."""
 import asyncio
 import ipaddress
 import json
@@ -50,9 +50,9 @@ async def query(client,host,kind):
     return addresses
 
 
-async def verify(host,ips,tools):
+async def verify(host,ips,tools,*,pin=False):
     if ips and all(public(ip) for ip in ips):
-        return "public"
+        return ips[0] if pin else "public"
     if not ips or not all(ip in FAKE for ip in ips):
         raise Problem("PAGE_NONPUBLIC","目标域名含非公网地址，已阻止阅读",502)
     proxy=tools.proxy_for("dns.google",tools.settings())
@@ -69,4 +69,4 @@ async def verify(host,ips,tools):
         raise Problem("PAGE_DNS_UNVERIFIED","检测到 Fake-IP，公网 DNS 复核未成功，已停止阅读",502) from None
     if not all(public(ip) for ip in addresses):
         raise Problem("PAGE_NONPUBLIC","公网复核含非公网地址，已阻止阅读",502)
-    return "verified_fake_ip"
+    return addresses[0] if pin else "verified_fake_ip"

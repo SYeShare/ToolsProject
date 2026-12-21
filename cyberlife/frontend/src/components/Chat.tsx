@@ -1,4 +1,5 @@
 import type {TurnMetrics} from '../types'
+import {PageAttempts} from './PageAttempts'
 import {api} from '../api/client'
 import {useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {Plus,ImagePlus,Volume2,Globe,Mic,LoaderCircle,AtSign,Send,Square,Users,RefreshCw,Download,ArrowDown,ChevronUp} from 'lucide-react'
@@ -40,7 +41,8 @@ function LookupResult({item,onNetwork}:{onNetwork?:()=>void;item:NonNullable<Tur
     catch{setPreview('预览已过期或服务不可用')}
   }
   return <div className={'lookup-result '+item.status}>
-    {item.kind==='page'?(item.status==='completed'?'网页已读取':'网页'+(item.status==='skipped'?'未读取':'读取失败')+' · '+stage+' · '+code):item.status==='declined'?'角色选择直接回复，未搜索':item.status==='skipped'?'未联网':label+(item.status==='completed'?'查询成功':'查询失败')}
+    {item.kind==='page'?(item.status==='completed'?(item.summary?'未读到原文，仅有搜索摘要':'网页已读取'):'网页'+(item.status==='skipped'?'未读取':'读取失败')+' · '+stage+' · '+code):item.status==='declined'?'角色选择直接回复，未搜索':item.status==='skipped'?'未联网':label+(item.status==='completed'?'查询成功':'查询失败')}
+    <PageAttempts items={item.attempts}/>
     {item.preview&&<> · 保留 {item.received} 字，模型收到 {item.supplied} 字
       <button className="secondary" onClick={show}>{preview?'收起正文':'查看正文（15 分钟内）'}</button>
       {preview&&<pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',maxHeight:300,overflow:'auto'}}>{Array.from(preview).slice(0,item.supplied).join('')}{(item.received??0)>(item.supplied??0)&&'\n—— 以下未发给模型 ——\n'+Array.from(preview).slice(item.supplied).join('')}</pre>}</>}
@@ -192,7 +194,7 @@ export function Chat(p:Props){
     </div>}
     {offer&&<div className="lookup-result" style={{overflowWrap:'anywhere'}}>
       {!url?'阅读仅支持一条不带查询参数或片段的公开 HTTPS 链接。':!online?'如需读取链接，请先开启地球开关。':
-        !p.infoPolicy?.public_pages?<button className="secondary" disabled={p.busy} onClick={()=>p.onInfoPolicy?.('auto')}>开启本会话自动阅读</button>:
+        !p.infoPolicy?.fallback?<button className="secondary" disabled={p.busy} onClick={()=>p.onInfoPolicy?.('auto')}>{p.infoPolicy?.public_pages?'当前仅 DeepSeek · 启用本地读取和搜索补充':'开启本会话自动阅读'}</button>:
         <span data-auto-page>发送时自动交给 DeepSeek 阅读，可能计费。请勿发送私密链接，点击地球可关闭。<br/>{url}</span>}
     </div>}
     <div className="composer">

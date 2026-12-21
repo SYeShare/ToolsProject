@@ -102,18 +102,18 @@ class AutoInfo:
         if row["mode"]=="auto" and row["expires_at"] and row["expires_at"]>now():
             try:
                 guard=self.guard(cid)
-                valid=row["guard"] in (guard,"public:"+guard,"pages:"+guard)
+                valid=row["guard"] in (guard,"public:"+guard,"pages:"+guard,"cascade:"+guard)
             except Problem:pass
-        pages=valid and row["guard"].startswith("pages:")
-        return {"public_pages":pages,"public_search":pages or (valid and row["guard"].startswith("public:")),"mode":row["mode"],"revision":row["revision"],"valid":valid,"expires_at":row["expires_at"]}
+        pages=valid and row["guard"].startswith(("pages:","cascade:"))
+        return {"fallback":valid and row["guard"].startswith("cascade:"),"public_pages":pages,"public_search":pages or (valid and row["guard"].startswith("public:")),"mode":row["mode"],"revision":row["revision"],"valid":valid,"expires_at":row["expires_at"]}
 
-    def save(self,cid,mode,revision,public_search=False,public_pages=False):
+    def save(self,cid,mode,revision,public_search=False,public_pages=False,fallback=False):
         if cid in self.pending:
             raise Problem("RUN_BUSY","查询正在执行",409)
         with self.db.tx():
             if self.policy(cid)["revision"]!=revision:
                 raise Problem("REVISION_CONFLICT","联网授权已变化",409)
-            guard=(("pages:" if public_pages and public_search else "public:" if public_search else "")+self.guard(cid)) if mode=="auto" else None
+            guard=((("cascade:" if fallback else "pages:") if public_pages and public_search else "public:" if public_search else "")+self.guard(cid)) if mode=="auto" else None
             expires=(datetime.now(timezone.utc)+timedelta(days=7)).isoformat() if guard else None
             self.db.execute("INSERT INTO info_policies VALUES(?,?,?,?,?) ON CONFLICT(conversation_id) DO UPDATE SET mode=excluded.mode,revision=excluded.revision,guard=excluded.guard,expires_at=excluded.expires_at",(cid,mode,revision+1,guard,expires))
         return self.policy(cid)
@@ -271,16 +271,18 @@ async def page_reply(info,adapter,request,cid,text,plan,live):
     result={"kind":"page","source":"DeepSeek"}
     try:
         check()
-        page=await tools.fetch(url,recheck=check)
+        from .page_read import read
+        result["attempts"]=[]
+        page=await read(tools,url,check,result["attempts"],info.policy(cid).get("fallback",False))
         check()
         body=page["text"].strip()
-        if not body or re.search(r"登录后(查看|阅读|才能)|请先登录|请输入验证码|安全验证|访问受限|sign in to continue|verify you are human",body[:300],re.I):
-            raise Problem("PAGE_RESTRICTED","未取得可用正文",403)
+        result["summary"]=page.get("summary",False)
         data=body.encode()
         partial=page["truncated"] or len(data)>plan["capacity"]
-        note="网页正文"+("（节选）" if partial else "")+"：\n"+data[:plan["capacity"]].decode("utf8","ignore")
+        note=("未读到原文，仅有搜索摘要，不得声称读过原文" if result["summary"] else "网页正文")+("（节选）" if partial else "")+"：\n"+data[:plan["capacity"]].decode("utf8","ignore")
         supplied=data[:plan["capacity"]].decode("utf8","ignore")
-        result.update(status="completed",source="DeepSeek · "+("节选" if partial else "正文"),
+        source=page["channel"] if result["summary"] else page["channel"]+" · "+("节选" if partial else "正文")
+        result.update(status="completed",source=source,
                       received=len(body),supplied=len(supplied),preview=page_preview(info.svc,body=body))
     except Problem as exc:
         result.update(status="failed",code=exc.code)

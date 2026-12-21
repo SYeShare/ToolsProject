@@ -355,6 +355,9 @@ class InfoTools:
                         try:
                             async with httpx.AsyncClient(transport=self.transport,proxy=proxy if self.transport is None else None,trust_env=False,follow_redirects=False,timeout=httpx.Timeout(READ_TIMEOUT,connect=CONNECT_TIMEOUT)) as client:
                                 async with client.stream("POST" if json_body is not None else "GET",url,params=params,json=json_body,headers=request_headers,extensions=extensions) as response:
+                                    trace=getattr(self,"page_trace",None)
+                                    if trace is not None:
+                                        trace.update(http=response.status_code,size=0)
                                     if response.status_code!=200:
                                         self.finish_call(call_id,"failed",attempt_started,0 if provider=="deepseek" else None)
                                         if kind=="weather" and response.status_code in (502,503,504) and attempt+1<attempts:
@@ -364,7 +367,11 @@ class InfoTools:
                                         raise Problem("INFO_PROVIDER_ERROR",label+"：HTTP "+str(response.status_code),502)
                                     data=bytearray()
                                     async for chunk in response.aiter_bytes():
+                                        if trace is not None:
+                                            trace["size"]=len(data)+len(chunk)
                                         if len(data)+len(chunk)>524288:
+                                            if trace is not None:
+                                                raise Problem("PAGE_TOO_LARGE","响应超过512 KiB",502)
                                             raise Problem("INFO_PROVIDER_ERROR",label+"：联网响应超出限制",502)
                                         data.extend(chunk)
                                     obj=json.loads(data)

@@ -28,7 +28,7 @@ class ProtocolConfig:
 
 @dataclass
 class SendConfig:
-    """发送节拍。mode: fixed / random / burst / manual / lockstep。totalSend=0 表示无限。
+    """发送节拍。mode: fixed / random / burst / manual / lockstep。lockstep 按组数限制，其他自动模式按条数限制。
 
     lockstep = 一问一答：收到上一条的回复（或超时）后才发下一条模板，消息本身串行。
     """
@@ -42,7 +42,7 @@ class SendConfig:
     totalSend: int = 0
     startDelayMs: int = 0
     groupDelayMs: int = 0  # lockstep：末条回复到下一轮首条的最短间隔
-    totalGroups: int = 0  # lockstep：0 沿用 totalSend
+    totalGroups: int = 0  # lockstep：0 表示无限循环
 
 
 @dataclass

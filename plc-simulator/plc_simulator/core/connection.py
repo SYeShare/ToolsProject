@@ -71,7 +71,7 @@ class ConnectionWorker(threading.Thread):
 
     def _send_limit(self) -> int:
         cfg = self.group.send
-        if cfg.mode == "lockstep" and cfg.totalGroups:
+        if cfg.mode == "lockstep":
             return cfg.totalGroups * max(1, len(self.group.protocol.templates))
         return cfg.totalSend
 

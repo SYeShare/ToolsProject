@@ -116,7 +116,7 @@ class SimEngine:
         """组内全部存活连接都已发满 totalSend（线程活着、只收不发）。
 
         与 is_group_running 互斥语义：done 一定 running；running 未必 done。
-        totalSend=0（无限）的组恒为 False。
+        未限制发送组数（等回复）或条数（其他自动模式）时恒为 False。
         """
         with self._lock:
             workers = self._workers.get(index, [])

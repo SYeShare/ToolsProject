@@ -984,8 +984,8 @@ class MainWindow(QMainWindow):
         self.sp_total.setSpecialValueText("无限")
         self.sp_groups = QSpinBox()
         self.sp_groups.setRange(0, 100_000_000)
-        self.sp_groups.setSpecialValueText("按条数")
-        self.sp_groups.setToolTip("每条连接循环全部模板的次数。0 按总条数发送，两项均为 0 时无限循环。")
+        self.sp_groups.setSpecialValueText("无限循环")
+        self.sp_groups.setToolTip("每条连接循环全部模板的次数。0 表示无限循环。")
         self.sp_delay = QSpinBox()
         self.sp_delay.setRange(0, 600_000)
         self.sp_group_delay = QSpinBox()
@@ -1096,7 +1096,6 @@ class MainWindow(QMainWindow):
         self.cmb_tail.currentTextChanged.connect(self._on_config_changed)
         self.ed_custom_tail.textChanged.connect(self._on_config_changed)
         self.cmb_mode.currentTextChanged.connect(self._on_mode_changed)
-        self.sp_groups.valueChanged.connect(self._on_mode_changed)
         self.cmb_mode.currentTextChanged.connect(self._on_config_changed)
         for sp in (self.sp_groups, self.sp_group_delay, self.sp_interval, self.sp_rmin, self.sp_rmax, self.sp_burst,
                    self.sp_burst_every, self.sp_total, self.sp_delay,
@@ -1630,8 +1629,7 @@ class MainWindow(QMainWindow):
         self._mode_hint.setText(text)
         self._mode_hint.setVisible(bool(text))
         self._pair_groups.setVisible(mode == "lockstep")
-        self._pair_total.setVisible(mode != "manual" and
-                                    (mode != "lockstep" or not self.sp_groups.value()))
+        self._pair_total.setVisible(mode not in ("manual", "lockstep"))
 
     def _fill_config_form(self) -> None:
         current = self._current_group()

@@ -57,10 +57,17 @@ class LockstepTests(unittest.TestCase):
         self.worker._pump_send()
         self.assertEqual(self.worker.stats.sent, 4)
 
-    def test_legacy_limit(self):
+    def test_zero_groups_ignores_legacy_limit(self):
+        self.group.send = group_from_dict({"send": {"mode": "lockstep", "totalSend": 1}}).send
+        for _ in range(6):
+            self.worker._pump_send()
+            self.worker._handle_frame(b"OK")
+            self.assertFalse(self.worker.round_done())
+        self.assertEqual(self.worker.stats.sent, 6)
+
+    def test_fixed_uses_message_limit(self):
         self.group.send.totalSend = 1
         self.worker._pump_send()
-        self.assertTrue(self.worker.round_done())
         self.group.send.totalGroups = 5
         self.group.send.mode = "fixed"
         self.assertTrue(self.worker.round_done())

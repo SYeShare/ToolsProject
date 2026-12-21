@@ -653,3 +653,7 @@ model_tools、auto_info、info_network、search_providers、memory_policy、grou
 ## 2026-12-21 · 1.0.0-rc.27.1 网页域名复核与记忆匹配
 
 本机 www.zhihu.com 解析到 Fake-IP，通过新代码独立验证得到 verified_fake_ip。仅复核公开域名，未请求真实网页阅读或付费模型。模拟全链路验证 A 和 AAAA、重验授权、远程读取顺序，拒绝内网、混合、超时、异常与重定向。隔离回归十个测试文件 82 项通过，1 条 Starlette 弃用警告。旧批量提炼预算测试因准备消息预留量变化提前失败，已将测试额度调整移到准备结束后，生产预算逻辑未改。重建样例无关链接命中 0 条，悬空湖和新发现分别命中 1 条。前端构建及 Edge 隔离冒烟通过。未改代理或重启正式服务。Q100-N39、N40 待人工体验。
+
+## 2026-12-21 · 1.0.0-rc.27.2 自动阅读与正文预览
+
+隔离测试 awareness、auto_info、followup、model_tools、page_dns、search_providers、info_network、context 共 95 项通过。补充连续发送、参数、多链接、关闭场景后复跑 awareness 9 项通过。模拟响应验证正文预览、历史不保存原文、截断、空正文与登录拦截。前端构建通过。首次 UI 冒烟因日志尚未更新中止，更新日志后重建并运行 node scripts/smoke-ui.mjs --local 通过。未调用付费服务，真实知乎回答可读性待验证。

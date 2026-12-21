@@ -1,4 +1,5 @@
 import type {TurnMetrics} from '../types'
+import {api} from '../api/client'
 import {useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {Plus,ImagePlus,Volume2,Globe,Mic,LoaderCircle,AtSign,Send,Square,Users,RefreshCw,Download,ArrowDown,ChevronUp} from 'lucide-react'
 import {Avatar,Empty} from './Shell'
@@ -13,6 +14,8 @@ import {active} from '../types'
 import type {InfoPolicy,InfoAudit} from '../pages/LocalChat'
 
 const lookupErrors:Record<string,string>={
+  PAGE_OFF:'联网已关闭，点击地球开启',PAGE_GRANT:'当前授权不含自动阅读，请重新开启地球',
+  INVALID_ARGUMENT:'仅支持单条公开 HTTPS 链接，不含账号、参数或片段',PAGE_EMPTY:'阅读服务未返回正文',
   PAGE_DISABLED:'请允许网页阅读，自动跟随时请使用官方 DeepSeek 角色或切换到固定 DeepSeek',PAGE_RESTRICTED:'网页要求登录或验证，请粘贴正文或截图',
   INFO_NO_RESULTS:'未找到匹配的资料',INFO_CITY_NOT_FOUND:'未找到城市，请确认名称',
   INFO_LOCATION_AMBIGUOUS:'城市未唯一匹配，请明确城市名称',INFO_DNS_ERROR:'域名解析失败',
@@ -25,9 +28,22 @@ const lookupErrors:Record<string,string>={
   PAGE_DNS_UNVERIFIED:'检测到 Fake-IP，公网复核失败。请在联网高级设置检测网页域名'
 }
 function LookupResult({item,onNetwork}:{onNetwork?:()=>void;item:NonNullable<TurnMetrics['lookup']>}){
+  const [preview,setPreview]=useState('')
   const label=item.kind==='page'?'网页阅读':item.kind==='weather'?'天气':'网页搜索'
+  const code=item.code??''
+  const stage=/DNS|NONPUBLIC|ENDPOINT/.test(code)?'域名检查':/RESTRICTED|PAGE_EMPTY/.test(code)?'正文检查':
+    /INVALID_ARGUMENT/.test(code)?'链接识别':/LIMIT|BUDGET/.test(code)?'额度与上下文':
+    /APPROVAL|PAGE_OFF|GRANT|KEY|DISABLED|MODEL/.test(code)?'授权与配置':'服务请求'
+  async function show(){
+    if(preview){setPreview('');return}
+    try{setPreview((await api<{text:string}>('/info/page-preview/'+item.preview)).text)}
+    catch{setPreview('预览已过期或服务不可用')}
+  }
   return <div className={'lookup-result '+item.status}>
-    {item.status==='declined'?'角色选择直接回复，未搜索':item.status==='skipped'?'未联网':label+(item.status==='completed'?'查询成功':'查询失败')}
+    {item.kind==='page'?(item.status==='completed'?'网页已读取':'网页'+(item.status==='skipped'?'未读取':'读取失败')+' · '+stage+' · '+code):item.status==='declined'?'角色选择直接回复，未搜索':item.status==='skipped'?'未联网':label+(item.status==='completed'?'查询成功':'查询失败')}
+    {item.preview&&<> · 保留 {item.received} 字，模型收到 {item.supplied} 字
+      <button className="secondary" onClick={show}>{preview?'收起正文':'查看正文（15 分钟内）'}</button>
+      {preview&&<pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',maxHeight:300,overflow:'auto'}}>{Array.from(preview).slice(0,item.supplied).join('')}{(item.received??0)>(item.supplied??0)&&'\n—— 以下未发给模型 ——\n'+Array.from(preview).slice(item.supplied).join('')}</pre>}</>}
     {item.source&&' · '+item.source}{item.code&&' · '+(item.kind==='page'&&item.code==='SEARCH_KEY_REQUIRED'?'网页阅读需要独立的 CYBERLIFE_SEARCH_DEEPSEEK_KEY':lookupErrors[item.code]??'未获取到实时资料')}
     {onNetwork&&item.code?.startsWith('INFO_PROXY_')&&<button className="secondary" onClick={onNetwork}>检查联网设置</button>}
   </div>
@@ -108,13 +124,10 @@ export function Chat(p:Props){
   const url=links.length===1&&/^https:\/\/[a-z0-9.-]+\.[a-z]{2,}(:443)?(\/[^?#\\]*)?$/i.test(links[0])&&
     (p.draft.match(/https?:\/\//gi)??[]).length===1?links[0]:''
   const offer=!!(links.length&&p.memoryPolicy&&!group&&!p.attachments?.length&&!p.pending)
-  const [confirmed,setConfirmed]=useState('')
-  useEffect(()=>setConfirmed(''),[p.draft,p.conversation.id,p.infoPolicy?.revision,online])
   function send(){
     if(canSend&&!voiceOpen&&!speech){
       setMore(false);setMentionOpen(false)
-      p.onSend(offer&&online&&url&&confirmed===url?url:undefined)
-      setConfirmed('')
+      p.onSend()
     }
   }
   return <section className="chat" onDragOver={e=>{if(e.dataTransfer.types.includes("Files"))e.preventDefault()}} onDrop={e=>{if(e.dataTransfer.types.includes("Files"))e.preventDefault()}}>
@@ -179,8 +192,8 @@ export function Chat(p:Props){
     </div>}
     {offer&&<div className="lookup-result" style={{overflowWrap:'anywhere'}}>
       {!url?'阅读仅支持一条不带查询参数或片段的公开 HTTPS 链接。':!online?'如需读取链接，请先开启地球开关。':
-        <label><input type="checkbox" aria-label="本次阅读公开链接" checked={confirmed===url} disabled={!canSend} onChange={e=>setConfirmed(e.target.checked?url:'')}/>
-          本次将网址交给 DeepSeek 阅读，正文节选发给当前角色模型，可能计费。仅限公开页面，遇到 Fake-IP 会将域名交给 Google 公共 DNS 复核。<br/>{url}</label>}
+        !p.infoPolicy?.public_pages?<button className="secondary" disabled={p.busy} onClick={()=>p.onInfoPolicy?.('auto')}>开启本会话自动阅读</button>:
+        <span data-auto-page>发送时自动交给 DeepSeek 阅读，可能计费。请勿发送私密链接，点击地球可关闭。<br/>{url}</span>}
     </div>}
     <div className="composer">
       {!p.demo&&<button ref={toggle} className="icon-button more-toggle" aria-label="更多功能" title="更多功能" aria-expanded={more}

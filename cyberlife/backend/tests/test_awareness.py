@@ -51,9 +51,9 @@ def test_chat_link(tmp_path,monkeypatch,mode):
         model,cid=setup(c,True)
         assert config(c,fetch_enabled=mode!="off").status_code==200
         path="/api/v1/conversations/"+cid
-        policy=c.patch(path+"/info-policy",json={"mode":"auto","expected_revision":0,"confirm":True,"public_search":True}).json()
+        policy=c.patch(path+"/info-policy",json={"mode":"auto","expected_revision":0,"confirm":True,"public_search":True,"public_pages":mode!="unchecked"}).json()
         body=payload(c,model,content=TEXT,tool_mode="off",tool_confirm=False,lookup_revision=policy["revision"]+int(mode=="stale"))
-        if mode!="unchecked":
+        if mode=="full":
             body["page_url"]=URL
         result,_=run(c,cid,body)
         assert result["status"]=="completed",result
@@ -62,10 +62,34 @@ def test_chat_link(tmp_path,monkeypatch,mode):
         assert ("SOURCE_SENTINEL" in str(calls[-1]))==(mode in ("full","partial"))
         lookup=result["turn_metrics"][0]["lookup"]
         if mode=="unchecked":
-            assert lookup is None
+            assert lookup["code"]=="PAGE_GRANT"
         else:
             assert lookup["kind"]=="page"
             assert lookup["status"]==("skipped" if mode in ("off","stale") else "failed" if mode in ("empty","blocked") else "completed")
-        assert "SOURCE_SENTINEL" not in c.get(path+"/messages").text
+        if mode in ("full","partial"):
+            preview=c.get("/api/v1/info/page-preview/"+lookup["preview"])
+            assert preview.json()["text"].startswith("SOURCE_SENTINEL")
+            assert preview.headers["cache-control"]=="no-store"
+            assert lookup["received"]>=lookup["supplied"]>0
+        if mode=="empty":
+            assert lookup["code"]=="PAGE_EMPTY"
+        if mode=="blocked":
+            assert lookup["code"]=="PAGE_RESTRICTED"
+        messages=c.get(path+"/messages").text
+        assert "SOURCE_SENTINEL" not in messages
+        if lookup.get("preview"):
+            assert lookup["preview"] in messages
         assert c.post(path+"/messages",json=body).json()["run_id"]==result["id"]
         assert len(calls)==(1 if mode in ("unchecked","stale","off") else 2)
+        if mode=="full":
+            for text,revision,code in [
+                ("继续读 "+URL,policy["revision"],None),
+                (URL+"?token=private",policy["revision"],"INVALID_ARGUMENT"),
+                (URL+" "+URL,policy["revision"],"INVALID_ARGUMENT"),
+                (URL,None,"PAGE_OFF"),
+            ]:
+                before=len(calls)
+                again,_=run(c,cid,payload(c,model,content=text,tool_mode="off",tool_confirm=False,lookup_revision=revision))
+                info=again["turn_metrics"][0]["lookup"]
+                assert info.get("code")==code and info["kind"]=="page"
+                assert len(calls)-before==(1 if code else 2)

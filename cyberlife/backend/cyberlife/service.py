@@ -377,7 +377,7 @@ class ChatService:
                 tuple(merged[k] for k in ("name","persona","style","background","boundaries","model_profile_id","enabled"))+(now(),cid))
             # Retain only active grants. Pending requests still bind to exact revisions.
             for conv,network in carry:
-                prefix="public:" if network.get("public_search") else ""
+                prefix="pages:" if network.get("public_pages") else "public:" if network.get("public_search") else ""
                 self.db.execute("UPDATE info_policies SET guard=? WHERE conversation_id=?",(prefix+info.guard(conv),conv))
         return self.character(cid)
 
@@ -1141,6 +1141,19 @@ class ChatService:
                 if attachment_ids or tool_mode!="off":
                     raise Problem("INVALID_ARGUMENT","仅普通文字聊天可按需联网")
                 plan[0]["lookup_revision"]=lookup_revision
+            if (page_url is None and conv["kind"]=="private" and not attachment_ids and tool_mode=="off"
+                    and plan[0]["model"]["provider"]!="mock" and any(x in content.lower() for x in ("https://","http://"))):
+                from .auto_info import AutoInfo,validate_page
+                try:
+                    link=validate_page(content)
+                    if lookup_revision is None:
+                        raise Problem("PAGE_OFF","联网未开启",403)
+                    grant=AutoInfo(self,self.get_info_tools()).policy(cid)
+                    if not grant.get("public_pages") or grant["revision"]!=lookup_revision:
+                        raise Problem("PAGE_GRANT","请更新阅读授权",403)
+                    plan[0]["auto_page"]=link
+                except Problem as exc:
+                    plan[0]["lookup"]={"kind":"page","status":"skipped","code":exc.code}
             mid=uid()
             self.db.execute("INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?,?,?)",(mid,cid,self.next_seq(cid),"user",None,"我",content,"committed",client_id,None,now()))
             for position,aid in enumerate(attachment_ids):
@@ -1429,7 +1442,7 @@ class ChatService:
                         target=min(target,self.billing.remaining(now()))
                         if snap.get("lookup_revision") and index==1:
                             from .auto_info import intent
-                            if snap.get("page_url") or intent(trigger["content"]):
+                            if snap.get("page_url") or snap.get("auto_page") or intent(trigger["content"]):
                                 target-=1408  # Leave room for the current lookup before trimming history.
                     while len(history)>1 and estimate()>target:
                         remove=next((i for i,m in enumerate(history) if m["seq"]!=trigger["seq"]),None)
@@ -1443,10 +1456,11 @@ class ChatService:
                         if live_role["model_profile_id"]!=model["id"]:
                             raise Problem("REVISION_CONFLICT","角色绑定已修改，请重新发送",409)
                         from .auto_info import lookup_plan
-                        lookup=lookup_plan(self,cid,trigger["content"],snap["lookup_revision"],model,estimate(),snap.get("page_url"))
+                        page=snap.get("page_url") or snap.get("auto_page")
+                        lookup=None if snap.get("lookup",{}).get("kind")=="page" else lookup_plan(self,cid,trigger["content"],snap["lookup_revision"],model,estimate(),page)
                         if lookup and lookup.get("skip"):
                             snap["lookup"]={"status":"skipped","code":lookup["skip"]}
-                            if snap.get("page_url"):
+                            if page:
                                 snap["lookup"]["kind"]="page"
                             lookup=None
                     tool_mode=snap.get("tool_mode","off")

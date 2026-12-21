@@ -472,7 +472,7 @@ class InfoTools:
         obj=await self.get("api.deepseek.com","/v1/tools/fetch",None,"search",{"Authorization":"Bearer "+key},json_body={"url":url})
         content=obj.get("content")
         if not isinstance(content,str) or not content.strip():
-            raise Problem("INFO_PROVIDER_ERROR","DeepSeek 网页阅读未返回正文",502)
+            raise Problem("PAGE_EMPTY","DeepSeek 网页阅读未返回正文",502)
         # Plain text preview; do not render remote HTML or automatically execute links.
         text=content[:4000]
         return {"title":clean(obj.get("title"),180),"text":text,"url":url,"source":SEARCH_PROVIDERS["deepseek"][2],"retrieved_at":now(),"truncated":len(content)>4000}

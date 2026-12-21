@@ -542,13 +542,12 @@ try{
     await check('document.querySelector(".info-button")?.ariaPressed==="true"&&!document.querySelector(".info-modal")','globe enables lookup without opening weather')
     await input('示例标题 - 知乎\nhttps://www.zhihu.com/question/12345678/answer/87654321 能看到吗？')
     const pageRead='document.querySelector("[aria-label=本次阅读公开链接]")'
-    await check('!!'+pageRead+'&&!'+pageRead+'.checked','page reading defaults off')
-    await click(pageRead)
-    await check(pageRead+'.checked','page reading approved for one message')
+    const automatic='document.querySelector("[data-auto-page]")'
+    await check('!!'+automatic+'&&!'+pageRead,'automatic reading without checkbox')
     await input('https://example.com/article?token=private')
-    await check('!'+pageRead,'query URL not offered')
+    await check('!'+automatic,'query URL not offered')
     await input('https://example.com/story')
-    await check('!!'+pageRead+'&&!'+pageRead+'.checked','editing resets page approval')
+    await check('!!'+automatic,'editing retains page approval')
     await click('document.querySelector(".info-button")')
     await check('document.querySelector(".info-button")?.ariaPressed==="false"','globe disables lookup')
     await evaluate('window.confirm=()=>false')

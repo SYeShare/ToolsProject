@@ -5,7 +5,7 @@ import type {Attachment} from '../components/ImageAttachments'
 import {api,ApiError,errorText,streamRun,connect} from '../api/client'
 import type {Accepted,Character,Conversation,ConversationDetail,Message,Page,Run,ModelProfile,GroupPreview,ContextPreview,MemoryMode,MemoryPolicy} from '../types'
 import {active} from '../types'
-export type InfoPolicy={public_search?:boolean;mode:MemoryMode;revision:number;valid:boolean;expires_at:string|null}
+export type InfoPolicy={public_pages?:boolean;public_search?:boolean;mode:MemoryMode;revision:number;valid:boolean;expires_at:string|null}
 export type InfoAudit={id:string;kind:string;query:string;status:string;source:string;elapsed_ms:number|null;error_code:string|null;created_at:string}
 type Approval={attachment_ids?:string[];vision_approval?:string;approved_model_id?:string;approved_model_revision?:number;group_approval?:string;context_approval?:string;include_group_memory?:boolean;auto_context?:boolean}
 type Pending=({kind:'send';page_url?:string;lookup_revision?:number;draftRevision:number;key:string;content:string;maxTurns:number;mention:string}|{kind:'retry';key:string;id:string}) & {approval:Approval}
@@ -33,7 +33,7 @@ export function LocalChat({onNetwork,onBudget,input,onDraft,conversation,role,ro
   async function changeInfo(mode:MemoryMode){
     if(busyRef.current||pendingRef.current||active(run))return
     setWorking(true);onNavLock(true);setError('')
-    try{const current=await api<InfoPolicy>(root+'/info-policy');if(mode==='auto'&&!window.confirm('允许本会话的角色按需联网 7 天？仅用当前消息的公开问题（可能含整条）或城市查询公开资料。自动跟随时，官方 DeepSeek 使用发言模型的密钥搜索，群聊取首位发言者。天气也可使用 Open-Meteo。查询可能另计费。角色、历史和记忆不会发给搜索服务。再次点击地球即可关闭。'))return;setInfoPolicy(await api<InfoPolicy>(root+'/info-policy',{method:'PATCH',body:{mode,public_search:mode==='auto',expected_revision:current.revision,confirm:true}}))}catch(e){setError(errorText(e))}finally{setWorking(false);onNavLock(false)}
+    try{const current=await api<InfoPolicy>(root+'/info-policy');if(mode==='auto'&&!window.confirm('允许本会话的角色按需联网 7 天？'+(group?'':'私聊发送单条公开 HTTPS 链接将自动交给 DeepSeek 阅读，可能计费。遇到 Fake-IP 时将域名交给 Google 公共 DNS 复核。正文节选发给角色模型。请勿发送私密链接。')+'搜索仅用当前消息的公开问题（可能含整条）或城市查询公开资料。自动跟随时，官方 DeepSeek 使用发言模型的密钥搜索，群聊取首位发言者。天气也可使用 Open-Meteo。查询可能另计费。角色、历史和记忆不会发给搜索服务。再次点击地球即可关闭。'))return;setInfoPolicy(await api<InfoPolicy>(root+'/info-policy',{method:'PATCH',body:{mode,public_pages:!group&&mode==='auto',public_search:mode==='auto',expected_revision:current.revision,confirm:true}}))}catch(e){setError(errorText(e))}finally{setWorking(false);onNavLock(false)}
   }
   const preferenceKey='cyberlife.memory.preview.'+conversation.id
   const [policy,setPolicy]=useState<MemoryPolicy>({mode:'off',revision:0,valid:false,configured:false})

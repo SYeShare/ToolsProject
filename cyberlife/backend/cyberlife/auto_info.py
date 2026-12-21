@@ -102,17 +102,18 @@ class AutoInfo:
         if row["mode"]=="auto" and row["expires_at"] and row["expires_at"]>now():
             try:
                 guard=self.guard(cid)
-                valid=row["guard"] in (guard,"public:"+guard)
+                valid=row["guard"] in (guard,"public:"+guard,"pages:"+guard)
             except Problem:pass
-        return {"public_search":valid and row["guard"].startswith("public:"),"mode":row["mode"],"revision":row["revision"],"valid":valid,"expires_at":row["expires_at"]}
+        pages=valid and row["guard"].startswith("pages:")
+        return {"public_pages":pages,"public_search":pages or (valid and row["guard"].startswith("public:")),"mode":row["mode"],"revision":row["revision"],"valid":valid,"expires_at":row["expires_at"]}
 
-    def save(self,cid,mode,revision,public_search=False):
+    def save(self,cid,mode,revision,public_search=False,public_pages=False):
         if cid in self.pending:
             raise Problem("RUN_BUSY","查询正在执行",409)
         with self.db.tx():
             if self.policy(cid)["revision"]!=revision:
                 raise Problem("REVISION_CONFLICT","联网授权已变化",409)
-            guard=(("public:" if public_search else "")+self.guard(cid)) if mode=="auto" else None
+            guard=(("pages:" if public_pages and public_search else "public:" if public_search else "")+self.guard(cid)) if mode=="auto" else None
             expires=(datetime.now(timezone.utc)+timedelta(days=7)).isoformat() if guard else None
             self.db.execute("INSERT INTO info_policies VALUES(?,?,?,?,?) ON CONFLICT(conversation_id) DO UPDATE SET mode=excluded.mode,revision=excluded.revision,guard=excluded.guard,expires_at=excluded.expires_at",(cid,mode,revision+1,guard,expires))
         return self.policy(cid)
@@ -197,12 +198,30 @@ class AutoInfo:
         return self.db.all("SELECT * FROM info_audit WHERE conversation_id=? ORDER BY created_at DESC,id DESC LIMIT 100",(cid,))
 
 
-def validate_page(text,url):
+def page_preview(svc,key=None,body=None):
+    import secrets,time
+    clock=time.monotonic()
+    cache=getattr(svc,"page_previews",{})
+    svc.page_previews={k:v for k,v in cache.items() if v[0]>clock}
+    cache=svc.page_previews
+    if body is None:
+        if key not in cache:
+            raise Problem("PREVIEW_EXPIRED","正文预览已过期",404)
+        return {"text":cache[key][1]}
+    if len(cache)>=20:
+        del cache[next(iter(cache))]
+    key=secrets.token_hex(16)
+    cache[key]=(clock+900,body)
+    return key
+
+
+def validate_page(text,url=None):
     from .info_tools import public_page_host
     links=re.findall(r"""https?://[^\s<>"'，。！？、；（）【】]+""",text,re.I)
-    if links!=[url] or len(re.findall("https?://",text,re.I))!=1:
+    if len(links)!=1 or (url is not None and links!=[url]) or len(re.findall("https?://",text,re.I))!=1:
         raise Problem("INVALID_ARGUMENT","只能读取本条消息明确确认的单个公开网址")
-    public_page_host(url)
+    public_page_host(links[0])
+    return links[0]
 
 
 def lookup_plan(svc,cid,text,revision,model,base,page_url=None):
@@ -219,7 +238,7 @@ def lookup_plan(svc,cid,text,revision,model,base,page_url=None):
         if (tools.follows_role() and not tools.official(model)) or not tools.for_model(model).fetch_enabled():
             return dict(skip="PAGE_DISABLED",reserve=base)
     if svc.get_info_tools().provider()=="off":
-        return None
+        return dict(skip="PAGE_DISABLED",reserve=base) if page_url else None
     left=svc.billing.remaining(now())
     room=model["context_tokens"]-base
     # Explicit requests need just one generation. For ambiguous questions let
@@ -228,7 +247,7 @@ def lookup_plan(svc,cid,text,revision,model,base,page_url=None):
     choice=bool(plan.get("natural") and native_capable(model) and not explicit
                 and left>=2*base+4608 and room>=3584)
     overhead=2*base+2560 if choice else base+384
-    capacity=min(2400,left-overhead,room-(1536 if choice else 384))
+    capacity=min(12000 if page_url else 2400,left-overhead,room-(1536 if choice else 384))
     if capacity<256:
         return dict(skip="TOKEN_LIMIT" if left-overhead<256 else "CONTEXT_LIMIT",reserve=base)
     return dict(revision=revision,choice=choice,capacity=capacity,reserve=overhead+capacity,page_url=page_url)
@@ -260,7 +279,9 @@ async def page_reply(info,adapter,request,cid,text,plan,live):
         data=body.encode()
         partial=page["truncated"] or len(data)>plan["capacity"]
         note="网页正文"+("（节选）" if partial else "")+"：\n"+data[:plan["capacity"]].decode("utf8","ignore")
-        result.update(status="completed",source="DeepSeek · "+("节选" if partial else "正文"))
+        supplied=data[:plan["capacity"]].decode("utf8","ignore")
+        result.update(status="completed",source="DeepSeek · "+("节选" if partial else "正文"),
+                      received=len(body),supplied=len(supplied),preview=page_preview(info.svc,body=body))
     except Problem as exc:
         result.update(status="failed",code=exc.code)
         note="本轮未读到可用正文。说明未能读取，建议粘贴原文或截图，不根据标题推断正文。"

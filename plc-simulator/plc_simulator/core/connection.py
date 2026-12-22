@@ -36,7 +36,9 @@ class ConnectionWorker(threading.Thread):
         self.group = group
         self.conn_label = f"{group.name}#{conn_index}"
         self._q = event_queue
-        self._stop = threading.Event()
+        self._stop_event = threading.Event()
+        self.draining = threading.Event()
+        self._group_ends: set[int] = set()
         self._manual = threading.Event()
         self._restart = threading.Event()  # 再次触发：清零本轮计数续发，连接不断
         self.stats = ConnStats()
@@ -54,8 +56,14 @@ class ConnectionWorker(threading.Thread):
     # ---------------- 对外接口（其他线程调用） ----------------
 
     def stop(self) -> None:
-        self._stop.set()
+        self._stop_event.set()
         self._manual.set()  # 唤醒等待
+
+    def stop_after_group(self) -> None:
+        force = self.draining.is_set()
+        self.draining.set()
+        if force or self.group.send.mode != "lockstep" or not self.stats.connected:
+            self.stop()
 
     def manual_send(self) -> None:
         """请求发送一条（manual 模式下由本线程执行）。"""
@@ -112,6 +120,8 @@ class ConnectionWorker(threading.Thread):
             self._sock = None
         if self.stats.connected:
             self.stats.connected = False
+            if self.draining.is_set():
+                self.stop()
             self._emit("disconn", text=reason)
 
     # ---------------- 发送侧 ----------------
@@ -163,6 +173,9 @@ class ConnectionWorker(threading.Thread):
             self.stats.sent += 1
             self.stats.sent_bytes += sent_bytes // len(seqs)
             self._pending.append((seq, now))
+            if (self.group.send.mode == "lockstep"
+                    and self._template_idx % max(1, len(self.group.protocol.templates)) == 0):
+                self._group_ends.add(seq)
             self._emit("send", seq=seq, size=len(blob) // len(seqs),
                        text=blob.decode("utf-8", errors="replace")[:120])
 
@@ -215,10 +228,11 @@ class ConnectionWorker(threading.Thread):
 
         # 仅匹配当前轮末条的回复启动计时。主动推送、超时和上一轮遗留回复不计。
         cfg = self.group.send
-        if (cfg.mode == "lockstep" and cfg.groupDelayMs and self._pending
-                and self._pending[0][0] == self._ctx.seq and self._template_idx
-                and self._template_idx % max(1, len(self.group.protocol.templates)) == 0):
-            self._group_wait_until = now + cfg.groupDelayMs / 1000.0
+        if self._pending and self._pending[0][0] in self._group_ends:
+            self._group_ends.remove(self._pending[0][0])
+            self.stats.completed_groups += 1
+            if cfg.groupDelayMs:
+                self._group_wait_until = now + cfg.groupDelayMs / 1000.0
 
         if kind.value == "result":
             self.stats.results += 1
@@ -251,7 +265,7 @@ class ConnectionWorker(threading.Thread):
     def _sleep_interruptible(self, seconds: float) -> bool:
         """分段 sleep，收到停止请求立即返回 True。"""
         deadline = time.monotonic() + seconds
-        while not self._stop.is_set():
+        while not self._stop_event.is_set():
             remain = deadline - time.monotonic()
             if remain <= 0:
                 return False
@@ -290,13 +304,14 @@ class ConnectionWorker(threading.Thread):
                 self._finish()
                 return
 
-        while not self._stop.is_set():
+        while not self._stop_event.is_set():
             # 0. 再次触发：清零本轮计数，从第一条模板重新开始（连接不动）
-            if self._restart.is_set():
+            if self._restart.is_set() and not self.draining.is_set():
                 self._restart.clear()
                 self._sent_total = 0
                 self._burst_left = 0
                 self._template_idx = 0
+                self._group_ends.clear()
                 self._group_wait_until = 0.0
                 self._next_send_at = time.monotonic()
                 total = self._send_limit()
@@ -356,14 +371,25 @@ class ConnectionWorker(threading.Thread):
                 break
             self._pending.popleft()
             self.stats.timeouts += 1
+            self._group_ends.discard(seq)
             self._emit("timeout", seq=seq,
                        text=f"等待回复超时 {self.group.response.timeoutMs}ms")
 
     def _pump_send(self) -> None:
         cfg = self.group.send
 
-        # 任意模式均允许手动插发一条
-        if self._manual.is_set():
+        if self._stop_event.is_set():
+            return
+        if self.draining.is_set():
+            if self._pending:
+                return
+            size = max(1, len(self.group.protocol.templates))
+            if self._template_idx % size == 0 or self.round_done():
+                self.stop()
+                return
+
+        # 收尾期间不再接受手动插发
+        if self._manual.is_set() and not self.draining.is_set():
             self._manual.clear()
             self._send_batch(1)
             return

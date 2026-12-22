@@ -1110,10 +1110,10 @@ class MainWindow(QMainWindow):
         card = _Card("实时统计", fill=True, hint="500 ms 刷新 · 右键清空统计")
         card.grid.setColumnStretch(0, 1)
 
-        self.stats_table = QTableWidget(0, 13)
+        self.stats_table = QTableWidget(0, 14)
         self.stats_table.setHorizontalHeaderLabels([
             "组", "连接", "状态", "已发", "结果", "BUSY", "FQF", "超时",
-            "丢帧率", "avg(ms)", "P95", "P99", "max"])
+            "丢帧率", "avg(ms)", "P95", "P99", "max", "已完成组数"])
         self.stats_table.verticalHeader().setVisible(False)
         self.stats_table.setAlternatingRowColors(True)
         self.stats_table.setShowGrid(False)
@@ -1124,6 +1124,9 @@ class MainWindow(QMainWindow):
         header.setSectionResizeMode(QHeaderView.Interactive)
         header.setSectionResizeMode(1, QHeaderView.Fixed)
         header.setSectionResizeMode(2, QHeaderView.Stretch)
+        header.moveSection(13, 4)
+        self.stats_table.setColumnWidth(13, 98)
+        self.stats_table.horizontalHeaderItem(13).setToolTip("等回复模式：每组末条收到匹配回复计一次，含 BUSY/FQF，超时不计")
         for i in range(self.stats_table.columnCount()):
             hi = self.stats_table.horizontalHeaderItem(i)
             if hi is None:
@@ -1142,6 +1145,9 @@ class MainWindow(QMainWindow):
         self.lbl_stats_note.setWordWrap(True)
         self.lbl_stats_note.setVisible(False)
         card.grid.addWidget(self.lbl_stats_note, 1, 0)
+        self.chk_finish_group = QCheckBox("等回复模式：本组完成后停止")
+        self.chk_finish_group.setToolTip("停止组或停止全部时等末条回复或超时。再次点击停止可立即中断。")
+        card.grid.addWidget(self.chk_finish_group, 2, 0)
         # 默认并排：直接用窄列预设（隐藏「组」列，连接列已含组名前缀）
         self._apply_stats_column_layout(compact=True)
         return card
@@ -1773,6 +1779,10 @@ class MainWindow(QMainWindow):
             + (f"（{skipped} 个未启用组已跳过）" if skipped else ""))
 
     def _stop_all(self) -> None:
+        if self.chk_finish_group.isChecked():
+            self.engine.request_group_stop()
+            self._status_info("正在停止，等回复连接将完成当前组。再次停止可立即中断")
+            return
         self.engine.stop_all()
         self._run_epoch = 0.0
         self._refresh_group_list()
@@ -1820,6 +1830,10 @@ class MainWindow(QMainWindow):
         if current is None:
             return
         index, g = current
+        if self.chk_finish_group.isChecked():
+            self.engine.request_group_stop(index)
+            self._status_info(f"组 [{g.name}] 正在停止，再次停止可立即中断")
+            return
         self.engine.stop_group(index)
         if self.engine.running_workers() == 0:
             self._run_epoch = 0.0
@@ -2095,6 +2109,9 @@ class MainWindow(QMainWindow):
         return f"{sec // 60:02d}:{sec % 60:02d}"
 
     def _refresh_stats(self) -> None:
+        if self.engine.collect_stopped() and not self.engine.running_workers():
+            self._run_epoch = 0.0
+            self._status_info("已停止全部")
         stats_rows = self._stats_rows()
         rows: list[tuple[str, dict]] = [(label, s) for _g, label, s in stats_rows]
 
@@ -2106,6 +2123,8 @@ class MainWindow(QMainWindow):
             stopped = bool(s.get("stopped"))
             if stopped:
                 connected, state_color = "■ 已停止", "#8A95A3"
+            elif s.get("stopping"):
+                connected, state_color = "收尾中", "#854F0B"
             elif done:
                 connected, state_color = "◆ 已完成", "#185FA5"
             elif s["connected"]:
@@ -2119,6 +2138,7 @@ class MainWindow(QMainWindow):
                 f"{s['drop_rate']:.2f}%",
                 f"{s['lat_avg']:.1f}", f"{s['lat_p95']:.1f}",
                 f"{s['lat_p99']:.1f}", f"{s['lat_max']:.1f}",
+                str(s["completed_groups"]),
             ]
             for i, v in enumerate(values):
                 item = QTableWidgetItem(v)
@@ -2154,7 +2174,8 @@ class MainWindow(QMainWindow):
                        str(sum(s["busy_dropped"] for _, s in rows)),
                        str(sum(s["fqf_dropped"] for _, s in rows)),
                        str(sum(s["timeouts"] for _, s in rows)),
-                       f"{total_rate:.2f}%", "", "", "", ""]
+                       f"{total_rate:.2f}%", "", "", "", "",
+                       str(sum(s["completed_groups"] for _, s in rows))]
             r = len(rows)
             for i, v in enumerate(summary):
                 item = QTableWidgetItem(v)

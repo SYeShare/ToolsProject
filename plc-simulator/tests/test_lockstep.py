@@ -64,6 +64,7 @@ class LockstepTests(unittest.TestCase):
             self.worker._handle_frame(b"OK")
             self.assertFalse(self.worker.round_done())
         self.assertEqual(self.worker.stats.sent, 6)
+        self.assertEqual(self.worker.stats.completed_groups, 3)
 
     def test_fixed_uses_message_limit(self):
         self.group.send.totalSend = 1
@@ -71,6 +72,34 @@ class LockstepTests(unittest.TestCase):
         self.group.send.totalGroups = 5
         self.group.send.mode = "fixed"
         self.assertTrue(self.worker.round_done())
+
+    def test_finish_current_group(self):
+        w = self.worker
+        w.stats.connected = True
+        w._pump_send()
+        w.stop_after_group()
+        w._handle_frame(b"OK")
+        w._pump_send()
+        self.assertEqual(w.stats.sent, 2)
+        self.assertEqual(w.stats.completed_groups, 0)
+        w._pump_send()
+        self.assertFalse(w._stop_event.is_set())
+        w._handle_frame(b"OK")
+        w._handle_frame(b"OK")
+        w._pump_send()
+        self.assertTrue(w._stop_event.is_set())
+        self.assertEqual(w.stats.snapshot()["completed_groups"], 1)
+        self.assertEqual(w.stats.sent, 2)
+
+    def test_force_stop(self):
+        w = self.worker
+        w.stats.connected = True
+        w._pump_send()
+        w.stop_after_group()
+        w.stop_after_group()
+        w._pump_send()
+        self.assertTrue(w._stop_event.is_set())
+        self.assertEqual(w.stats.sent, 1)
 
     def test_zero_delay(self):
         self.group.protocol.templates = ["A"]
@@ -88,5 +117,6 @@ class LockstepTests(unittest.TestCase):
         self.worker._pump_send()
         clock.return_value = 11
         self.worker._check_timeouts()
+        self.assertEqual(self.worker.stats.completed_groups, 0)
         self.worker._pump_send()
         self.assertEqual(self.worker.stats.sent, 2)

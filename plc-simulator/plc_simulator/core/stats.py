@@ -53,6 +53,7 @@ class ConnStats:
     def __init__(self, lat_window: int = LAT_WINDOW) -> None:
         self._lock = threading.Lock()
         self.sent = 0
+        self.completed_groups = 0
         self.busy_dropped = 0
         self.fqf_dropped = 0
         self.results = 0
@@ -94,6 +95,7 @@ class ConnStats:
         drop_rate = (dropped / self.sent * 100.0) if self.sent else 0.0
         return {
             "sent": self.sent,
+            "completed_groups": self.completed_groups,
             "busy_dropped": self.busy_dropped,
             "fqf_dropped": self.fqf_dropped,
             "results": self.results,
@@ -148,6 +150,7 @@ def export_stats_csv(rows: list[tuple[str, str, dict]], path: str | Path) -> int
             "fqf_dropped", "timeouts", "dropped", "drop_rate_pct",
             "lat_avg_ms", "lat_p50_ms", "lat_p95_ms", "lat_p99_ms",
             "lat_max_ms", "lat_samples", "sent_bytes", "recv_bytes",
+            "completed_groups",
         ])
         for group, conn, s in rows:
             if s.get("stopped"):
@@ -165,6 +168,7 @@ def export_stats_csv(rows: list[tuple[str, str, dict]], path: str | Path) -> int
                 f"{s['lat_p50']:.2f}", f"{s['lat_p95']:.2f}",
                 f"{s['lat_p99']:.2f}", f"{s['lat_max']:.2f}",
                 s["lat_count"], s["sent_bytes"], s["recv_bytes"],
+                s.get("completed_groups", 0),
             ])
             count += 1
     return count

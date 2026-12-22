@@ -67,6 +67,23 @@ class SimEngine:
         for w in workers:
             w.start()
 
+    def request_group_stop(self, index: int | None = None) -> None:
+        """界面异步收尾，重复请求立即停。"""
+        with self._lock:
+            selected = [w for i, ws in self._workers.items()
+                        if index is None or i == index for w in ws]
+        for w in selected:
+            w.stop_after_group()
+
+    def collect_stopped(self) -> bool:
+        with self._lock:
+            finished = [i for i, ws in self._workers.items()
+                        if any(w.draining.is_set() for w in ws)
+                        and not any(w.is_alive() for w in ws)]
+        for i in finished:
+            self.stop_group(i)
+        return bool(finished)
+
     def stop_group(self, index: int) -> None:
         with self._lock:
             workers = self._workers.get(index, [])
@@ -219,6 +236,10 @@ class SimEngine:
         for s, w in zip(snap, ordered):
             s["done"] = stopped_at is None and w.is_alive() and w.round_done()
             s["stopped"] = stopped_at is not None
+            draining = getattr(w, "draining", None)
+            if draining and draining.is_set():
+                s["stopping"] = w.is_alive()
+                s["stopped"] = not w.is_alive()
             s["started_at"] = started_at
             s["stopped_at"] = stopped_at or 0.0
             s["elapsed"] = max(0.0, end - started_at) if started_at else 0.0

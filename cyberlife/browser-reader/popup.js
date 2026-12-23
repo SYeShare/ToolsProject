@@ -9,7 +9,7 @@ async function preview(){
   statusLine.textContent=(result.selected?'已选文字':'网页正文')+(result.cut?' · 已截取前 6500 个字符':'')+' · 可编辑'
   copyButton.disabled=false
 }
-preview().catch(()=>{statusLine.textContent='无法定位正文。请在普通网页中展开目标内容，选中文字后重新点击扩展。'})
+preview().catch(()=>{statusLine.textContent='未能确定当前正文。请展开目标回答并滚到屏幕中央，或选中文字后重新点击扩展。'})
 copyButton.onclick=async()=>{
   if(!editor.value.startsWith('【浏览器摘录】')||editor.value.length>8000){
     statusLine.textContent='请保留开头的【浏览器摘录】，总长度不超过 8000。'

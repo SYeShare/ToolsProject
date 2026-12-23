@@ -563,6 +563,25 @@ try{
       }finally{fixture.remove()}
     })()`)
     assert.ok(extracted?.includes('目标正文')&&!/其他回答|广告|隐藏|token=private/.test(extracted),'isolated browser extraction')
+    const feed=await evaluate(`(()=>{
+      const fixture=document.createElement('div')
+      fixture.style.cssText='position:fixed;inset:0;z-index:2147483647;background:white'
+      fixture.innerHTML='<article style="position:absolute;top:-900px"><div class="RichText">保险广告</div></article><div class="AnswerItem"><h2 class="ContentItem-title"><a href="/question/88/answer/456?token=private">人际交往</a></h2><div class="RichContent-inner" style="position:absolute;top:15vh;height:70vh;width:70vw"><span class="RichText">当前回答</span></div></div>'
+      document.body.append(fixture)
+      try{
+        const location={href:'https://www.zhihu.com/'}
+        let selected=null
+        const window={getSelection:()=>selected}
+        ${extractor}
+        const current=extractPage()?.text
+        fixture.querySelector('.AnswerItem').remove()
+        const missing=extractPage()
+        selected='优先选区'
+        return [current,missing,extractPage()?.text]
+      }finally{fixture.remove()}
+    })()`)
+    assert.ok(feed[0]?.includes('当前回答')&&feed[0].includes('人际交往')&&feed[0].includes('/answer/456')&&!/保险广告|token=private/.test(feed[0]),'visible Zhihu feed answer')
+    assert.ok(!feed[1]&&feed[2]?.includes('优先选区'),'offscreen card ignored and selection wins')
     await input('https://example.com/article?token=private')
     await check('!'+automatic,'query URL not offered')
     await input('https://example.com/story')

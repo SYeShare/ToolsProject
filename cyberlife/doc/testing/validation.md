@@ -665,3 +665,7 @@ model_tools、auto_info、info_network、search_providers、memory_policy、grou
 ## 2026-12-21 · 1.0.0-rc.27.4 浏览器摘录与搜索匹配
 
 隔离后端 page_read、awareness、auto_info、followup、model_tools、page_dns、search_providers、info_network、context 共 104 项通过。前端构建通过。首次 UI 测试因隐藏摘录框同名取消按钮误命中中止，改为按需挂载，node scripts/smoke-ui.mjs --local 完整复跑通过，包含模拟多回答 DOM 提取与浏览器引用跳过自动读取。Node 模拟扩展权限、预览和手动复制通过。未安装到用户浏览器，未访问真实登录页面或调用付费服务。
+
+## 2026-12-23 · 浏览器摘录 1.0.0.275
+
+扩展脚本语法检查及 node scripts/smoke-ui.mjs --local 通过。模拟推荐页验证可见回答、标题和回答链接同源，忽略屏幕外保险卡片，空视口不返回正文，选区优先。真实知乎推荐页待人工验证，未改动主程序。

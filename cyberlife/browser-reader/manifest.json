@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "CyberLife 网页摘录",
-  "version": "1.0.0.274",
+  "version": "1.0.0.275",
   "description": "点击后提取当前页面的可见正文或选区，预览并复制到 CyberLife。",
   "permissions": [
     "activeTab",

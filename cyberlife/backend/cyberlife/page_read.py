@@ -136,6 +136,8 @@ async def read(tools,url,check,attempts,fallback,share="",*,edge_run=None):
                 from .edge_reader import request
                 page=await request(tools,edge_run,url,check)
             else:
+                if not edge_run and re.fullmatch(r"https://www\.zhihu\.com/question/[0-9]{1,24}/answer/[0-9]{1,24}/?",url):
+                    step["edge_skipped"]=True
                 query=search_terms(url,share)
                 step["query_kind"]="title" if query!=url else "url"
                 if len(query)>128:

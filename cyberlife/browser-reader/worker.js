@@ -42,6 +42,10 @@ async function readAnswer(url,sender,token){
 chrome.runtime.onMessage.addListener((m,sender,respond)=>{
   if(sender.id!==chrome.runtime.id||!sender.tab||sender.frameId!==0||!local(sender.url))return
   const key=sender.tab.id
+  if(m.action==='probe'){
+    chrome.permissions.contains({origins:[site]}).then(ready=>respond({ready}),()=>respond({ready:false}))
+    return true
+  }
   if(m.action==='stop'){busy.delete(key);return}
   if(m.action!=='read'||typeof m.url!=='string'||!allowed(m.url)||busy.has(key)){
     respond({error:'EDGE_OFF'});return

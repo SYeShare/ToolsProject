@@ -8,7 +8,7 @@ import {active} from '../types'
 export type InfoPolicy={fallback?:boolean;public_pages?:boolean;public_search?:boolean;mode:MemoryMode;revision:number;valid:boolean;expires_at:string|null}
 export type InfoAudit={id:string;kind:string;query:string;status:string;source:string;elapsed_ms:number|null;error_code:string|null;created_at:string}
 type Approval={attachment_ids?:string[];vision_approval?:string;approved_model_id?:string;approved_model_revision?:number;group_approval?:string;context_approval?:string;include_group_memory?:boolean;auto_context?:boolean}
-import {handleEdge,useEdgeReader} from '../edgeReader'
+import {handleEdge,checkEdge} from '../edgeReader'
 type Pending=({kind:'send';edge_read?:boolean;page_url?:string;lookup_revision?:number;draftRevision:number;key:string;content:string;maxTurns:number;mention:string}|{kind:'retry';key:string;id:string}) & {approval:Approval}
 export function LocalChat({onNetwork,onBudget,input,onDraft,conversation,role,roles,model,groupReady,groupExternal,runtimeBlocked,onManageMembers,onRun,onUsage,onNavLock}:{
   onNetwork:()=>void
@@ -22,7 +22,7 @@ export function LocalChat({onNetwork,onBudget,input,onDraft,conversation,role,ro
   const [attachments,setAttachments]=useState<Attachment[]>([])
   useEffect(()=>setAttachments([]),[conversation.id])
   const [toolPhase,setToolPhase]=useState('')
-  const edgeReady=useEdgeReader()
+  const probingEdge=useRef(false)
   const edgeRun=useRef('')
   const [infoPolicy,setInfoPolicy]=useState<InfoPolicy|null>(null)
   const [infoAudit,setInfoAudit]=useState<InfoAudit[]>([])
@@ -300,7 +300,16 @@ export function LocalChat({onNetwork,onBudget,input,onDraft,conversation,role,ro
   }
   async function sendPrepared(content:string,page_url?:string){
     const a=await approval();if(!a)return
-    const op:Pending={kind:'send',edge_read:!!(!group&&edgeReady&&infoPolicy?.valid&&infoPolicy.fallback&&/https:\/\/www\.zhihu\.com\/question\/\d+\/answer\/\d+/.test(content)&&!content.startsWith('【浏览器摘录】')),draftRevision,page_url,lookup_revision:!content.startsWith('【浏览器摘录】')&&infoPolicy?.valid&&infoPolicy.public_search?infoPolicy.revision:undefined,key:crypto.randomUUID(),content,maxTurns:group?maxTurns:1,mention:group?mention:'',approval:a}
+    const eligible=!group&&infoPolicy?.valid&&infoPolicy.fallback&&/https:\/\/www\.zhihu\.com\/question\/\d+\/answer\/\d+/.test(content)&&!content.startsWith('【浏览器摘录】')
+    let connected=false
+    if(eligible){
+      if(probingEdge.current)return
+      probingEdge.current=true
+      setWorking(true);onNavLock(true)
+      try{connected=await checkEdge()}
+      finally{probingEdge.current=false;setWorking(false);onNavLock(false)}
+    }
+    const op:Pending={kind:'send',edge_read:connected,draftRevision,page_url,lookup_revision:!content.startsWith('【浏览器摘录】')&&infoPolicy?.valid&&infoPolicy.public_search?infoPolicy.revision:undefined,key:crypto.randomUUID(),content,maxTurns:group?maxTurns:1,mention:group?mention:'',approval:a}
     if(a.auto_context)void dispatch(op)
     else if(group)void confirmGroup(op)
     else if(useContext&&model?.provider==='openai_compatible')void previewContext(op)

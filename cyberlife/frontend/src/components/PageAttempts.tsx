@@ -1,4 +1,4 @@
-export type Attempt={channel:string;http?:number;size?:number;ms:number;chars?:number;code?:string;matched?:number;total?:number;query_kind?:string}
+export type Attempt={edge_skipped?:boolean;channel:string;http?:number;size?:number;ms:number;chars?:number;code?:string;matched?:number;total?:number;query_kind?:string}
 const errors:Record<string,string>={
   EDGE_LOGIN:'需要登录或验证',EDGE_OFF:'扩展已断开或无权限',EDGE_TIMEOUT:'等待扩展超时',EDGE_MISSING:'未定位回答或正文未展开',
   PAGE_UNRELATED:'无匹配原页面的摘要，已过滤',
@@ -16,6 +16,7 @@ export function PageAttempts({items}:{items?:Attempt[]}){
     {items.map(a=><div key={a.channel}>{a.channel} · {a.ms} ms
       {a.http&&' · HTTP '+a.http}{a.size!==undefined&&' · 已读 '+a.size+' B'}
       {a.chars!==undefined&&' · '+a.chars+' 字'}
+      {a.edge_skipped&&' · 已跳过 Edge（本次请求未启用扩展）'}
       {a.query_kind&&(a.query_kind==='title'?' · 标题、作者及回答编号':' · 原网址')}
       {a.total!==undefined&&' · 匹配 '+a.matched+'/'+a.total}
       {a.code&&' · '+((a.channel!=='本地读取'&&a.http&&httpReason[a.http])||errors[a.code]||'未完成')+' · '+a.code}

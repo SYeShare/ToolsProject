@@ -35,6 +35,8 @@ for(const mode of ['reuse','create','active','login','denied','invalid','timeout
   vm.runInNewContext(source('worker.js'),{chrome,importScripts(){},extractPage(){},
     Date:{now:()=>now},setTimeout(fn,ms){now+=ms;fn()}})
   const sender={id:'ext',tab:{windowId:7,id:1},frameId:0,url:'http://127.0.0.1:8765/'}
+  const probe=await new Promise(resolve=>listener({action:'probe'},sender,resolve))
+  assert.equal(probe.ready,mode!=='denied')
   assert.equal(listener({action:'read',url},{...sender,url:'https://example.org/'},()=>assert.fail()),undefined)
   const result=await new Promise(resolve=>listener({action:'read',url:mode==='invalid'?url+'?secret':url},sender,resolve))
   assert.equal(created,['reuse','denied','invalid'].includes(mode)?0:1)
@@ -43,3 +45,27 @@ for(const mode of ['reuse','create','active','login','denied','invalid','timeout
   else assert.ok(result.error)
   console.log('PASS',mode)
 }
+
+// Simulate a permission prompt that outlives the initiating popup.
+const button={},status={},editor={nextElementSibling:{}}
+const elements={'#status':status,textarea:editor,button,h2:{}}
+let grant,armed=false
+const chrome={
+  tabs:{query:async()=>[{id:8,url:'http://127.0.0.1:8765/'}]},
+  scripting:{executeScript:async options=>{
+    if(!options.args)return [{result:true}]
+    if(options.args[0]!==null)armed=options.args[0]
+    return [{result:armed}]
+  }},
+  permissions:{contains:async()=>false,request:()=>new Promise(resolve=>{grant=resolve})}
+}
+vm.runInNewContext(source('popup.js'),{chrome,document:{querySelector:key=>elements[key]}})
+await new Promise(resolve=>setImmediate(resolve))
+const action=button.onclick()
+assert.equal(armed,true)
+grant(true)
+await action
+assert.equal(button.textContent,'断开当前页面')
+await button.onclick()
+assert.equal(armed,false)
+console.log('PASS early binding and disconnect')

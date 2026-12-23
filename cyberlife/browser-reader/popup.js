@@ -12,7 +12,7 @@ async function preview(){
 // Installed in the isolated world of this CyberLife document only.
 function connectPage(enable){
   if(!['http://127.0.0.1:8765','http://localhost:8765'].includes(location.origin))return false
-  if(enable===null)return !!globalThis.cyberReader
+  if(enable===null)return !!globalThis.cyberReader&&!globalThis.cyberReader.signal.aborted
   globalThis.cyberReader?.abort()
   const send=data=>window.postMessage({type:'cyber-edge-result',...data},location.origin)
   if(!enable){
@@ -28,14 +28,23 @@ function connectPage(enable){
   window.addEventListener('message',async e=>{
     if(e.source!==window||e.origin!==location.origin||e.data?.type!=='cyber-edge-request')return
     const {id,url}=e.data
-    if(!id){send({ready:!!chrome.runtime.id});return}
+    if(!id){
+      try{
+        const reply=await chrome.runtime.sendMessage({action:'probe'})
+        if(!signal.aborted)send({ready:reply?.ready===true,probe:e.data.probe})
+      }catch{if(!signal.aborted)send({ready:false,probe:e.data.probe})}
+      return
+    }
     if(!/^[a-f0-9-]{36}$/.test(id))return
     try{
       const result=await chrome.runtime.sendMessage({action:'read',url})
       if(!signal.aborted)send({id,result})
     }catch{send({id,result:{error:'EDGE_OFF'},ready:false})}
   },{signal})
-  send({ready:true})
+  // The permission prompt may outlive the popup. The page checks the worker itself.
+  const ping=()=>window.postMessage({type:'cyber-edge-request'},location.origin)
+  window.addEventListener('focus',ping,{signal})
+  for(const delay of [0,600,1800,4500,9000])setTimeout(()=>{if(!signal.aborted)ping()},delay)
   return true
 }
 
@@ -51,7 +60,8 @@ async function init(){
   }})
   if(!app){statusLine.textContent='当前页面不支持连接，请先启动新版 CyberLife';return}
   const run=async enable=>(await chrome.scripting.executeScript({target:{tabId:tab.id},func:connectPage,args:[enable]}))[0].result
-  let enabled=await run(null)
+  const access={origins:['https://www.zhihu.com/*']}
+  let enabled=await run(null)&&await chrome.permissions.contains(access)
   function render(){
     statusLine.textContent=enabled?'此页面已连接':'此页面未连接'
     copyButton.textContent=enabled?'断开当前页面':'授权并连接当前页面'
@@ -60,10 +70,17 @@ async function init(){
   copyButton.onclick=async()=>{
     copyButton.disabled=true
     try{
-      if(!enabled&&!await chrome.permissions.request({origins:['https://www.zhihu.com/*']})){
-        render();statusLine.textContent='未授予知乎访问权限';return
+      if(enabled)enabled=await run(false)
+      else{
+        const binding=run(true)
+        const [bound,granted]=await Promise.all([binding,chrome.permissions.request(access)])
+        enabled=bound&&granted
+        if(!enabled){
+          await run(false)
+          render();statusLine.textContent='未连接，请核对知乎访问权限';return
+        }
+        await run(true)
       }
-      enabled=await run(!enabled)
       render()
     }catch{render();statusLine.textContent='连接失败，请刷新 CyberLife 后重试'}
   }

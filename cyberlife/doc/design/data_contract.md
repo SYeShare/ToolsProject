@@ -384,6 +384,10 @@ GET /info/status 增加 follow_role，provider 保留无角色请求所用的系
 
 分享请求新增可选布尔 contextual，默认 false。沿用任务 options、列表 life_options 和现有消息，数据库结构不变。requested_quiet 表示用户近期希望暂停。
 
+## 2026-12-23 · 1.0.0-rc.27.6 Edge 连接检查
+
+扩展后台 probe 查询站点权限，不访问页面。搜索阶段 edge_skipped 标明标准回答未启用 Edge，旧记录不推断。
+
 ## 2026-12-23 · 1.0.0-rc.27.5 Edge 辅助阅读
 
 普通消息 edge_read 缺省 false，纳入幂等校验。认证 POST /runs/{rid}/edge-read 的 claim 返回一次性 ticket 和 url，result 提供相同 ticket、url 及 text/truncated 或 error。任务和票据不入库，撤销后拒收，正文走原有 15 分钟预览。

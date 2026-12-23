@@ -68,5 +68,6 @@ def test_edge(tmp_path,monkeypatch,case):
         assert data["status"]=="completed",data
         lookup=data["turn_metrics"][0]["lookup"]
         assert lookup["summary"]==(case!="success")
+        assert bool(lookup["attempts"][-1].get("edge_skipped"))==(case=="old")
         assert any(a["channel"]=="Edge" for a in lookup["attempts"])==(case!="old")
         assert c.post(root+"/messages",json=body).json()["run_id"]==rid

@@ -544,7 +544,13 @@ try{
     const pageRead='document.querySelector("[aria-label=本次阅读公开链接]")'
     const automatic='document.querySelector("[data-auto-page]")'
     await check('!!'+automatic+'&&!'+pageRead,'automatic reading without checkbox')
-    await evaluate('window.postMessage({type:"cyber-edge-result",ready:true},location.origin)')
+    await evaluate(`window.addEventListener('message',function ping(e){
+      if(e.data?.type==='cyber-edge-request'&&e.data.probe){
+        window.removeEventListener('message',ping)
+        window.postMessage({type:'cyber-edge-result',ready:true,probe:e.data.probe},location.origin)
+      }
+    })`)
+    await click(button('检测 Edge 连接'))
     await check(automatic+'.textContent.includes("Edge 已连接")','temporary Edge connection')
     await evaluate('window.postMessage({type:"cyber-edge-result",ready:false},location.origin)')
     await check('!'+automatic+'.textContent.includes("Edge 已连接")','temporary Edge disconnect')

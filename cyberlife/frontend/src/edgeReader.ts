@@ -4,6 +4,26 @@ import {api} from './api/client'
 const origin=location.origin
 const send=(fields:object)=>window.postMessage({type:'cyber-edge-request',...fields},origin)
 const valid=(ev:MessageEvent)=>ev.origin===origin&&ev.source===window&&ev.data?.type==='cyber-edge-result'
+// Probe the actual document on send. Old extensions return an untagged heartbeat.
+export function checkEdge():Promise<boolean>{
+  return new Promise(resolve=>{
+    const probe=crypto.randomUUID()
+    function finish(ready:boolean){
+      clearTimeout(timer)
+      window.removeEventListener('message',receive)
+      resolve(ready)
+    }
+    function receive(ev:MessageEvent){
+      if(valid(ev)&&typeof ev.data.ready==='boolean'&&(!ev.data.probe||ev.data.probe===probe))finish(ev.data.ready)
+    }
+    const timer=setTimeout(()=>{
+      finish(false)
+      window.postMessage({type:'cyber-edge-result',ready:false,probe},origin)
+    },1600)
+    window.addEventListener('message',receive)
+    send({probe})
+  })
+}
 export function useEdgeReader(){
   const [ready,setReady]=useState(false)
   useEffect(()=>{

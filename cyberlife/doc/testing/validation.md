@@ -673,3 +673,7 @@ model_tools、auto_info、info_network、search_providers、memory_policy、grou
 ## 2026-12-23 · 1.0.0-rc.27.5 Edge 辅助阅读
 
 隔离 edge_reader、page_read、awareness、auto_info、followup、model_tools、page_dns、search_providers、info_network、context 109 项通过。前端 npm 构建与 node scripts/smoke-ui.mjs --local 通过，覆盖连接与断开提示、模拟回答提取及编号不符拒绝。node frontend/scripts/test-edge-worker.mjs 模拟复用、新建、用户激活、登录跳转、拒绝权限、非法链接、超时七项通过。未改动用户 Edge、登录态、代理或正式运行服务，未调用付费 API。真实扩展在已登录 Edge 的端到端验证待 Q100-N45。
+
+## 2026-12-23 · 1.0.0-rc.27.6 Edge 连接检查
+
+隔离 edge_reader、page_read、awareness、auto_info、followup、model_tools、page_dns 共 86 项通过。npm 构建、node scripts/smoke-ui.mjs --local、扩展后台模拟及权限弹窗时序八项通过。未操作用户浏览器或真实账号，待 Q100-N46 验证。

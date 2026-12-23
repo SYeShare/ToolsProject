@@ -544,6 +544,10 @@ try{
     const pageRead='document.querySelector("[aria-label=本次阅读公开链接]")'
     const automatic='document.querySelector("[data-auto-page]")'
     await check('!!'+automatic+'&&!'+pageRead,'automatic reading without checkbox')
+    await click(button('开启长文自动分段（最多额外 5 次调用）'))
+    await check('!!'+button('自动分段已开启 · 点击关闭'),'long page grant')
+    await click(button('自动分段已开启 · 点击关闭'))
+    await check('!!'+button('开启长文自动分段（最多额外 5 次调用）'),'long page grant disabled')
     await evaluate(`window.addEventListener('message',function ping(e){
       if(e.data?.type==='cyber-edge-request'&&e.data.probe){
         window.removeEventListener('message',ping)
@@ -580,6 +584,8 @@ try{
         paragraph.textContent='长'.repeat(15999)+'🌏后'
         const limited=extractPage('https://www.zhihu.com/question/88/answer/456')
         if(!limited.truncated||!limited.text.endsWith('🌏'))throw Error('wrong Unicode boundary')
+        const extended=extractPage('https://www.zhihu.com/question/88/answer/456',true)
+        if(extended.truncated||!extended.text.endsWith('🌏后'))throw Error('long read lost end')
         paragraph.textContent='目标正文'
         return extractPage()?.text
       }finally{fixture.remove()}

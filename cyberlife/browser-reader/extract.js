@@ -1,5 +1,5 @@
 // Executed only in the active tab's isolated world. No network or storage access.
-function extractPage(expected=null){
+function extractPage(expected=null,extended=false){
   const u=new URL(location.href)
   if(!['https:','http:'].includes(u.protocol))return null
   if(expected){
@@ -79,7 +79,8 @@ function extractPage(expected=null){
   if(!body)return null
   if(expected){
     const chars=Array.from(body)
-    return {text:chars.slice(0,16000).join(''),truncated:chars.length>16000}
+    const limit=extended?40000:16000
+    return {text:chars.slice(0,limit).join(''),truncated:chars.length>limit}
   }
   if(card){
     const heading=card.querySelector('.ContentItem-title,h1,h2')||card.closest('.TopstoryItem')?.querySelector('.ContentItem-title')

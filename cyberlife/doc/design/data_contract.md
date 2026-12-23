@@ -384,6 +384,10 @@ GET /info/status 增加 follow_role，provider 保留无角色请求所用的系
 
 分享请求新增可选布尔 contextual，默认 false。沿用任务 options、列表 life_options 和现有消息，数据库结构不变。requested_quiet 表示用户近期希望暂停。
 
+## 2026-12-23 · 1.0.0-rc.27.8 分段阅读
+
+info-policy 新增 split_read，默认关闭。Edge 领取时按授权返回 extended，回传上限 40000 字符，普通任务仍限 16000。lookup.sections、extra_calls、tail_chars、split_skip 表示分段数、额外调用、末段字符数和未整合原因。分段时 supplied 表示合计覆盖的原文字符数。
+
 ## 2026-12-23 · 1.0.0-rc.27.7 长文读取
 
 Edge result.text 上限 16000 字符。聊天的 lookup.source_cut 表示来源截断，cut_reason 表示入模上限，omitted 表示因正文额外省去的早期消息条数。手工摘录与独立 /info/fetch 接口原上限保留。

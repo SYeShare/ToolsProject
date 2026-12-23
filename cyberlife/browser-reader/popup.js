@@ -37,7 +37,7 @@ function connectPage(enable){
     }
     if(!/^[a-f0-9-]{36}$/.test(id))return
     try{
-      const result=await chrome.runtime.sendMessage({action:'read',url})
+      const result=await chrome.runtime.sendMessage({action:'read',url,extended:e.data.extended===true})
       if(!signal.aborted)send({id,result})
     }catch{send({id,result:{error:'EDGE_OFF'},ready:false})}
   },{signal})

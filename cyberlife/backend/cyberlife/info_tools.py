@@ -481,7 +481,7 @@ class InfoTools:
         if not isinstance(content,str) or not content.strip():
             raise Problem("PAGE_EMPTY","DeepSeek 网页阅读未返回正文",502)
         # Plain text preview; do not render remote HTML or automatically execute links.
-        limit=16000 if recheck else 4000
+        limit=getattr(self,"article_limit",16000) if recheck else 4000
         text=content[:limit]
         return {"title":clean(obj.get("title"),180),"text":text,"url":url,"source":SEARCH_PROVIDERS["deepseek"][2],"retrieved_at":now(),"truncated":len(content)>limit}
 

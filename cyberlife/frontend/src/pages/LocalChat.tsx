@@ -5,7 +5,7 @@ import type {Attachment} from '../components/ImageAttachments'
 import {api,ApiError,errorText,streamRun,connect} from '../api/client'
 import type {Accepted,Character,Conversation,ConversationDetail,Message,Page,Run,ModelProfile,GroupPreview,ContextPreview,MemoryMode,MemoryPolicy} from '../types'
 import {active} from '../types'
-export type InfoPolicy={fallback?:boolean;public_pages?:boolean;public_search?:boolean;mode:MemoryMode;revision:number;valid:boolean;expires_at:string|null}
+export type InfoPolicy={split_read?:boolean;fallback?:boolean;public_pages?:boolean;public_search?:boolean;mode:MemoryMode;revision:number;valid:boolean;expires_at:string|null}
 export type InfoAudit={id:string;kind:string;query:string;status:string;source:string;elapsed_ms:number|null;error_code:string|null;created_at:string}
 type Approval={attachment_ids?:string[];vision_approval?:string;approved_model_id?:string;approved_model_revision?:number;group_approval?:string;context_approval?:string;include_group_memory?:boolean;auto_context?:boolean}
 import {handleEdge,checkEdge} from '../edgeReader'
@@ -33,10 +33,10 @@ export function LocalChat({onNetwork,onBudget,input,onDraft,conversation,role,ro
       Math.max(0,Date.parse(infoPolicy.expires_at)-Date.now()))
     return ()=>window.clearTimeout(timer)
   },[infoPolicy])
-  async function changeInfo(mode:MemoryMode){
+  async function changeInfo(mode:MemoryMode,split=false){
     if(busyRef.current||pendingRef.current||active(run))return
     setWorking(true);onNavLock(true);setError('')
-    try{const current=await api<InfoPolicy>(root+'/info-policy');if(mode==='auto'&&!window.confirm('允许本会话的角色按需联网 7 天？'+(group?'':'私聊发送单条公开 HTTPS 链接将自动交给 DeepSeek 阅读，失败后可从本机访问站点（对方可见出口 IP），再用原网址搜索摘要。标准两行知乎分享会改用分享标题、作者和回答编号搜索。最多消耗 3 次额度，抓取和搜索可能分别计费。遇到 Fake-IP 时将域名交给 Google 公共 DNS 复核。正文节选发给角色模型。请勿发送私密链接。')+'搜索仅用当前消息的公开问题（可能含整条）或城市查询公开资料。自动跟随时，官方 DeepSeek 使用发言模型的密钥搜索，群聊取首位发言者。天气也可使用 Open-Meteo。查询可能另计费。角色、历史和记忆不会发给搜索服务。再次点击地球即可关闭。'))return;setInfoPolicy(await api<InfoPolicy>(root+'/info-policy',{method:'PATCH',body:{mode,share_title:!group&&mode==='auto',fallback:!group&&mode==='auto',public_pages:!group&&mode==='auto',public_search:mode==='auto',expected_revision:current.revision,confirm:true}}))}catch(e){setError(errorText(e))}finally{setWorking(false);onNavLock(false)}
+    try{const current=await api<InfoPolicy>(root+'/info-policy');if(mode==='auto'&&!window.confirm((split?'开启长文自动分段，最多保留 40000 字符。超长时前文分段交给当前模型提炼，再结合末段原文回答，每篇最多额外调用 5 次，可能增加费用。':'')+'允许本会话的角色按需联网 7 天？'+(group?'':'私聊发送单条公开 HTTPS 链接将自动交给 DeepSeek 阅读，失败后可从本机访问站点（对方可见出口 IP），再用原网址搜索摘要。标准两行知乎分享会改用分享标题、作者和回答编号搜索。最多消耗 3 次额度，抓取和搜索可能分别计费。遇到 Fake-IP 时将域名交给 Google 公共 DNS 复核。正文节选发给角色模型。请勿发送私密链接。')+'搜索仅用当前消息的公开问题（可能含整条）或城市查询公开资料。自动跟随时，官方 DeepSeek 使用发言模型的密钥搜索，群聊取首位发言者。天气也可使用 Open-Meteo。查询可能另计费。角色、历史和记忆不会发给搜索服务。再次点击地球即可关闭。'))return;setInfoPolicy(await api<InfoPolicy>(root+'/info-policy',{method:'PATCH',body:{mode,split_read:!group&&split&&mode==='auto',share_title:!group&&mode==='auto',fallback:!group&&mode==='auto',public_pages:!group&&mode==='auto',public_search:mode==='auto',expected_revision:current.revision,confirm:true}}))}catch(e){setError(errorText(e))}finally{setWorking(false);onNavLock(false)}
   }
   const preferenceKey='cyberlife.memory.preview.'+conversation.id
   const [policy,setPolicy]=useState<MemoryPolicy>({mode:'off',revision:0,valid:false,configured:false})
@@ -141,6 +141,10 @@ export function LocalChat({onNetwork,onBudget,input,onDraft,conversation,role,ro
                 edgeRun.current=''
                 void handleEdge(id,c.signal)
               }
+              return
+            }
+            if(event.phase?.startsWith('article:')||event.phase==='integrate'){
+              setToolPhase(event.phase==='integrate'?'正在整合分段笔记与末段原文…':'正在分段阅读 '+event.phase.slice(8)+'…')
               return
             }
             const searching=event.phase==='searching'
@@ -381,7 +385,7 @@ export function LocalChat({onNetwork,onBudget,input,onDraft,conversation,role,ro
   // Hide only the submitted revision. The first edit creates a separate draft.
   const composingNext=pending?.kind==='send'&&busy&&pending.draftRevision===draftRevision
   const previous=pending?.kind==='send'&&!busy?pending:rejected
-  return <><Chat onNetwork={onNetwork} onBudget={onBudget} querying={active(run)&&toolPhase.includes("正在获取")} onRevokeText={policy.mode==='off'&&grant?.startsWith(scope+'|')?revokeText:undefined} onExchange={group&&!groupExternal?openExchange:undefined} attachments={attachments} onAttachments={setAttachments} toolPhase={toolPhase} infoPolicy={infoPolicy??undefined} infoAudit={infoAudit} onInfoPolicy={mode=>void changeInfo(mode)} memoryPolicy={(group?groupExternal:model?.provider==='openai_compatible')?policy:undefined} onMemoryPolicy={mode=>void changePolicy(mode)} maxTurns={maxTurns} onTurns={group?setMaxTurns:undefined} mention={mention} onMention={group?setMention:undefined}
+  return <><Chat onNetwork={onNetwork} onBudget={onBudget} querying={active(run)&&toolPhase.includes("正在获取")} onRevokeText={policy.mode==='off'&&grant?.startsWith(scope+'|')?revokeText:undefined} onExchange={group&&!groupExternal?openExchange:undefined} attachments={attachments} onAttachments={setAttachments} toolPhase={toolPhase} infoPolicy={infoPolicy??undefined} infoAudit={infoAudit} onInfoPolicy={(mode,split)=>void changeInfo(mode,split)} memoryPolicy={(group?groupExternal:model?.provider==='openai_compatible')?policy:undefined} onMemoryPolicy={mode=>void changePolicy(mode)} maxTurns={maxTurns} onTurns={group?setMaxTurns:undefined} mention={mention} onMention={group?setMention:undefined}
     onManageMembers={onManageMembers} external={group?groupExternal:model?.provider==='openai_compatible'} conversation={conversation} roles={roles} messages={messages} run={run} draft={composingNext?'':draft} onDraft={onDraft} onSend={send} onStop={()=>void stop()} busy={busy||exchangeOpen} disabled={!ready||runtimeBlocked||(group?!groupReady:!model?.enabled||!role?.enabled||!!role.archived_at)||pending?.kind==='retry'} pending={pending!==null} partial={partial} speaker={roles.find(r=>r.id===run?.current_character_id)??role} error={error}
     previousText={previous&&previous.draftRevision!==draftRevision?previous.content:undefined}
     onReconnect={()=>{if(pendingRef.current){if(!window.confirm('重新读取服务端状态，不会自动重发。确认放弃当前待确认请求的重试键？'))return;setOperation(null);onNavLock(false)}void synchronize()}}

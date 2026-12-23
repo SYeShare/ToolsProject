@@ -16,7 +16,7 @@ def test_allowlist():
     assert not eligible(URL.replace("https","http"))
 
 
-@pytest.mark.parametrize("case",["success","offline","old","cancel"])
+@pytest.mark.parametrize("case",["success","offline","old","cancel","split"])
 def test_edge(tmp_path,monkeypatch,case):
     monkeypatch.setenv("CYBERLIFE_API_KEY_TEST","mock-model")
     monkeypatch.setenv("CYBERLIFE_SEARCH_DEEPSEEK_KEY","mock-search")
@@ -25,7 +25,12 @@ def test_edge(tmp_path,monkeypatch,case):
     def handler(req):
         requests.append(req.url.path)
         if req.url.path.endswith("/chat/completions"):
-            if case=="success" and URL in req.content.decode():
+            if case=="split":
+                if URL in req.content.decode():
+                    assert "Answer" in req.content.decode() and "END_MARKER" in req.content.decode()
+                else:
+                    assert "EDGE_SENTINEL" in req.content.decode()
+            elif case=="success" and URL in req.content.decode():
                 assert article in req.content.decode()
                 assert "EARLY_HISTORY" not in req.content.decode()
             else:
@@ -44,7 +49,7 @@ def test_edge(tmp_path,monkeypatch,case):
                 m=payload(c,model,content=("EARLY_HISTORY" if not i else "聊天")+"长"*3500,tool_mode="off",tool_confirm=False)
                 assert chat(c,cid,m)[0]["status"]=="completed"
         p=c.patch(root+"/info-policy",json=dict(mode="auto",expected_revision=0,
-            confirm=True,public_search=True,public_pages=True,fallback=True)).json()
+            confirm=True,public_search=True,public_pages=True,fallback=True,share_title=True,split_read=case=="split")).json()
         body=payload(c,model,content="私聊 "+URL,tool_mode="off",tool_confirm=False,
                      lookup_revision=p["revision"],edge_read=case!="old")
         response=c.post(root+"/messages",json=body)
@@ -59,6 +64,7 @@ def test_edge(tmp_path,monkeypatch,case):
                 time.sleep(.03)
             assert res.status_code==200,res.text
             job=res.json()
+            assert job.pop("extended",False)==(case=="split")
             assert job["url"]==URL and set(job)=={"url","ticket"}
             assert c.post(endpoint,json={"action":"claim"}).status_code==409
             result=dict(action="result",**job)
@@ -68,7 +74,8 @@ def test_edge(tmp_path,monkeypatch,case):
                 c.patch(root+"/info-policy",json=dict(mode="off",expected_revision=p["revision"],confirm=True))
                 assert c.post(endpoint,json={**result,"text":"EDGE_SENTINEL"}).status_code!=200
                 return
-            if case=="success":result["text"]=article
+            if case=="split":result["text"]="EDGE_SENTINEL"+"中"*11212+"END_MARKER"
+            elif case=="success":result["text"]=article
             else:result["error"]="EDGE_OFF"
             assert c.post(endpoint,json=result).status_code==200
             assert c.post(endpoint,json=result).status_code==409
@@ -81,7 +88,9 @@ def test_edge(tmp_path,monkeypatch,case):
             assert lookup["received"]==lookup["supplied"]==len(article)
             assert lookup["omitted"]>0 and not lookup["cut_reason"]
             assert "EARLY_HISTORY" in c.get(root+"/messages").text
-        assert lookup["summary"]==(case!="success")
+        if case=="split":
+            assert lookup["sections"]==2 and lookup["supplied"]==11235
+        assert lookup["summary"]==(case not in ("success","split"))
         assert bool(lookup["attempts"][-1].get("edge_skipped"))==(case=="old")
         assert any(a["channel"]=="Edge" for a in lookup["attempts"])==(case!="old")
         assert c.post(root+"/messages",json=body).json()["run_id"]==rid

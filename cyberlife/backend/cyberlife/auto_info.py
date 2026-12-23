@@ -102,18 +102,18 @@ class AutoInfo:
         if row["mode"]=="auto" and row["expires_at"] and row["expires_at"]>now():
             try:
                 guard=self.guard(cid)
-                valid=row["guard"] in (guard,"public:"+guard,"pages:"+guard,"cascade:"+guard,"share:"+guard)
+                valid=row["guard"] in (guard,"public:"+guard,"pages:"+guard,"cascade:"+guard,"share:"+guard,"split:"+guard)
             except Problem:pass
-        pages=valid and row["guard"].startswith(("pages:","cascade:","share:"))
-        return {"share_title":valid and row["guard"].startswith("share:"),"fallback":valid and row["guard"].startswith(("cascade:","share:")),"public_pages":pages,"public_search":pages or (valid and row["guard"].startswith("public:")),"mode":row["mode"],"revision":row["revision"],"valid":valid,"expires_at":row["expires_at"]}
+        pages=valid and row["guard"].startswith(("pages:","cascade:","share:","split:"))
+        return {"split_read":valid and row["guard"].startswith("split:"),"share_title":valid and row["guard"].startswith(("share:","split:")),"fallback":valid and row["guard"].startswith(("cascade:","share:","split:")),"public_pages":pages,"public_search":pages or (valid and row["guard"].startswith("public:")),"mode":row["mode"],"revision":row["revision"],"valid":valid,"expires_at":row["expires_at"]}
 
-    def save(self,cid,mode,revision,public_search=False,public_pages=False,fallback=False,share_title=False):
+    def save(self,cid,mode,revision,public_search=False,public_pages=False,fallback=False,share_title=False,split_read=False):
         if cid in self.pending:
             raise Problem("RUN_BUSY","查询正在执行",409)
         with self.db.tx():
             if self.policy(cid)["revision"]!=revision:
                 raise Problem("REVISION_CONFLICT","联网授权已变化",409)
-            guard=(((("share:" if share_title else "cascade:") if fallback else "pages:") if public_pages and public_search else "public:" if public_search else "")+self.guard(cid)) if mode=="auto" else None
+            guard=((((("split:" if split_read else "share:") if share_title else "cascade:") if fallback else "pages:") if public_pages and public_search else "public:" if public_search else "")+self.guard(cid)) if mode=="auto" else None
             expires=(datetime.now(timezone.utc)+timedelta(days=7)).isoformat() if guard else None
             self.db.execute("INSERT INTO info_policies VALUES(?,?,?,?,?) ON CONFLICT(conversation_id) DO UPDATE SET mode=excluded.mode,revision=excluded.revision,guard=excluded.guard,expires_at=excluded.expires_at",(cid,mode,revision+1,guard,expires))
         return self.policy(cid)
@@ -306,19 +306,56 @@ async def page_reply(info,adapter,request,cid,text,plan,live):
     yield ModelEvent("tool_progress",data={"phase":"searching"})
     result={"kind":"page","source":"DeepSeek"}
     omitted=0
+    charges=[]
+    from .tool_runtime import combined_usage
     try:
         check()
         from .page_read import read
         result["attempts"]=[]
         grant=info.policy(cid)
         page=await read(tools,url,check,result["attempts"],grant.get("fallback",False),
-                        text if grant.get("share_title") else "",edge_run=plan.get("edge_run"))
+                        text if grant.get("share_title") else "",edge_run=plan.get("edge_run"),extended=bool(grant.get("split_read")))
         check()
         body=page["text"].strip()
         result["summary"]=page.get("summary",False)
         data=body.encode()
+        split=False
+        if len(data)>plan["capacity"] and not result["summary"] and plan.get("article_turn"):
+            from .article import split_article,reserve_sections,summarize
+            layout=split_article(body,plan["capacity"],request.model["context_tokens"])
+            if not grant.get("split_read"):
+                result["split_skip"]="未启用自动分段"
+            elif not layout:
+                result["split_skip"]="超出分段容量"
+            else:
+                parts,tail,limit=layout
+                check()
+                try:
+                    allowed=reserve_sections(info.svc,plan,request.model,parts,tail,limit)
+                except Problem as exc:
+                    if exc.code not in ("BUDGET_EXCEEDED","MONEY_BUDGET_EXCEEDED","PRICE_REQUIRED"):
+                        raise
+                    allowed=False
+                if not allowed:
+                    result["split_skip"]="额外预算不足或计费配置变化"
+                else:
+                    notes=[]
+                    for i,part in enumerate(parts,1):
+                        yield ModelEvent("tool_progress",data={"phase":f"article:{i}/{len(parts)+1}"})
+                        summary,usage=await summarize(adapter,request,part,limit,check)
+                        charges.append(usage)
+                        if not summary:
+                            result["split_skip"]=f"第 {i} 段未完成，已回退"
+                            break
+                        notes.append(f"第{i}段：{summary}\n")
+                    result["extra_calls"]=len(charges)
+                    if len(notes)==len(parts):
+                        split=True
+                        result.update(sections=len(parts)+1,tail_chars=len(tail))
+                        data=("".join(notes)+"末段原文：\n"+tail).encode()
+                        yield ModelEvent("tool_progress",data={"phase":"integrate"})
         partial=page["truncated"] or len(data)>plan["capacity"]
-        note=("未读到原文，仅有搜索摘要，不得声称读过原文" if result["summary"] else "网页正文")+("（节选）" if partial else "")+"：\n"+data[:plan["capacity"]].decode("utf8","ignore")
+        note=("未读到原文，仅有搜索摘要，不得声称读过原文" if result["summary"] else "分段笔记及末段原文，请综合回答" if split else "网页正文")+("（节选）" if partial else "")+"：\n"+data[:plan["capacity"]].decode("utf8","ignore")
         supplied=data[:plan["capacity"]].decode("utf8","ignore")
         source=page["channel"] if result["summary"] else page["channel"]+" · "+("节选" if partial else "正文")
         needed=len(supplied.encode())-plan["free"]
@@ -329,7 +366,7 @@ async def page_reply(info,adapter,request,cid,text,plan,live):
             omitted+=1
         result.update(status="completed",source=source,omitted=omitted,
                       source_cut=page["truncated"],cut_reason=plan["reason"] if len(data)>plan["capacity"] else None,
-                      received=len(body),supplied=len(supplied),preview=page_preview(info.svc,body=body))
+                      received=len(body),supplied=len(body) if split else len(supplied),preview=page_preview(info.svc,body=body))
     except Problem as exc:
         result.update(status="failed",code=exc.code)
         note="本轮未读到可用正文。说明未能读取，建议粘贴原文或截图，不根据标题推断正文。"
@@ -344,7 +381,14 @@ async def page_reply(info,adapter,request,cid,text,plan,live):
     async with aclosing(adapter.stream(replace(request,history=history,dialogue=request.dialogue+guide))) as events:
         async for event in events:
             live()
-            yield event
+            if event.kind=="usage" and charges:
+                usage=event.usage
+                for earlier in charges:
+                    usage=combined_usage(earlier,usage)
+                if usage is not None:
+                    yield ModelEvent("usage",usage=usage)
+            else:
+                yield event
 
 
 async def role_reply(svc,adapter,request,cid,text,plan,live):

@@ -6,7 +6,7 @@ const allowed=url=>/^https:\/\/www\.zhihu\.com\/question\/[0-9]{1,24}\/answer\/[
 const matches=(current,url)=>current?.split(/[?#]/)[0].replace(/\/$/,'')===url.replace(/\/$/,'')
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 
-async function readAnswer(url,sender,token){
+async function readAnswer(url,sender,token,extended){
   const windowId=sender.tab.windowId
   if(!await chrome.permissions.contains({origins:[site]}))return {error:'EDGE_OFF'}
   const tabs=await chrome.tabs.query({windowId,url:site})
@@ -21,7 +21,7 @@ async function readAnswer(url,sender,token){
       const current=await chrome.tabs.get(tab.id)
       if(current.status==='complete'){
         if(!matches(current.url,url))return {error:'EDGE_LOGIN'}
-        const [{result}]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:extractPage,args:[url]})
+        const [{result}]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:extractPage,args:[url,extended]})
         if(result?.error)return result
         if(result?.text&&result.text===previous)return result
         previous=result?.text||''
@@ -52,7 +52,7 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
   }
   const token={}
   busy.set(key,token)
-  readAnswer(m.url,sender,token).catch(()=>({error:'EDGE_OFF'})).then(respond).finally(()=>{
+  readAnswer(m.url,sender,token,m.extended===true).catch(()=>({error:'EDGE_OFF'})).then(respond).finally(()=>{
     if(busy.get(key)===token)busy.delete(key)
   })
   return true

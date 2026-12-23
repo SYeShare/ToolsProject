@@ -38,7 +38,7 @@ export function useEdgeReader(){
 }
 
 type Answer={text?:string;truncated?:boolean;error?:string}
-function extract(url:string,signal:AbortSignal){
+function extract(url:string,signal:AbortSignal,extended=false){
   return new Promise<Answer>(resolve=>{
     const id=crypto.randomUUID()
     const finish=(data:Answer)=>{
@@ -56,16 +56,16 @@ function extract(url:string,signal:AbortSignal){
     const timer=setTimeout(()=>finish({error:'EDGE_TIMEOUT'}),13500)
     window.addEventListener('message',receive)
     signal.addEventListener('abort',stop,{once:true})
-    send({id,url})
+    send({id,url,extended})
   })
 }
 
 export async function handleEdge(run:string,signal:AbortSignal){
   const path='/runs/'+run+'/edge-read'
   try{
-    const job=await api<{url:string;ticket:string}>(path,{method:'POST',body:{action:'claim'},signal})
+    const {extended,...job}=await api<{url:string;ticket:string;extended?:boolean}>(path,{method:'POST',body:{action:'claim'},signal})
     if(signal.aborted)return
-    const {text,truncated,error}=await extract(job.url,signal)
+    const {text,truncated,error}=await extract(job.url,signal,extended)
     if(!signal.aborted)await api(path,{method:'POST',body:{action:'result',...job,text,truncated,error},signal})
   }catch{ /* A cancelled or expired handoff cannot be replayed. */ }
 }

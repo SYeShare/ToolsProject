@@ -51,8 +51,10 @@ def transfer(svc,rid,body):
         tools=job["tools"]
         job["call"]=tools.quota("search","local","fetch")
         job["ticket"]=secrets.token_hex(24)
-        return {"ticket":job["ticket"],"url":job["url"]}
+        return {"ticket":job["ticket"],"url":job["url"],**({"extended":True} if tools.article_limit>16000 else {})}
     if not job["ticket"] or body.ticket!=job["ticket"] or body.url!=job["url"]:
         raise Problem("EDGE_MISMATCH","任务或回答不匹配",403)
+    if len(body.text)>job["tools"].article_limit:
+        raise Problem("EDGE_MISMATCH","超出允许阅读长度",403)
     job["future"].set_result(body)
     return {"ok":True}

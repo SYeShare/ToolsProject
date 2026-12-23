@@ -79,7 +79,8 @@ async def local(tools,url,check,step):
                             raise Problem("PAGE_FORMAT","无法解析网页",502) from None
                         text="\n".join(line.strip() for line in "".join(parser.parts).splitlines() if line.strip())
                     ok=True
-                    return {"text":text[:16000],"truncated":len(text)>16000}
+                    limit=getattr(tools,"article_limit",16000)
+                    return {"text":text[:limit],"truncated":len(text)>limit}
         finally:
             tools.finish_call(call,"completed" if ok else "failed",started,0)
 
@@ -116,8 +117,9 @@ def search_terms(url,share):
     return url
 
 
-async def read(tools,url,check,attempts,fallback,share="",*,edge_run=None):
+async def read(tools,url,check,attempts,fallback,share="",*,edge_run=None,extended=False):
     tools=copy(tools)
+    tools.article_limit=40000 if extended else 16000
     channels=["DeepSeek"]+(["本地读取","搜索摘要"] if fallback else [])
     if edge_run and fallback:
         channels.insert(2,"Edge")

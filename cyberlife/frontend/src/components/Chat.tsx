@@ -45,10 +45,12 @@ function LookupResult({item,onNetwork}:{onNetwork?:()=>void;item:NonNullable<Tur
   return <div className={'lookup-result '+item.status}>
     {item.kind==='page'?(item.status==='completed'?(item.summary?'未读到原文，仅有搜索摘要':'网页已读取'):'网页'+(item.status==='skipped'?'未读取':'读取失败')+' · '+stage+' · '+code):item.status==='declined'?'角色选择直接回复，未搜索':item.status==='skipped'?'未联网':label+(item.status==='completed'?'查询成功':'查询失败')}
     <PageAttempts items={item.attempts}/>
-    {item.preview&&<> · 保留 {item.received} 字，模型收到 {item.supplied} 字
+    {item.preview&&<> · 保留 {item.received} 字，{item.sections?<>分 {item.sections} 段覆盖 {item.supplied} 字 · 整合前文笔记和末段原文 {item.tail_chars} 字</>:<>模型收到 {item.supplied} 字</>}
+      {item.extra_calls&&' · 额外调用 '+item.extra_calls+' 次'}
+      {item.split_skip&&' · '+item.split_skip}
       {item.source_cut&&' · 来源截断，已保留前段'}
       {item.cut_reason&&' · 仅发送前段（'+({CONTEXT_LIMIT:'模型上下文不足',TOKEN_LIMIT:'剩余 Token 预算不足',MONEY_BUDGET_EXCEEDED:'金额预算不足',PAGE_LIMIT:'单次阅读上限'} as Record<string,string>)[item.cut_reason]+'）'}
-      {!item.cut_reason&&item.received===item.supplied&&' · 已发送全部保留内容'}
+      {!item.sections&&!item.cut_reason&&item.received===item.supplied&&' · 已发送全部保留内容'}
       {!!item.omitted&&' · 本轮少带 '+item.omitted+' 条早期消息，历史已保留'}
       <button className="secondary" onClick={show}>{(preview?'收起':'查看')+(item.summary?'摘要':'正文')+(preview?'':'（15 分钟内）')}</button>
       {preview&&<pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',maxHeight:300,overflow:'auto'}}>{Array.from(preview).slice(0,item.supplied).join('')}{(item.received??0)>(item.supplied??0)&&'\n—— 以下未发给模型 ——\n'+Array.from(preview).slice(item.supplied).join('')}</pre>}</>}
@@ -56,7 +58,7 @@ function LookupResult({item,onNetwork}:{onNetwork?:()=>void;item:NonNullable<Tur
     {onNetwork&&item.code?.startsWith('INFO_PROXY_')&&<button className="secondary" onClick={onNetwork}>检查联网设置</button>}
   </div>
 }
-type Props={previousText?:string;onNetwork?:()=>void;onBudget?:()=>void;querying?:boolean;onRevokeText?:()=>void;attachments?:Attachment[];onAttachments?:(v:Attachment[])=>void;toolPhase?:string;conversation:Conversation;roles:Character[];messages:Message[];run:Run|null;draft:string;onDraft:(text:string)=>void;onSend:(pageUrl?:string)=>void;onStop:()=>void;busy:boolean;disabled?:boolean;pending?:boolean;partial:string;speaker?:Character;demo?:boolean;error?:string;onRetry?:()=>void;failedImage?:boolean;onReconnect?:()=>void;onExport?:()=>void;onOlder?:()=>void;hasOlder?:boolean;onMention?:(id:string)=>void;mention?:string;maxTurns?:number;onTurns?:(n:number)=>void;external?:boolean;onManageMembers?:()=>void;onExchange?:()=>void;memoryPolicy?:MemoryPolicy;onMemoryPolicy?:(v:MemoryMode)=>void;infoPolicy?:InfoPolicy;infoAudit?:InfoAudit[];onInfoPolicy?:(v:MemoryMode)=>void}
+type Props={previousText?:string;onNetwork?:()=>void;onBudget?:()=>void;querying?:boolean;onRevokeText?:()=>void;attachments?:Attachment[];onAttachments?:(v:Attachment[])=>void;toolPhase?:string;conversation:Conversation;roles:Character[];messages:Message[];run:Run|null;draft:string;onDraft:(text:string)=>void;onSend:(pageUrl?:string)=>void;onStop:()=>void;busy:boolean;disabled?:boolean;pending?:boolean;partial:string;speaker?:Character;demo?:boolean;error?:string;onRetry?:()=>void;failedImage?:boolean;onReconnect?:()=>void;onExport?:()=>void;onOlder?:()=>void;hasOlder?:boolean;onMention?:(id:string)=>void;mention?:string;maxTurns?:number;onTurns?:(n:number)=>void;external?:boolean;onManageMembers?:()=>void;onExchange?:()=>void;memoryPolicy?:MemoryPolicy;onMemoryPolicy?:(v:MemoryMode)=>void;infoPolicy?:InfoPolicy;infoAudit?:InfoAudit[];onInfoPolicy?:(v:MemoryMode,split?:boolean)=>void}
 const time=(date:string)=>new Date(date).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false})
 export function Chat(p:Props){
   const viewport=useRef<HTMLDivElement>(null)
@@ -225,6 +227,8 @@ export function Chat(p:Props){
       <AutoSpeech onActive={setReading} onAttention={setAttention} key={p.conversation.id} cid={p.conversation.id} group={group} disabled={!!p.disabled} blocked={!!(p.busy||running||p.pending||voiceOpen||speech||attachmentBusy)} wake={(p.run?.id??'')+':'+(p.run?.status??'')+':'+(p.messages.at(-1)?.seq??0)} onRecord={()=>{setMore(false);setVoiceOpen(true)}}/>
     </div>}
     {offer&&<div className="lookup-result" style={{overflowWrap:'anywhere'}}>
+      {url&&online&&p.infoPolicy?.fallback&&<button type="button" className="secondary" disabled={!!(running||p.busy||p.pending)}
+        onClick={()=>p.onInfoPolicy?.('auto',!p.infoPolicy?.split_read)}>{p.infoPolicy.split_read?'自动分段已开启 · 点击关闭':'开启长文自动分段（最多额外 5 次调用）'}</button>}
       {!url?'阅读仅支持一条不带查询参数或片段的公开 HTTPS 链接。':!online?'如需读取链接，请先开启地球开关。':
         !p.infoPolicy?.fallback?<button className="secondary" disabled={p.busy} onClick={()=>p.onInfoPolicy?.('auto')}>{p.infoPolicy?.public_pages?'当前仅 DeepSeek · 启用本地读取和搜索补充':'开启本会话自动阅读'}</button>:
         <span data-auto-page>发送时自动交给 DeepSeek 阅读，可能计费。请勿发送私密链接，点击地球可关闭。{/^https:\/\/www\.zhihu\.com\/question\/\d+\/answer\/\d+\/?$/.test(url)&&(edgeReady?' · Edge 已连接，公开读取失败后尝试登录页，最多计 4 次额度':' · 如需登录页，请在本页点击 CyberLife 扩展连接 Edge')}{url.startsWith('https://www.zhihu.com/question/')&&<button type="button" className="secondary" onClick={()=>void checkEdge().then(ok=>setEdgeHint(ok?'扩展已响应':'未收到有效连接，请在此 CyberLife 标签页点击扩展授权'))}>检测 Edge 连接</button>}{edgeHint&&<span role="status"> {edgeHint}</span>}<br/>{url}</span>}

@@ -377,7 +377,7 @@ class ChatService:
                 tuple(merged[k] for k in ("name","persona","style","background","boundaries","model_profile_id","enabled"))+(now(),cid))
             # Retain only active grants. Pending requests still bind to exact revisions.
             for conv,network in carry:
-                prefix="share:" if network.get("share_title") else "cascade:" if network.get("fallback") else "pages:" if network.get("public_pages") else "public:" if network.get("public_search") else ""
+                prefix="split:" if network.get("split_read") else "share:" if network.get("share_title") else "cascade:" if network.get("fallback") else "pages:" if network.get("public_pages") else "public:" if network.get("public_search") else ""
                 self.db.execute("UPDATE info_policies SET guard=? WHERE conversation_id=?",(prefix+info.guard(conv),conv))
         return self.character(cid)
 
@@ -1532,6 +1532,8 @@ class ChatService:
                         live=self.run(rid)
                         if live["status"]!="running" or live["execution_token"]!=token or self.paused or self.closing or self.storage_fault:
                             raise Problem("APPROVAL_REQUIRED","本次查询已停止",403)
+                    if lookup.get("page_url") and not group:
+                        lookup["article_turn"]=turn["id"]
                     if snap.get("edge_read") and snap.get("auto_page") and not group:
                         from .edge_reader import eligible
                         if eligible(snap["auto_page"]):

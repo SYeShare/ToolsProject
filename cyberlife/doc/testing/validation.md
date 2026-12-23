@@ -681,3 +681,7 @@ model_tools、auto_info、info_network、search_providers、memory_policy、grou
 ## 2026-12-23 · 1.0.0-rc.27.7 长文读取
 
 隔离 edge_reader、page_read、awareness、auto_info、followup、model_tools、page_dns、search_providers、info_network、context 共 110 项通过。模拟长历史校验超过 6000 字符的回答末尾进入模型请求且原始历史未删除。覆盖 Token、上下文与金额上限。前端构建与 node scripts/smoke-ui.mjs --local 通过，包含扩展正文及 16000 字符 Unicode 边界。未操作正式服务或访问用户知乎页面。
+
+## 2026-12-23 · 1.0.0-rc.27.8 分段阅读
+
+隔离 article、edge_reader、page_read、awareness、auto_info、followup、model_tools、page_dns、search_providers、info_network、context 共 118 项通过。追加 Edge 分段复现后 article 和 edge_reader 复跑 15 项通过。模拟 11235 字回答使用默认测试预算，分两段覆盖并保留末尾。3 万字符样例提高隔离预算。覆盖用量合计、预算不足、分段失败、短文章及旧授权。前端构建、UI 冒烟、扩展模拟 8 项通过。真实付费和用户浏览器未操作，待 Q100-N48。

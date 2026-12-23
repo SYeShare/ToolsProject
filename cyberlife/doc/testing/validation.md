@@ -669,3 +669,7 @@ model_tools、auto_info、info_network、search_providers、memory_policy、grou
 ## 2026-12-23 · 浏览器摘录 1.0.0.275
 
 扩展脚本语法检查及 node scripts/smoke-ui.mjs --local 通过。模拟推荐页验证可见回答、标题和回答链接同源，忽略屏幕外保险卡片，空视口不返回正文，选区优先。真实知乎推荐页待人工验证，未改动主程序。
+
+## 2026-12-23 · 1.0.0-rc.27.5 Edge 辅助阅读
+
+隔离 edge_reader、page_read、awareness、auto_info、followup、model_tools、page_dns、search_providers、info_network、context 109 项通过。前端 npm 构建与 node scripts/smoke-ui.mjs --local 通过，覆盖连接与断开提示、模拟回答提取及编号不符拒绝。node frontend/scripts/test-edge-worker.mjs 模拟复用、新建、用户激活、登录跳转、拒绝权限、非法链接、超时七项通过。未改动用户 Edge、登录态、代理或正式运行服务，未调用付费 API。真实扩展在已登录 Edge 的端到端验证待 Q100-N45。

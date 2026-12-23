@@ -1,5 +1,6 @@
 export type Attempt={channel:string;http?:number;size?:number;ms:number;chars?:number;code?:string;matched?:number;total?:number;query_kind?:string}
 const errors:Record<string,string>={
+  EDGE_LOGIN:'需要登录或验证',EDGE_OFF:'扩展已断开或无权限',EDGE_TIMEOUT:'等待扩展超时',EDGE_MISSING:'未定位回答或正文未展开',
   PAGE_UNRELATED:'无匹配原页面的摘要，已过滤',
   PAGE_HTTP:'站点拒绝或跳转，未跟随',PAGE_EMPTY:'空正文',PAGE_FORMAT:'格式不支持',PAGE_TOO_LARGE:'响应超过 512 KiB',
   PAGE_RESTRICTED:'登录或验证页',INFO_PROVIDER_ERROR:'服务异常或响应无效',PAGE_QUERY_LONG:'网址超过 128 字，未搜索',

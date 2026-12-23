@@ -607,6 +607,7 @@ class MessageDraft(StrictModel):
     tool_mode: Literal["off","native","native_read","universal","auto"]="off"
     lookup_revision: int|None=Field(default=None,ge=1,strict=True)
     page_url: str|None=Field(default=None,min_length=1,max_length=1000)
+    edge_read: bool=Field(default=False,strict=True)
     tool_confirm: bool=False
     tool_revision: int|None=Field(default=None,ge=0,strict=True)
 
@@ -753,6 +754,14 @@ class InfoFetch(StrictModel):
     url: str=Field(min_length=1,max_length=1000)
     expected_provider: Literal["deepseek"]
     confirm: Literal[True]
+
+class EdgeTransfer(StrictModel):
+    action: Literal["claim","result"]
+    ticket: str=Field(default="",max_length=48)
+    url: str=Field(default="",max_length=160)
+    text: str=Field(default="",max_length=4000)
+    truncated: bool=False
+    error: Literal["EDGE_MISSING","EDGE_TIMEOUT","EDGE_OFF","EDGE_LOGIN"]|None=None
 
 class PageTest(InfoFetch):
     search_model: SearchModelRef | None=None
@@ -1012,7 +1021,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.get(prefix+"/health")
     async def health(request:Request):
-        return {"version":__version__,"ui_contract":UI_CONTRACT,"readiness":"ready","db_schema":46,"privacy_governance":True,"role_exchange":True,"companion_policy":True,"character_evolution":True,"memory_lineage":True,"structured_memory":True,"life_events":True,"persona_versions":True,"channel_retention":True,"channel_governance":True,"channel_scheduled_drafts":True,"channel_model_drafts":True,"channel_mock_drafts":True,"bilibili_article_workflow":True,"x_protocol_sandbox":True,"qq_protocol_sandbox":True,"channel_accounts":True,"local_file_assets":True,"image_resource_policy":True,"comfyui_image_generation":True,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
+        return {"edge_reader":True,"version":__version__,"ui_contract":UI_CONTRACT,"readiness":"ready","db_schema":46,"privacy_governance":True,"role_exchange":True,"companion_policy":True,"character_evolution":True,"memory_lineage":True,"structured_memory":True,"life_events":True,"persona_versions":True,"channel_retention":True,"channel_governance":True,"channel_scheduled_drafts":True,"channel_model_drafts":True,"channel_mock_drafts":True,"bilibili_article_workflow":True,"x_protocol_sandbox":True,"qq_protocol_sandbox":True,"channel_accounts":True,"local_file_assets":True,"image_resource_policy":True,"comfyui_image_generation":True,"live_image_generation":True,"mock_image_generation":True,"mock_vision_attachments":True,"vision_chat_completions":True,"image_library":True,"local_avatar_assets":True,"audio_resources":True,"tts_playback":True,"auto_speech":True,"media_foundation":True,"stt_recording":True,"provider":"mock","model_gateway":True,"group_chat":True,"memory":True,"social":True,"provider_presets":True,"private_context":True,"ai_drafts":True,"scheduled_tasks":True,"proactive_tasks":True,"channel_review":True}
 
     @app.get(prefix+"/session")
     async def session(request:Request):
@@ -1868,6 +1877,11 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     async def page_dns(body:InfoFetch,svc:Auth):
         return {"mode":await info(svc).check_page_dns(body.url)}
 
+    @app.post(prefix+"/runs/{rid}/edge-read")
+    async def edge_read(rid:UUID,body:EdgeTransfer,svc:Auth):
+        from .edge_reader import transfer
+        return transfer(svc,str(rid),body)
+
     @app.post(prefix+"/info/page-test")
     async def page_test(body:PageTest,svc:Auth):
         from .page_read import read
@@ -2196,7 +2210,7 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
 
     @app.post(prefix+"/conversations/{cid}/messages",status_code=202)
     async def send(cid:UUID,body:MessageDraft,svc:Auth):
-        return svc.submit(str(cid),str(body.client_message_id),body.content,body.approved_model_id,body.approved_model_revision,body.max_turns,str(body.mention_ids[0]) if body.mention_ids else None,body.group_approval,body.context_approval,body.include_group_memory,body.auto_context,body.tool_mode,body.tool_confirm,body.tool_revision,[str(a) for a in body.attachment_ids],body.vision_approval,body.lookup_revision,body.page_url)
+        return svc.submit(str(cid),str(body.client_message_id),body.content,body.approved_model_id,body.approved_model_revision,body.max_turns,str(body.mention_ids[0]) if body.mention_ids else None,body.group_approval,body.context_approval,body.include_group_memory,body.auto_context,body.tool_mode,body.tool_confirm,body.tool_revision,[str(a) for a in body.attachment_ids],body.vision_approval,body.lookup_revision,body.page_url,body.edge_read)
 
     @app.get(prefix+"/runs/{rid}")
     async def snapshot(rid:UUID,svc:Auth):

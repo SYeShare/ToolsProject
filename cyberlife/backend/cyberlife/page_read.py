@@ -116,9 +116,11 @@ def search_terms(url,share):
     return url
 
 
-async def read(tools,url,check,attempts,fallback,share=""):
+async def read(tools,url,check,attempts,fallback,share="",*,edge_run=None):
     tools=copy(tools)
     channels=["DeepSeek"]+(["本地读取","搜索摘要"] if fallback else [])
+    if edge_run and fallback:
+        channels.insert(2,"Edge")
     for index,channel in enumerate(channels):
         step={"channel":channel}
         attempts.append(step)
@@ -130,6 +132,9 @@ async def read(tools,url,check,attempts,fallback,share=""):
                 page=await tools.fetch(url,recheck=check)
             elif index==1:
                 page=await local(tools,url,check,step)
+            elif channel=="Edge":
+                from .edge_reader import request
+                page=await request(tools,edge_run,url,check)
             else:
                 query=search_terms(url,share)
                 step["query_kind"]="title" if query!=url else "url"
@@ -170,6 +175,7 @@ async def read(tools,url,check,attempts,fallback,share=""):
                 err=Problem(code,"读取失败",502)
             step["code"]=err.code
             if index+1==len(channels) or err.code not in {
+                "EDGE_TIMEOUT","EDGE_OFF","EDGE_MISSING","EDGE_LOGIN",
                 "PAGE_EMPTY","PAGE_RESTRICTED","INFO_PROVIDER_ERROR","PAGE_HTTP","PAGE_FORMAT",
                 "NETWORK_TIMEOUT","INFO_NETWORK_ERROR","PAGE_TOO_LARGE"
             } or (index==0 and step.get("http") in (400,401,402,403,429)):

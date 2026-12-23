@@ -8,7 +8,8 @@ import {active} from '../types'
 export type InfoPolicy={fallback?:boolean;public_pages?:boolean;public_search?:boolean;mode:MemoryMode;revision:number;valid:boolean;expires_at:string|null}
 export type InfoAudit={id:string;kind:string;query:string;status:string;source:string;elapsed_ms:number|null;error_code:string|null;created_at:string}
 type Approval={attachment_ids?:string[];vision_approval?:string;approved_model_id?:string;approved_model_revision?:number;group_approval?:string;context_approval?:string;include_group_memory?:boolean;auto_context?:boolean}
-type Pending=({kind:'send';page_url?:string;lookup_revision?:number;draftRevision:number;key:string;content:string;maxTurns:number;mention:string}|{kind:'retry';key:string;id:string}) & {approval:Approval}
+import {handleEdge,useEdgeReader} from '../edgeReader'
+type Pending=({kind:'send';edge_read?:boolean;page_url?:string;lookup_revision?:number;draftRevision:number;key:string;content:string;maxTurns:number;mention:string}|{kind:'retry';key:string;id:string}) & {approval:Approval}
 export function LocalChat({onNetwork,onBudget,input,onDraft,conversation,role,roles,model,groupReady,groupExternal,runtimeBlocked,onManageMembers,onRun,onUsage,onNavLock}:{
   onNetwork:()=>void
   onBudget:()=>void
@@ -21,6 +22,8 @@ export function LocalChat({onNetwork,onBudget,input,onDraft,conversation,role,ro
   const [attachments,setAttachments]=useState<Attachment[]>([])
   useEffect(()=>setAttachments([]),[conversation.id])
   const [toolPhase,setToolPhase]=useState('')
+  const edgeReady=useEdgeReader()
+  const edgeRun=useRef('')
   const [infoPolicy,setInfoPolicy]=useState<InfoPolicy|null>(null)
   const [infoAudit,setInfoAudit]=useState<InfoAudit[]>([])
   useEffect(()=>{const c=new AbortController();setInfoPolicy(null);void Promise.all([api<InfoPolicy>('/conversations/'+conversation.id+'/info-policy',{signal:c.signal}),api<{items:InfoAudit[]}>('/conversations/'+conversation.id+'/info-audit',{signal:c.signal})]).then(([p,a])=>{if(!c.signal.aborted){setInfoPolicy(p);setInfoAudit(a.items)}}).catch(()=>{});return()=>c.abort()},[conversation.id])
@@ -132,6 +135,14 @@ export function LocalChat({onNetwork,onBudget,input,onDraft,conversation,role,ro
           const turn=event.turn_index??1
           const key=id+':'+turn
           if(event.name==='tool.progress'){
+            if(event.phase==='edge'){
+              setToolPhase('正在获取 Edge 中的知乎回答…')
+              if(edgeRun.current===id){
+                edgeRun.current=''
+                void handleEdge(id,c.signal)
+              }
+              return
+            }
             const searching=event.phase==='searching'
             setToolPhase(searching?'正在获取联网资料…':event.phase==='failed'?'查询未完成，正在回复…':'已获取资料，正在回复…')
             if(!searching)void api<{items:InfoAudit[]}>(root+'/info-audit',{signal:c.signal})
@@ -210,7 +221,8 @@ export function LocalChat({onNetwork,onBudget,input,onDraft,conversation,role,ro
     if(busyRef.current)return
     setWorking(true);setOperation(operation);setRejected(null);setError('')
     try{
-      const result=await api<Accepted>(operation.kind==='send'?root+'/messages':'/runs/'+operation.id+'/retry',{method:'POST',body:operation.kind==='send'?{client_message_id:operation.key,lookup_revision:operation.lookup_revision,page_url:operation.page_url,content:operation.content,max_turns:operation.maxTurns,mention_ids:operation.mention?[operation.mention]:[],...operation.approval}:{client_request_id:operation.key,...operation.approval}})
+      const result=await api<Accepted>(operation.kind==='send'?root+'/messages':'/runs/'+operation.id+'/retry',{method:'POST',body:operation.kind==='send'?{client_message_id:operation.key,lookup_revision:operation.lookup_revision,edge_read:operation.edge_read,page_url:operation.page_url,content:operation.content,max_turns:operation.maxTurns,mention_ids:operation.mention?[operation.mention]:[],...operation.approval}:{client_request_id:operation.key,...operation.approval}})
+      edgeRun.current=operation.kind==='send'&&operation.edge_read?result.run_id:''
       setOperation(null)
       if(operation.kind==='send'){
         // 预览和查询期间仍可编辑。只清空这次实际提交的草稿版本。
@@ -288,7 +300,7 @@ export function LocalChat({onNetwork,onBudget,input,onDraft,conversation,role,ro
   }
   async function sendPrepared(content:string,page_url?:string){
     const a=await approval();if(!a)return
-    const op:Pending={kind:'send',draftRevision,page_url,lookup_revision:!content.startsWith('【浏览器摘录】')&&infoPolicy?.valid&&infoPolicy.public_search?infoPolicy.revision:undefined,key:crypto.randomUUID(),content,maxTurns:group?maxTurns:1,mention:group?mention:'',approval:a}
+    const op:Pending={kind:'send',edge_read:!!(!group&&edgeReady&&infoPolicy?.valid&&infoPolicy.fallback&&/https:\/\/www\.zhihu\.com\/question\/\d+\/answer\/\d+/.test(content)&&!content.startsWith('【浏览器摘录】')),draftRevision,page_url,lookup_revision:!content.startsWith('【浏览器摘录】')&&infoPolicy?.valid&&infoPolicy.public_search?infoPolicy.revision:undefined,key:crypto.randomUUID(),content,maxTurns:group?maxTurns:1,mention:group?mention:'',approval:a}
     if(a.auto_context)void dispatch(op)
     else if(group)void confirmGroup(op)
     else if(useContext&&model?.provider==='openai_compatible')void previewContext(op)

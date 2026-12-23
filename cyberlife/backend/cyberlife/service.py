@@ -1078,7 +1078,7 @@ class ChatService:
         self.db.event(rid,"run.queued",status="queued")
         return rid
 
-    def submit(self,cid,client_id,content,approved_model_id=None,approved_model_revision=None,max_turns=None,mention=None,group_approval=None,context_approval=None,include_memory=False,auto_context=False,tool_mode="off",tool_confirm=False,tool_revision=None,attachment_ids=(),vision_approval=None,lookup_revision=None,page_url=None):
+    def submit(self,cid,client_id,content,approved_model_id=None,approved_model_revision=None,max_turns=None,mention=None,group_approval=None,context_approval=None,include_memory=False,auto_context=False,tool_mode="off",tool_confirm=False,tool_revision=None,attachment_ids=(),vision_approval=None,lookup_revision=None,page_url=None,edge_read=False):
         conv=self.conversation(cid)
         from .vision import Vision
         vision=Vision(self)
@@ -1096,7 +1096,7 @@ class ChatService:
                 if [a["asset_id"] for a in vision.saved(previous["id"])]!=attachment_ids:
                     raise Problem("IDEMPOTENCY_CONFLICT","相同消息ID的图片不同",409)
                 previous_snap=json.loads(self.db.one("SELECT model_snapshot_json FROM turns WHERE run_id=? AND turn_index=1",(previous["run_id"],))["model_snapshot_json"])
-                if previous_snap.get("requested_tool_mode","off")!=tool_mode or previous_snap.get("lookup_revision")!=lookup_revision or previous_snap.get("page_url")!=page_url:
+                if previous_snap.get("requested_tool_mode","off")!=tool_mode or previous_snap.get("lookup_revision")!=lookup_revision or previous_snap.get("page_url")!=page_url or previous_snap.get("edge_read",False)!=edge_read:
                     raise Problem("IDEMPOTENCY_CONFLICT","相同消息ID的联网模式不同",409)
                 return self.accepted(previous["run_id"])
             self.check_capacity(cid)
@@ -1133,6 +1133,8 @@ class ChatService:
                 for snap in plan:
                     self.approve(snap,approved_model_id,approved_model_revision)
                 self.approve_context(cid,plan,["send",client_id,content,mention],content,context_approval)
+            if edge_read:
+                plan[0]["edge_read"]=True
             if page_url is not None:
                 from .auto_info import validate_page
                 if lookup_revision is None or conv["kind"]!="private" or plan[0]["model"]["provider"]=="mock":
@@ -1529,6 +1531,10 @@ class ChatService:
                         live=self.run(rid)
                         if live["status"]!="running" or live["execution_token"]!=token or self.paused or self.closing or self.storage_fault:
                             raise Problem("APPROVAL_REQUIRED","本次查询已停止",403)
+                    if snap.get("edge_read") and snap.get("auto_page") and not group:
+                        from .edge_reader import eligible
+                        if eligible(snap["auto_page"]):
+                            lookup["edge_run"]=rid
                     stream=role_reply(self,adapter,request,cid,trigger["content"],lookup,live_lookup)
                 elif tool_mode!="off":
                     from .tool_runtime import execute

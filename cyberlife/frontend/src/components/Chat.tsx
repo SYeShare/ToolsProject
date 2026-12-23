@@ -1,4 +1,5 @@
 import type {TurnMetrics} from '../types'
+import {useEdgeReader} from '../edgeReader'
 import {PageAttempts} from './PageAttempts'
 import {api} from '../api/client'
 import {useEffect,useLayoutEffect,useRef,useState} from 'react'
@@ -60,6 +61,7 @@ export function Chat(p:Props){
   const [newBelow,setNewBelow]=useState(false)
   const [mentionOpen,setMentionOpen]=useState(false)
   const [more,setMore]=useState(false)
+  const edgeReady=useEdgeReader()
   const excerpt=useRef<HTMLDialogElement>(null)
   const [clip,setClip]=useState('')
   const [clipOpen,setClipOpen]=useState(false)
@@ -219,7 +221,7 @@ export function Chat(p:Props){
     {offer&&<div className="lookup-result" style={{overflowWrap:'anywhere'}}>
       {!url?'阅读仅支持一条不带查询参数或片段的公开 HTTPS 链接。':!online?'如需读取链接，请先开启地球开关。':
         !p.infoPolicy?.fallback?<button className="secondary" disabled={p.busy} onClick={()=>p.onInfoPolicy?.('auto')}>{p.infoPolicy?.public_pages?'当前仅 DeepSeek · 启用本地读取和搜索补充':'开启本会话自动阅读'}</button>:
-        <span data-auto-page>发送时自动交给 DeepSeek 阅读，可能计费。请勿发送私密链接，点击地球可关闭。<br/>{url}</span>}
+        <span data-auto-page>发送时自动交给 DeepSeek 阅读，可能计费。请勿发送私密链接，点击地球可关闭。{/^https:\/\/www\.zhihu\.com\/question\/\d+\/answer\/\d+\/?$/.test(url)&&(edgeReady?' · Edge 已连接，公开读取失败后尝试登录页，最多计 4 次额度':' · 如需登录页，请在本页点击 CyberLife 扩展连接 Edge')}<br/>{url}</span>}
     </div>}
     <div className="composer">
       {!p.demo&&<button ref={toggle} className="icon-button more-toggle" aria-label="更多功能" title="更多功能" aria-expanded={more}

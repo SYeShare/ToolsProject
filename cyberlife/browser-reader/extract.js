@@ -1,8 +1,12 @@
 // Executed only in the active tab's isolated world. No network or storage access.
-function extractPage(){
+function extractPage(expected=null){
   const u=new URL(location.href)
   if(!['https:','http:'].includes(u.protocol))return null
-  const range=window.getSelection()
+  if(expected){
+    if(u.origin!=='https://www.zhihu.com'||(u.origin+u.pathname).replace(/\/$/,'')!==expected.replace(/\/$/,''))return {error:'EDGE_LOGIN'}
+    if(document.querySelector('iframe[src*="captcha"],.Captcha,.SignFlow')||/安全验证|访问受限/.test(document.title))return {error:'EDGE_LOGIN'}
+  }
+  const range=expected?null:window.getSelection()
   const selection=range?.toString().trim()
   const zhihu=['www.zhihu.com','m.zhihu.com','zhihu.com'].includes(u.hostname)
   const id=/\/answer\/(\d+)\/?$/.exec(u.pathname)?.[1]
@@ -22,12 +26,13 @@ function extractPage(){
     let root
     if(id&&zhihu){
       const answer=[...document.querySelectorAll('.AnswerItem')].find(el=>
-        el.dataset.zop?.includes('"itemId":'+id+',')||el.dataset.zop?.includes('"itemId":'+id+'}')||
-        [...el.querySelectorAll('a[href],meta[itemprop=url]')].some(a=>{
+        /"itemId"\s*:\s*"?(\d+)"?\s*[,}]/.exec(el.dataset.zop||'')?.[1]===id||
+        [...el.querySelectorAll(expected?'meta[itemprop=url],.ContentItem-time a[href],.ContentItem-title a[href]':'a[href],meta[itemprop=url]')].some(a=>{
           try{return new URL(a.href||a.content,u).pathname.replace(/\/$/,'').endsWith('/answer/'+id)}
           catch{return false}
         }))
-      root=answer?.querySelector('.RichContent-inner,.RichText')
+      root=answer?.querySelector('.RichContent-inner')||answer?.querySelector('.RichText')
+      if(expected&&root?.closest('.is-collapsed'))return {error:'EDGE_MISSING'}
       if(!root||!visible(root))return null
     }else if(feed){
       const choices=new Set()
@@ -72,6 +77,7 @@ function extractPage(){
     body=lines.join('').replace(/[ \t]+/g,' ').replace(/\s*\n\s*/g,'\n').trim()
   }
   if(!body)return null
+  if(expected)return {text:body.slice(0,4000),truncated:body.length>4000}
   if(card){
     const heading=card.querySelector('.ContentItem-title,h1,h2')||card.closest('.TopstoryItem')?.querySelector('.ContentItem-title')
     title=heading?.innerText?.trim()||'知乎 · 网页摘录'

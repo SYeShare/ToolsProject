@@ -384,6 +384,10 @@ GET /info/status 增加 follow_role，provider 保留无角色请求所用的系
 
 分享请求新增可选布尔 contextual，默认 false。沿用任务 options、列表 life_options 和现有消息，数据库结构不变。requested_quiet 表示用户近期希望暂停。
 
+## 2026-12-23 · 1.0.0-rc.27.5 Edge 辅助阅读
+
+普通消息 edge_read 缺省 false，纳入幂等校验。认证 POST /runs/{rid}/edge-read 的 claim 返回一次性 ticket 和 url，result 提供相同 ticket、url 及 text/truncated 或 error。任务和票据不入库，撤销后拒收，正文走原有 15 分钟预览。
+
 ## 2026-12-21 · 1.0.0-rc.27.4 浏览器摘录与搜索匹配
 
 info-policy 增加 share_title，旧策略默认关闭。搜索 attempts 返回 query_kind、matched 和 total。PAGE_UNRELATED 不注入摘要。私聊消息以【浏览器摘录】开头时跳过自动查询，引用作为普通聊天内容保存。

@@ -544,6 +544,10 @@ try{
     const pageRead='document.querySelector("[aria-label=本次阅读公开链接]")'
     const automatic='document.querySelector("[data-auto-page]")'
     await check('!!'+automatic+'&&!'+pageRead,'automatic reading without checkbox')
+    await evaluate('window.postMessage({type:"cyber-edge-result",ready:true},location.origin)')
+    await check(automatic+'.textContent.includes("Edge 已连接")','temporary Edge connection')
+    await evaluate('window.postMessage({type:"cyber-edge-result",ready:false},location.origin)')
+    await check('!'+automatic+'.textContent.includes("Edge 已连接")','temporary Edge disconnect')
     await click('document.querySelector(".more-toggle")')
     await click(button('浏览器摘录'))
     await check('!!document.querySelector("dialog[open] [aria-label=摘录预览]")','browser excerpt dialog')
@@ -559,6 +563,10 @@ try{
         const location={href:'https://www.zhihu.com/question/88/answer/456?token=private'}
         const window={getSelection:()=>null}
         ${extractor}
+        const target=fixture.querySelectorAll('.AnswerItem')[1]
+        target.dataset.zop='{"itemId": 456}'
+        const read=extractPage('https://www.zhihu.com/question/88/answer/456')
+        if(read?.text!=='目标正文'||extractPage('https://www.zhihu.com/question/88/answer/123')?.text)throw Error('wrong answer')
         return extractPage()?.text
       }finally{fixture.remove()}
     })()`)

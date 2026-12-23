@@ -275,7 +275,7 @@ async def page_reply(info,adapter,request,cid,text,plan,live):
         result["attempts"]=[]
         grant=info.policy(cid)
         page=await read(tools,url,check,result["attempts"],grant.get("fallback",False),
-                        text if grant.get("share_title") else "")
+                        text if grant.get("share_title") else "",edge_run=plan.get("edge_run"))
         check()
         body=page["text"].strip()
         result["summary"]=page.get("summary",False)

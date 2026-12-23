@@ -384,6 +384,10 @@ GET /info/status 增加 follow_role，provider 保留无角色请求所用的系
 
 分享请求新增可选布尔 contextual，默认 false。沿用任务 options、列表 life_options 和现有消息，数据库结构不变。requested_quiet 表示用户近期希望暂停。
 
+## 2026-12-23 · 1.0.0-rc.27.7 长文读取
+
+Edge result.text 上限 16000 字符。聊天的 lookup.source_cut 表示来源截断，cut_reason 表示入模上限，omitted 表示因正文额外省去的早期消息条数。手工摘录与独立 /info/fetch 接口原上限保留。
+
 ## 2026-12-23 · 1.0.0-rc.27.6 Edge 连接检查
 
 扩展后台 probe 查询站点权限，不访问页面。搜索阶段 edge_skipped 标明标准回答未启用 Edge，旧记录不推断。

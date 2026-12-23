@@ -1464,7 +1464,8 @@ class ChatService:
                             raise Problem("REVISION_CONFLICT","角色绑定已修改，请重新发送",409)
                         from .auto_info import lookup_plan
                         page=snap.get("page_url") or snap.get("auto_page")
-                        lookup=None if snap.get("lookup",{}).get("kind")=="page" else lookup_plan(self,cid,trigger["content"],snap["lookup_revision"],model,estimate(),page)
+                        reclaim=sum(size(m["content"])+16 for m in history[:-1]) if page else 0
+                        lookup=None if snap.get("lookup",{}).get("kind")=="page" else lookup_plan(self,cid,trigger["content"],snap["lookup_revision"],model,estimate(),page,reclaim)
                         if lookup and lookup.get("skip"):
                             snap["lookup"]={"status":"skipped","code":lookup["skip"]}
                             if page:

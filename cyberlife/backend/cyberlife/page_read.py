@@ -79,7 +79,7 @@ async def local(tools,url,check,step):
                             raise Problem("PAGE_FORMAT","无法解析网页",502) from None
                         text="\n".join(line.strip() for line in "".join(parser.parts).splitlines() if line.strip())
                     ok=True
-                    return {"text":text[:4000],"truncated":len(text)>4000}
+                    return {"text":text[:16000],"truncated":len(text)>16000}
         finally:
             tools.finish_call(call,"completed" if ok else "failed",started,0)
 

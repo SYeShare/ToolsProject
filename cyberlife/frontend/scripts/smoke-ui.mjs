@@ -573,6 +573,14 @@ try{
         target.dataset.zop='{"itemId": 456}'
         const read=extractPage('https://www.zhihu.com/question/88/answer/456')
         if(read?.text!=='目标正文'||extractPage('https://www.zhihu.com/question/88/answer/123')?.text)throw Error('wrong answer')
+        const paragraph=target.querySelector('p')
+        paragraph.textContent='长'.repeat(6000)+'末尾'
+        const whole=extractPage('https://www.zhihu.com/question/88/answer/456')
+        if(whole.truncated||!whole.text.endsWith('末尾'))throw Error('shortened article')
+        paragraph.textContent='长'.repeat(15999)+'🌏后'
+        const limited=extractPage('https://www.zhihu.com/question/88/answer/456')
+        if(!limited.truncated||!limited.text.endsWith('🌏'))throw Error('wrong Unicode boundary')
+        paragraph.textContent='目标正文'
         return extractPage()?.text
       }finally{fixture.remove()}
     })()`)

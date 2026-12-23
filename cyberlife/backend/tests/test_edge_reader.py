@@ -21,10 +21,15 @@ def test_edge(tmp_path,monkeypatch,case):
     monkeypatch.setenv("CYBERLIFE_API_KEY_TEST","mock-model")
     monkeypatch.setenv("CYBERLIFE_SEARCH_DEEPSEEK_KEY","mock-search")
     requests=[]
+    article="EDGE_SENTINEL"+"网页内容"*1500+"END_MARKER"
     def handler(req):
         requests.append(req.url.path)
         if req.url.path.endswith("/chat/completions"):
-            assert ("EDGE_SENTINEL" in req.content.decode())==(case=="success")
+            if case=="success" and URL in req.content.decode():
+                assert article in req.content.decode()
+                assert "EARLY_HISTORY" not in req.content.decode()
+            else:
+                assert "EDGE_SENTINEL" not in req.content.decode()
             return stream(chunk({"content":"Answer"}),chunk({},"stop"),usage(35,7))
         if req.url.path.endswith("/tools/search"):
             return httpx.Response(200,json={"results":[{"title":"Title","url":URL,"snippet":"摘要"}]})
@@ -33,6 +38,11 @@ def test_edge(tmp_path,monkeypatch,case):
         model,cid=setup(c,True)
         config(c)
         root="/api/v1/conversations/"+cid
+        if case=="success":
+            from test_model_tools import run as chat
+            for i in range(3):
+                m=payload(c,model,content=("EARLY_HISTORY" if not i else "聊天")+"长"*3500,tool_mode="off",tool_confirm=False)
+                assert chat(c,cid,m)[0]["status"]=="completed"
         p=c.patch(root+"/info-policy",json=dict(mode="auto",expected_revision=0,
             confirm=True,public_search=True,public_pages=True,fallback=True)).json()
         body=payload(c,model,content="私聊 "+URL,tool_mode="off",tool_confirm=False,
@@ -58,7 +68,7 @@ def test_edge(tmp_path,monkeypatch,case):
                 c.patch(root+"/info-policy",json=dict(mode="off",expected_revision=p["revision"],confirm=True))
                 assert c.post(endpoint,json={**result,"text":"EDGE_SENTINEL"}).status_code!=200
                 return
-            if case=="success":result["text"]="EDGE_SENTINEL"
+            if case=="success":result["text"]=article
             else:result["error"]="EDGE_OFF"
             assert c.post(endpoint,json=result).status_code==200
             assert c.post(endpoint,json=result).status_code==409
@@ -67,7 +77,25 @@ def test_edge(tmp_path,monkeypatch,case):
         data=c.get(run).json()
         assert data["status"]=="completed",data
         lookup=data["turn_metrics"][0]["lookup"]
+        if case=="success":
+            assert lookup["received"]==lookup["supplied"]==len(article)
+            assert lookup["omitted"]>0 and not lookup["cut_reason"]
+            assert "EARLY_HISTORY" in c.get(root+"/messages").text
         assert lookup["summary"]==(case!="success")
         assert bool(lookup["attempts"][-1].get("edge_skipped"))==(case=="old")
         assert any(a["channel"]=="Edge" for a in lookup["attempts"])==(case!="old")
         assert c.post(root+"/messages",json=body).json()["run_id"]==rid
+
+
+def test_page_budget():
+    from types import SimpleNamespace
+    from cyberlife.auto_info import page_budget
+    from cyberlife.service import Problem
+    def check(model,amount,stamp):
+        if amount>model.get("money",100000):
+            raise Problem("MONEY_BUDGET_EXCEEDED","budget",429)
+    svc=SimpleNamespace(billing=SimpleNamespace(check_money=check))
+    model={"context_tokens":32768}
+    assert page_budget(svc,model,31214,26000,50000)==(32768,1170,27170,"CONTEXT_LIMIT")
+    assert page_budget(svc,model,8000,0,10500)==(10500,2116,2116,"TOKEN_LIMIT")
+    assert page_budget(svc,dict(model,money=9700),8000,3000,50000)==(9700,1316,4316,"MONEY_BUDGET_EXCEEDED")

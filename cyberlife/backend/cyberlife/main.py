@@ -759,7 +759,7 @@ class EdgeTransfer(StrictModel):
     action: Literal["claim","result"]
     ticket: str=Field(default="",max_length=48)
     url: str=Field(default="",max_length=160)
-    text: str=Field(default="",max_length=4000)
+    text: str=Field(default="",max_length=16000)
     truncated: bool=False
     error: Literal["EDGE_MISSING","EDGE_TIMEOUT","EDGE_OFF","EDGE_LOGIN"]|None=None
 

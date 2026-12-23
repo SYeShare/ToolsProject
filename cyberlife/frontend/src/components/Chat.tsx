@@ -46,6 +46,10 @@ function LookupResult({item,onNetwork}:{onNetwork?:()=>void;item:NonNullable<Tur
     {item.kind==='page'?(item.status==='completed'?(item.summary?'未读到原文，仅有搜索摘要':'网页已读取'):'网页'+(item.status==='skipped'?'未读取':'读取失败')+' · '+stage+' · '+code):item.status==='declined'?'角色选择直接回复，未搜索':item.status==='skipped'?'未联网':label+(item.status==='completed'?'查询成功':'查询失败')}
     <PageAttempts items={item.attempts}/>
     {item.preview&&<> · 保留 {item.received} 字，模型收到 {item.supplied} 字
+      {item.source_cut&&' · 来源截断，已保留前段'}
+      {item.cut_reason&&' · 仅发送前段（'+({CONTEXT_LIMIT:'模型上下文不足',TOKEN_LIMIT:'剩余 Token 预算不足',MONEY_BUDGET_EXCEEDED:'金额预算不足',PAGE_LIMIT:'单次阅读上限'} as Record<string,string>)[item.cut_reason]+'）'}
+      {!item.cut_reason&&item.received===item.supplied&&' · 已发送全部保留内容'}
+      {!!item.omitted&&' · 本轮少带 '+item.omitted+' 条早期消息，历史已保留'}
       <button className="secondary" onClick={show}>{(preview?'收起':'查看')+(item.summary?'摘要':'正文')+(preview?'':'（15 分钟内）')}</button>
       {preview&&<pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',maxHeight:300,overflow:'auto'}}>{Array.from(preview).slice(0,item.supplied).join('')}{(item.received??0)>(item.supplied??0)&&'\n—— 以下未发给模型 ——\n'+Array.from(preview).slice(item.supplied).join('')}</pre>}</>}
     {item.source&&' · '+item.source}{item.code&&' · '+(item.kind==='page'&&item.code==='SEARCH_KEY_REQUIRED'?'网页阅读需要独立的 CYBERLIFE_SEARCH_DEEPSEEK_KEY':lookupErrors[item.code]??'未获取到实时资料')}

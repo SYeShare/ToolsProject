@@ -77,7 +77,10 @@ function extractPage(expected=null){
     body=lines.join('').replace(/[ \t]+/g,' ').replace(/\s*\n\s*/g,'\n').trim()
   }
   if(!body)return null
-  if(expected)return {text:body.slice(0,4000),truncated:body.length>4000}
+  if(expected){
+    const chars=Array.from(body)
+    return {text:chars.slice(0,16000).join(''),truncated:chars.length>16000}
+  }
   if(card){
     const heading=card.querySelector('.ContentItem-title,h1,h2')||card.closest('.TopstoryItem')?.querySelector('.ContentItem-title')
     title=heading?.innerText?.trim()||'知乎 · 网页摘录'

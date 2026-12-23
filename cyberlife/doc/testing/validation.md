@@ -677,3 +677,7 @@ model_tools、auto_info、info_network、search_providers、memory_policy、grou
 ## 2026-12-23 · 1.0.0-rc.27.6 Edge 连接检查
 
 隔离 edge_reader、page_read、awareness、auto_info、followup、model_tools、page_dns 共 86 项通过。npm 构建、node scripts/smoke-ui.mjs --local、扩展后台模拟及权限弹窗时序八项通过。未操作用户浏览器或真实账号，待 Q100-N46 验证。
+
+## 2026-12-23 · 1.0.0-rc.27.7 长文读取
+
+隔离 edge_reader、page_read、awareness、auto_info、followup、model_tools、page_dns、search_providers、info_network、context 共 110 项通过。模拟长历史校验超过 6000 字符的回答末尾进入模型请求且原始历史未删除。覆盖 Token、上下文与金额上限。前端构建与 node scripts/smoke-ui.mjs --local 通过，包含扩展正文及 16000 字符 Unicode 边界。未操作正式服务或访问用户知乎页面。

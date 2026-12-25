@@ -53,7 +53,7 @@ async function init(){
   if(!/^http:\/\/(127\.0\.0\.1|localhost):8765\//.test(tab.url))return preview()
   editor.hidden=true
   document.querySelector('h2').textContent='CyberLife · 知乎辅助阅读'
-  editor.nextElementSibling.textContent='仅连接当前页面，刷新或关闭后失效。已开启联网的私聊发送知乎回答链接时，公开读取失败后可使用当前登录状态读取正文并交给聊天模型。优先使用本窗口现有回答页，否则打开后台页。每次计 1 次阅读额度。无需复制。'
+  editor.nextElementSibling.textContent='仅连接当前页面，刷新或关闭后失效。已开启联网的私聊发送知乎回答链接时，优先使用当前登录状态读取正文并交给聊天模型。优先使用本窗口现有回答页，否则打开后台页。每次计 1 次阅读额度。无需复制。'
   const [{result:app}]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:async()=>{
     const health=await fetch('/api/v1/health',{cache:'no-store',redirect:'error'}).then(r=>r.json())
     return health.private_context===true&&!!health.ui_contract&&health.edge_reader===true

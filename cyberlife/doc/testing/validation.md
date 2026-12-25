@@ -693,3 +693,7 @@ model_tools、auto_info、info_network、search_providers、memory_policy、grou
 ## 2026-12-25 · 1.0.0-rc.27.10
 
 pytest edge_bridge、edge_reader、article、desktop、model_tools 共 55 项通过。模拟重启、错误来源、过期与重复请求、撤销、单页冲突、模型收到目标正文。前端构建通过，初次 UI 回归因未同步更新日志失败，补齐后 smoke-ui.mjs --local 通过，含配对码生成取消。node frontend/scripts/smoke-edge-bridge.mjs 用独立 Edge 临时副本、预授站点与模拟密钥验证环回 Origin 和连续签名轮询通过。扩展脚本语法通过。未连接用户实际浏览器，未访问真实知乎、未调用付费模型、未重启正式服务。真实授权和登录态见 Q100-N50。
+
+## 2026-12-25 · rc.27.11 知乎优先读取
+
+隔离 pytest edge_bridge、edge_reader、article、model_tools、auto_info 59 项及 page_read、page_dns、info_network 36 项通过。覆盖在线成功只走 Edge、超时与验证页回退、未连接顺序、DeepSeek 拒绝后停止、长文及普通聊天。前端构建、smoke-ui.mjs --local、smoke-edge-bridge.mjs 和 popup.js 语法检查通过。未重启正式服务或访问真实登录态，待验 Q100-N51。

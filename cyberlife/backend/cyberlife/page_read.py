@@ -122,7 +122,7 @@ async def read(tools,url,check,attempts,fallback,share="",*,edge_run=None,extend
     tools.article_limit=40000 if extended else 16000
     channels=["DeepSeek"]+(["本地读取","搜索摘要"] if fallback else [])
     if edge_run and fallback:
-        channels.insert(2,"Edge")
+        channels.insert(0,"Edge")
     for index,channel in enumerate(channels):
         step={"channel":channel}
         attempts.append(step)
@@ -130,9 +130,9 @@ async def read(tools,url,check,attempts,fallback,share="",*,edge_run=None,extend
         start=monotonic()
         try:
             check()
-            if index==0:
+            if channel=="DeepSeek":
                 page=await tools.fetch(url,recheck=check)
-            elif index==1:
+            elif channel=="本地读取":
                 page=await local(tools,url,check,step)
             elif channel=="Edge":
                 from .edge_reader import request
@@ -182,7 +182,7 @@ async def read(tools,url,check,attempts,fallback,share="",*,edge_run=None,extend
                 "EDGE_TIMEOUT","EDGE_OFF","EDGE_MISSING","EDGE_LOGIN",
                 "PAGE_EMPTY","PAGE_RESTRICTED","INFO_PROVIDER_ERROR","PAGE_HTTP","PAGE_FORMAT",
                 "NETWORK_TIMEOUT","INFO_NETWORK_ERROR","PAGE_TOO_LARGE"
-            } or (index==0 and step.get("http") in (400,401,402,403,429)):
+            } or (channel=="DeepSeek" and step.get("http") in (400,401,402,403,429)):
                 raise err from None
         finally:
             step["ms"]=round((monotonic()-start)*1000)

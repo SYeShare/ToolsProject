@@ -93,5 +93,7 @@ def test_paired_read(tmp_path,monkeypatch):
         assert send(c,message("result",id=rid,body={**result,"url":URL+"1"}),key).status_code==403
         assert send(c,message("result",id=rid,body=result),key).status_code==200
         assert "PAIRED_ANSWER" not in c.get(run+"/events").text
-        assert c.get(run).json()["status"]=="completed"
+        data=c.get(run).json()
+        assert data["status"]=="completed"
+        assert [step["channel"] for step in data["turn_metrics"][0]["lookup"]["attempts"]]==["Edge"]
         assert send(c,message("result",id=rid,body=result),key).status_code!=200

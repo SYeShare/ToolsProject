@@ -16,7 +16,7 @@ def test_allowlist():
     assert not eligible(URL.replace("https","http"))
 
 
-@pytest.mark.parametrize("case",["success","offline","old","cancel","split"])
+@pytest.mark.parametrize("case",["success","offline","restricted","old","cancel","split"])
 def test_edge(tmp_path,monkeypatch,case):
     monkeypatch.setenv("CYBERLIFE_API_KEY_TEST","mock-model")
     monkeypatch.setenv("CYBERLIFE_SEARCH_DEEPSEEK_KEY","mock-search")
@@ -76,6 +76,7 @@ def test_edge(tmp_path,monkeypatch,case):
                 return
             if case=="split":result["text"]="EDGE_SENTINEL"+"中"*11212+"END_MARKER"
             elif case=="success":result["text"]=article
+            elif case=="restricted":result["text"]="请输入验证码"
             else:result["error"]="EDGE_OFF"
             assert c.post(endpoint,json=result).status_code==200
             assert c.post(endpoint,json=result).status_code==409
@@ -92,7 +93,13 @@ def test_edge(tmp_path,monkeypatch,case):
             assert lookup["sections"]==2 and lookup["supplied"]==11235
         assert lookup["summary"]==(case not in ("success","split"))
         assert bool(lookup["attempts"][-1].get("edge_skipped"))==(case=="old")
-        assert any(a["channel"]=="Edge" for a in lookup["attempts"])==(case!="old")
+        channels=[a["channel"] for a in lookup["attempts"]]
+        original=["DeepSeek","本地读取","搜索摘要"]
+        if case in ("success","split"):
+            assert channels==["Edge"]
+            assert all(path.endswith("/chat/completions") for path in requests)
+        else:
+            assert channels==(original if case=="old" else ["Edge",*original])
         assert c.post(root+"/messages",json=body).json()["run_id"]==rid
 
 

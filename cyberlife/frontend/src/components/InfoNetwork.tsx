@@ -39,7 +39,7 @@ function EdgeSettings(){
     <h3>Edge 浏览器辅助阅读</h3>
     <p aria-live="polite">{!status?'无法确认连接':status.online?'已配对 · 在线':status.paired?'已配对 · 离线，等待 Edge 自动重连':status.pending?'等待配对':'未配对'}
       {status?.age!=null&&' · 上次通信 '+status.age+' 秒前'}</p>
-    <p>在常规 Edge 打开 CyberLife 扩展，允许访问知乎和本机服务，输入下方生成的配对码。仅用于已开启联网及回退的私聊。公开读取失败后，扩展可使用登录状态读取指定知乎回答并提交给模型，计入阅读额度。配对持续至解除。</p>
+    <p>在常规 Edge 打开 CyberLife 扩展，允许访问知乎和本机服务，输入下方生成的配对码。仅用于已开启联网及回退的私聊。已连接时优先使用登录状态读取指定知乎回答并提交给模型，失败后尝试公开读取，计入阅读额度。配对持续至解除。</p>
     {code&&<p>一次性配对码 <strong style={{letterSpacing:3}}>{code}</strong> · 2 分钟内有效，请勿分享。</p>}
     {!status?.paired&&<button type="button" disabled={busy||!status} onClick={()=>void change('pair')}>{status?.pending?'重新生成配对码':'生成配对码'}</button>}
     <button type="button" className="secondary" onClick={()=>void refresh()}>刷新连接状态</button>

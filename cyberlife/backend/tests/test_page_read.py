@@ -6,6 +6,34 @@ from test_model_tools import client,setup,config,payload,run,stream,chunk,usage
 URL="https://www.zhihu.com/question/12345678/answer/87654321"
 
 
+@pytest.mark.parametrize("status",[200,403,429])
+def test_edge_timeout_then_provider(monkeypatch,status):
+    import asyncio
+    from cyberlife import page_read,edge_reader
+    from cyberlife.service import Problem
+
+    async def timeout(*args):
+        raise Problem("EDGE_TIMEOUT","timeout",504)
+
+    class Tools:
+        async def fetch(self,url,recheck):
+            self.page_trace["http"]=status
+            if status!=200:
+                raise Problem("INFO_PROVIDER_ERROR","denied",status)
+            return {"text":"公开正文"}
+
+    monkeypatch.setattr(edge_reader,"request",timeout)
+    attempts=[]
+    task=page_read.read(Tools(),URL,lambda:None,attempts,True,edge_run="run")
+    if status==200:
+        assert asyncio.run(task)["text"]=="公开正文"
+    else:
+        with pytest.raises(Problem) as caught:
+            asyncio.run(task)
+        assert caught.value.code=="INFO_PROVIDER_ERROR"
+    assert [s["channel"] for s in attempts]==["Edge","DeepSeek"]
+
+
 @pytest.mark.parametrize("case",["local","search","quota","denied","chat","redirect"])
 def test_read(tmp_path,monkeypatch,case):
     monkeypatch.setenv("CYBERLIFE_API_KEY_TEST","mock-model")

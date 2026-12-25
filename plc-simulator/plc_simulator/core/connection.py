@@ -10,6 +10,7 @@ TcpSocketImpl 行为对齐（空帧尾 = 按到达块成帧），用于原样暴
 from __future__ import annotations
 
 import queue
+import json
 import random
 import socket
 import threading
@@ -39,6 +40,10 @@ class ConnectionWorker(threading.Thread):
         self._stop_event = threading.Event()
         self.draining = threading.Event()
         self._group_ends: set[int] = set()
+        self._steps = {}
+        self.cohort = None
+        self._period_start = None
+        self._fault_seq = None
         self._manual = threading.Event()
         self._restart = threading.Event()  # 再次触发：清零本轮计数续发，连接不断
         self.stats = ConnStats()
@@ -57,17 +62,22 @@ class ConnectionWorker(threading.Thread):
 
     def stop(self) -> None:
         self._stop_event.set()
+        if self.cohort:
+            self.cohort.cancel()
         self._manual.set()  # 唤醒等待
 
     def stop_after_group(self) -> None:
         force = self.draining.is_set()
         self.draining.set()
+        if self.cohort:
+            self.cohort.cancel()
         if force or self.group.send.mode != "lockstep" or not self.stats.connected:
             self.stop()
 
     def manual_send(self) -> None:
         """请求发送一条（manual 模式下由本线程执行）。"""
-        self._manual.set()
+        if not self.cohort:
+            self._manual.set()
 
     def restart_round(self) -> None:
         """请求再次触发：清零本轮发送计数从头再发一轮（连接保持不断开）。
@@ -75,7 +85,10 @@ class ConnectionWorker(threading.Thread):
         主循环最多一个轮询周期（约 20 ms）后生效。适用于 fixed/random/burst/
         lockstep 发满 totalSend 后的「只收不发」状态，也允许中途重开一轮。
         """
-        self._restart.set()
+        if not self.cohort:
+            self._restart.set()
+        else:
+            self._emit("info", text="同步期间请停止后重新启动全部")
 
     def _send_limit(self) -> int:
         cfg = self.group.send
@@ -131,7 +144,7 @@ class ConnectionWorker(threading.Thread):
         templates = self.group.protocol.templates or ["T2.1,{barcode}"]
         template = templates[self._template_idx % len(templates)]
         self._template_idx += 1
-        self._sent_total += 1
+        self._ctx.begin_step((self._template_idx - 1) % len(templates) + 1)
         self._ctx.seq += 1
         seq = self._ctx.seq
         payload = render_payload(
@@ -167,14 +180,26 @@ class ConnectionWorker(threading.Thread):
                 sent_bytes += len(chunk)
         except OSError as exc:
             self._disconnect(f"发送失败: {exc}")
+            self._template_idx -= len(seqs)
             return
 
         for seq in seqs:
             self.stats.sent += 1
+            self._sent_total += 1
+            size = max(1, len(self.group.protocol.templates))
+            step = (seq - seqs[-1] + self._template_idx - 1) % size + 1
+            group = self._ctx.group_seq if self.group.send.mode == "lockstep" else None
+            self._steps[seq] = (group, step)
+            if group is not None and step == 1:
+                self.stats.timings.start(group, now)
+                self._period_start = now
+                every = getattr(self._q, "fault_every", 0)
+                if every and group % every == 0:
+                    self._fault_seq = seq
+                    self._emit("info", seq, text="异常模拟：本组首条忽略一次业务回复")
             self.stats.sent_bytes += sent_bytes // len(seqs)
             self._pending.append((seq, now))
-            if (self.group.send.mode == "lockstep"
-                    and self._template_idx % max(1, len(self.group.protocol.templates)) == 0):
+            if group is not None and step == size:
                 self._group_ends.add(seq)
             self._emit("send", seq=seq, size=len(blob) // len(seqs),
                        text=blob.decode("utf-8", errors="replace")[:120])
@@ -217,6 +242,36 @@ class ConnectionWorker(threading.Thread):
                 continue
             self._handle_frame(frame)
 
+    def _rule(self, seq):
+        cfg = self.group.send
+        _, step = self._steps.get(seq, (None, 0))
+        if cfg.mode == "lockstep" and 0 < step <= len(cfg.steps):
+            return cfg.steps[step-1]
+        return {}
+
+    def _settle(self, seq, status, ms, now):
+        delay = self._rule(seq).get("delay", 0)
+        if status != "timeout" and delay:
+            self._group_wait_until = now + delay / 1000.0
+        group, step = self._steps.pop(seq, (None, 0))
+        last = seq in self._group_ends
+        self._group_ends.discard(seq)
+        summary = self.stats.timings.finish(group, step, status, ms, now, last)
+        if summary:
+            outcome, elapsed = summary
+            if status == "result":
+                self.stats.completed_groups += 1
+            cfg = self.group.send
+            if cfg.periodMs and self._period_start is not None:
+                due = self._period_start + cfg.periodMs / 1000.0
+                self._group_wait_until = max(self._group_wait_until, due)
+                if now > due:
+                    self.stats.overruns += 1
+                    self.stats.max_overrun = max(self.stats.max_overrun, (now-due)*1000)
+            elif status != "timeout" and cfg.groupDelayMs:
+                self._group_wait_until = max(self._group_wait_until, now + cfg.groupDelayMs / 1000.0)
+            self._emit("cycle", seq, elapsed, text=f"组 {group} · {outcome}")
+
     def _handle_frame(self, frame: bytes) -> None:
         kind, detail = classify_reply(frame, self.group.protocol.format)
         now = time.monotonic()
@@ -226,32 +281,38 @@ class ConnectionWorker(threading.Thread):
             self._emit("ready", text=text)
             return
 
-        # 仅匹配当前轮末条的回复启动计时。主动推送、超时和上一轮遗留回复不计。
-        cfg = self.group.send
-        if self._pending and self._pending[0][0] in self._group_ends:
-            self._group_ends.remove(self._pending[0][0])
-            self.stats.completed_groups += 1
-            if cfg.groupDelayMs:
-                self._group_wait_until = now + cfg.groupDelayMs / 1000.0
-
-        if kind.value == "result":
+        expected = self._rule(self._pending[0][0]).get("contains", "") if self._pending else ""
+        status = kind.value
+        if expected and expected in text and status == "unknown":
+            status = "result"
+        if status == "unknown" and text.upper() in ("OK", "NG"):
+            status = "result"
+        matched = bool(self._pending) and status in ("result", "busy", "frame_queue_full")
+        if status == "result" and expected and expected not in text:
+            matched = False
+        if matched and getattr(self._q, "strict", False):
+            try:
+                obj = json.loads(text)
+                matched = isinstance(obj, dict) and str(obj.get("seq")) == str(self._pending[0][0])
+            except ValueError:
+                matched = False
+        if matched and status == "result" and self._fault_seq == self._pending[0][0]:
+            self._fault_seq = None
+            self._emit("info", self._pending[0][0], text="已模拟丢失业务回复：" + text[:100])
+            return
+        if not matched:
+            self.stats.unmatched += 1
+            self._emit("unmatched", size=len(frame), text=text)
+            return
+        seq, sent_ts = self._pending.popleft()
+        latency = (now - sent_ts) * 1000.0
+        self._settle(seq, status, latency, now)
+        if status == "result":
             self.stats.results += 1
-            if self._pending:
-                seq, sent_ts = self._pending.popleft()
-                latency = (now - sent_ts) * 1000.0
-                self.stats.record_latency(latency)
-                self._emit("result", seq=seq, latency_ms=latency,
-                           size=len(frame), text=text)
-            else:
-                # 无 pending 配对：服务端主动推送或迟到回复
-                self._emit("result", size=len(frame), text=text)
+            self.stats.record_latency(latency)
+            self._emit("result", seq=seq, latency_ms=latency, size=len(frame), text=text)
             return
 
-        # BUSY / FRAME_QUEUE_FULL：该触发已被服务端丢弃
-        if self._pending:
-            seq, _ = self._pending.popleft()
-        else:
-            seq = -1
         if kind.value == "frame_queue_full":
             self.stats.fqf_dropped += 1
             self._emit("fqf", seq=seq, size=len(frame),
@@ -262,10 +323,18 @@ class ConnectionWorker(threading.Thread):
 
     # ---------------- 节拍 ----------------
 
+    def _sync_cancelled(self):
+        if self.cohort and self.cohort.expired() and not self.draining.is_set():
+            self._emit("error", text="同步超时或同伴退出，当前组收尾后停止")
+            self.stop_after_group()
+        return self._stop_event.is_set()
+
     def _sleep_interruptible(self, seconds: float) -> bool:
         """分段 sleep，收到停止请求立即返回 True。"""
         deadline = time.monotonic() + seconds
         while not self._stop_event.is_set():
+            if self._sync_cancelled():
+                return True
             remain = deadline - time.monotonic()
             if remain <= 0:
                 return False
@@ -305,6 +374,8 @@ class ConnectionWorker(threading.Thread):
                 return
 
         while not self._stop_event.is_set():
+            if self._sync_cancelled():
+                break
             # 0. 再次触发：清零本轮计数，从第一条模板重新开始（连接不动）
             if self._restart.is_set() and not self.draining.is_set():
                 self._restart.clear()
@@ -312,6 +383,7 @@ class ConnectionWorker(threading.Thread):
                 self._burst_left = 0
                 self._template_idx = 0
                 self._group_ends.clear()
+                self.stats.timings.reset_round()
                 self._group_wait_until = 0.0
                 self._next_send_at = time.monotonic()
                 total = self._send_limit()
@@ -352,6 +424,7 @@ class ConnectionWorker(threading.Thread):
                     break
                 continue
             if data:
+                self._check_timeouts()
                 self._ingest(data)
 
             # 3. 发送
@@ -363,17 +436,17 @@ class ConnectionWorker(threading.Thread):
     def _check_timeouts(self) -> None:
         if not self._pending:
             return
-        timeout_s = self.group.response.timeoutMs / 1000.0
         now = time.monotonic()
         while self._pending:
             seq, sent_ts = self._pending[0]
-            if now - sent_ts < timeout_s:
+            timeout = self._rule(seq).get("timeout") or self.group.response.timeoutMs
+            if now - sent_ts < timeout / 1000.0:
                 break
             self._pending.popleft()
             self.stats.timeouts += 1
-            self._group_ends.discard(seq)
+            self._settle(seq, "timeout", (now - sent_ts) * 1000, now)
             self._emit("timeout", seq=seq,
-                       text=f"等待回复超时 {self.group.response.timeoutMs}ms")
+                       text=f"等待回复超时 {timeout}ms")
 
     def _pump_send(self) -> None:
         cfg = self.group.send
@@ -405,6 +478,17 @@ class ConnectionWorker(threading.Thread):
             # pending 在收到 result/BUSY/FQF 或超时时出队，因此这一句同时覆盖三种释放条件。
             if self._pending or time.monotonic() < self._group_wait_until:
                 return
+            if self.cohort and self._template_idx % max(1, len(self.group.protocol.templates)) == 0:
+                if not self.cohort.release():
+                    if not self._stop_event.is_set() and not self.draining.is_set():
+                        self._emit("error", text="同步等待超时或已取消，停止同步发送")
+                    self.draining.set()
+                    self.stop()
+                    return
+                if not self.cohort.repeat:
+                    self.cohort = None
+                if self.draining.is_set() or self._stop_event.is_set():
+                    return
             self._send_batch(1)
             return
 
@@ -428,9 +512,13 @@ class ConnectionWorker(threading.Thread):
         self._next_send_at = time.monotonic() + self._next_send_delay_s()
 
     def _finish(self) -> None:
+        if self.cohort:
+            self.cohort.cancel()
         # 停止时未回复的 pending 全部按超时计（仍待回包的一并显式清账）
         while self._pending:
-            seq, _ = self._pending.popleft()
+            seq, sent_ts = self._pending.popleft()
+            now = time.monotonic()
+            self._settle(seq, "timeout", (now - sent_ts) * 1000, now)
             self.stats.timeouts += 1
             self._emit("timeout", seq=seq, text="连接停止，未回复计为超时")
         self.stats.connected = False

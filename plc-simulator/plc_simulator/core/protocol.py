@@ -57,10 +57,26 @@ class RenderContext:
     conn_label: str = "conn0"
     seq: int = 0
     start_ts: float = field(default_factory=time.time)
+    group_seq: int = 0
+    step_seq: int = 0
+    group_barcode: str = ""
+    group_barcode2: str = ""
+
+    def begin_step(self, step):
+        self.step_seq = step
+        if step == 1:
+            self.group_seq += 1
+            self.group_barcode = _hex_barcode(12)
+            self.group_barcode2 = _hex_barcode(12)
 
     def variables(self) -> dict:
         return {
             "seq": self.seq,
+            "groupSeq": self.group_seq,
+            "stepSeq": self.step_seq,
+            "groupBarcode": self.group_barcode,
+            "groupBarcode2": self.group_barcode2,
+            "station": self.conn_label.rsplit("#", 1)[0],
             "conn": self.conn_label,
             "ts": int(time.time() * 1000),
             "date": time.strftime("%Y%m%d"),

@@ -43,6 +43,8 @@ class SendConfig:
     startDelayMs: int = 0
     groupDelayMs: int = 0  # lockstep：末条回复到下一轮首条的最短间隔
     totalGroups: int = 0  # lockstep：0 表示无限循环
+    periodMs: int = 0
+    steps: list[dict] = field(default_factory=list)
 
 
 @dataclass
@@ -152,6 +154,11 @@ def _build_send(data: dict) -> SendConfig:
         startDelayMs=max(0, int(s.get("startDelayMs") or 0)),
         groupDelayMs=max(0, int(s.get("groupDelayMs") or 0)),
         totalGroups=max(0, int(s.get("totalGroups") or 0)),
+        periodMs=min(86400000, max(0, int(s.get("periodMs") or 0))),
+        steps=[dict(timeout=min(3600000, max(0, int(x.get("timeout") or 0))),
+                    delay=min(3600000, max(0, int(x.get("delay") or 0))),
+                    contains=str(x.get("contains") or ""))
+               for x in (s.get("steps") or []) if isinstance(x, dict)],
     )
 
 

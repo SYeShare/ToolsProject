@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import bisect
+from .timing import Timings
 import csv
 import threading
 import time
@@ -54,6 +55,10 @@ class ConnStats:
         self._lock = threading.Lock()
         self.sent = 0
         self.completed_groups = 0
+        self.timings = Timings()
+        self.unmatched = 0
+        self.overruns = 0
+        self.max_overrun = 0.
         self.busy_dropped = 0
         self.fqf_dropped = 0
         self.results = 0
@@ -65,6 +70,8 @@ class ConnStats:
         self._lat_order: deque[float] = deque()   # 插入顺序，淘汰最旧样本用
         self._lat_sorted: list[float] = []        # 有序副本，算分位数用
         self._lat_sum = 0.0
+        self._count_all = 0
+        self._sum_all = 0.0
 
     def record_latency(self, ms: float) -> None:
         with self._lock:
@@ -77,11 +84,14 @@ class ConnStats:
             self._lat_order.append(ms)
             bisect.insort(self._lat_sorted, ms)
             self._lat_sum += ms
+            self._count_all += 1
+            self._sum_all += ms
 
     def snapshot(self) -> dict:
         with self._lock:
             lats = self._lat_sorted
             n = len(lats)
+            count_all, sum_all = self._count_all, self._sum_all
             if n:
                 lat_min, lat_max = lats[0], lats[-1]
                 lat_avg = self._lat_sum / n
@@ -96,6 +106,10 @@ class ConnStats:
         return {
             "sent": self.sent,
             "completed_groups": self.completed_groups,
+            "timings": self.timings.snapshot(),
+            "unmatched": self.unmatched,
+            "overruns": self.overruns,
+            "max_overrun": self.max_overrun,
             "busy_dropped": self.busy_dropped,
             "fqf_dropped": self.fqf_dropped,
             "results": self.results,
@@ -106,6 +120,8 @@ class ConnStats:
             "recv_bytes": self.recv_bytes,
             "connected": self.connected,
             "lat_count": n,
+            "lat_count_all": count_all,
+            "lat_sum_all": sum_all,
             "lat_min": lat_min,
             "lat_avg": lat_avg,
             "lat_max": lat_max,
@@ -150,7 +166,7 @@ def export_stats_csv(rows: list[tuple[str, str, dict]], path: str | Path) -> int
             "fqf_dropped", "timeouts", "dropped", "drop_rate_pct",
             "lat_avg_ms", "lat_p50_ms", "lat_p95_ms", "lat_p99_ms",
             "lat_max_ms", "lat_samples", "sent_bytes", "recv_bytes",
-            "completed_groups",
+            "completed_groups", "unmatched", "period_overruns", "max_overrun_ms",
         ])
         for group, conn, s in rows:
             if s.get("stopped"):
@@ -168,7 +184,8 @@ def export_stats_csv(rows: list[tuple[str, str, dict]], path: str | Path) -> int
                 f"{s['lat_p50']:.2f}", f"{s['lat_p95']:.2f}",
                 f"{s['lat_p99']:.2f}", f"{s['lat_max']:.2f}",
                 s["lat_count"], s["sent_bytes"], s["recv_bytes"],
-                s.get("completed_groups", 0),
+                s.get("completed_groups", 0), s.get("unmatched", 0),
+                s.get("overruns", 0), round(s.get("max_overrun", 0), 2),
             ])
             count += 1
     return count

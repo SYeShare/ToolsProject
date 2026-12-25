@@ -34,9 +34,14 @@ from .core import (Event, FrameTail, GroupConfig, ProtocolFormat,
                    export_events_csv, export_stats_csv, load_scenario,
                    load_session, save_scenario, save_session)
 from .instance import InstanceGuard, force_foreground
+from .test_panel import TestPanel
+from .template_tools import template_tools
+from .core.sync import Cohort
+from collections import deque
+from itertools import islice
 
 _MAX_LOG_BLOCKS = 5000
-_MAX_EVENTS = 500_000
+_MAX_EVENTS = 50_000
 # 程序目录根（开发目录或离线包目录）：上次会话快照与默认场景目录都以它为基准，
 # 便携版整个目录拷走后状态跟着走，多份副本互不干扰。
 _APP_ROOT = Path(__file__).resolve().parent.parent
@@ -353,7 +358,7 @@ class MainWindow(QMainWindow):
         self.resize(1320, 920)
 
         self.engine = SimEngine()
-        self._events: list[Event] = []
+        self._events = deque(maxlen=_MAX_EVENTS)
         self._rebuilding = False  # 配置表单回填时屏蔽 change 信号
         self._run_epoch = 0.0
         self._last_group_sig: tuple[str, ...] | None = None  # 组状态签名（三态）
@@ -947,7 +952,7 @@ class MainWindow(QMainWindow):
         self.ed_templates.setObjectName("templateEdit")
         self.ed_templates.setFixedHeight(62)
         self.ed_templates.setPlaceholderText(
-            "每行一条，循环发送；变量 {seq} {ts} {barcode} {conn}")
+            "每行一条；{seq} {groupSeq} {stepSeq} {groupBarcode} {barcode} {conn}")
         self.ed_custom_tail = QLineEdit()
         self.ed_custom_tail.setPlaceholderText("自定义帧尾，支持 \\n \\r \\t")
         g = c2.grid
@@ -957,8 +962,9 @@ class MainWindow(QMainWindow):
         g.addWidget(self.cmb_tail, 0, 3)
         g.addWidget(_field_label("模板"), 1, 0, Qt.AlignTop)
         g.addWidget(self.ed_templates, 1, 1, 1, 3)
-        g.addWidget(_field_label("自定义帧尾"), 2, 0)
-        g.addWidget(self.ed_custom_tail, 2, 1, 1, 3)
+        g.addLayout(template_tools(self), 2, 0, 1, 4)
+        g.addWidget(_field_label("自定义帧尾"), 3, 0)
+        g.addWidget(self.ed_custom_tail, 3, 1, 1, 3)
 
         # ── 卡片 3：发送节拍（参数按模式显隐） ──
         c3 = _Card("发送节拍")
@@ -1126,7 +1132,7 @@ class MainWindow(QMainWindow):
         header.setSectionResizeMode(2, QHeaderView.Stretch)
         header.moveSection(13, 4)
         self.stats_table.setColumnWidth(13, 98)
-        self.stats_table.horizontalHeaderItem(13).setToolTip("等回复模式：每组末条收到匹配回复计一次，含 BUSY/FQF，超时不计")
+        self.stats_table.horizontalHeaderItem(13).setToolTip("等回复模式：每组末条收到匹配回复计一次，BUSY/FQF、未知回复和超时不计")
         for i in range(self.stats_table.columnCount()):
             hi = self.stats_table.horizontalHeaderItem(i)
             if hi is None:
@@ -1147,7 +1153,14 @@ class MainWindow(QMainWindow):
         card.grid.addWidget(self.lbl_stats_note, 1, 0)
         self.chk_finish_group = QCheckBox("等回复模式：本组完成后停止")
         self.chk_finish_group.setToolTip("停止组或停止全部时等末条回复或超时。再次点击停止可立即中断。")
-        card.grid.addWidget(self.chk_finish_group, 2, 0)
+        self.timing = TestPanel(self, _APP_ROOT / "logs")
+        self.btn_timing = QPushButton("长测与耗时")
+        self.btn_timing.clicked.connect(self.timing.show)
+        controls = QHBoxLayout()
+        controls.addWidget(self.chk_finish_group)
+        controls.addStretch()
+        controls.addWidget(self.btn_timing)
+        card.grid.addLayout(controls, 2, 0)
         # 默认并排：直接用窄列预设（隐藏「组」列，连接列已含组名前缀）
         self._apply_stats_column_layout(compact=True)
         return card
@@ -1329,7 +1342,7 @@ class MainWindow(QMainWindow):
         self.raw_log.clear()
         event_chunks: list[str] = []
         raw_chunks: list[str] = []
-        for ev in self._events[-_MAX_LOG_BLOCKS:]:
+        for ev in islice(self._events, max(0, len(self._events) - _MAX_LOG_BLOCKS), None):
             if self._event_visible(ev):
                 event_chunks.append(self._event_html(ev))
             if ev.kind in ("send", "recv", "result", "busy", "fqf", "ready") \
@@ -1594,7 +1607,7 @@ class MainWindow(QMainWindow):
 
     def _set_config_enabled(self, enabled: bool) -> None:
         for w in (self.ed_name, self.ed_host, self.sp_port, self.sp_conns,
-                  self.chk_reconnect, self.cmb_format, self.ed_templates,
+                  self.chk_reconnect, self.cmb_format, self.ed_templates, self.btn_vars, self.btn_steps,
                   self.cmb_tail, self.cmb_mode, self.sp_group_delay, self.sp_groups,
                   self.sp_interval, self.sp_rmin, self.sp_rmax, self.sp_burst,
                   self.sp_burst_every, self.sp_total, self.sp_delay,
@@ -1635,6 +1648,11 @@ class MainWindow(QMainWindow):
         self._mode_hint.setText(text)
         self._mode_hint.setVisible(bool(text))
         self._pair_groups.setVisible(mode == "lockstep")
+        self.btn_steps.setVisible(mode == "lockstep")
+        current = self._current_group()
+        if mode == "lockstep" and current and current[1].send.periodMs:
+            self._pair_group_delay.hide()
+            self._mode_hint.setText(f"固定节拍 {current[1].send.periodMs} ms · 点指令设置调整")
         self._pair_total.setVisible(mode not in ("manual", "lockstep"))
 
     def _fill_config_form(self) -> None:
@@ -1742,10 +1760,11 @@ class MainWindow(QMainWindow):
         can_start = bool(active) and not all_running
         self.btn_start_all.setEnabled(can_start)
         self.btn_stop_all.setEnabled(running_any)
-        self.btn_restart.setEnabled(running_any)
+        independent = not self.timing.sync_mode.currentIndex()
+        self.btn_restart.setEnabled(running_any and independent)
         self.btn_lite_start.setEnabled(can_start)
         self.btn_lite_stop.setEnabled(running_any)
-        self.btn_lite_restart.setEnabled(running_any)
+        self.btn_lite_restart.setEnabled(running_any and independent)
         self.btn_start_all.setText(
             f"启动全部 ({len(active)}/{n})" if n else "启动全部")
         self.btn_lite_start.setText(
@@ -1760,7 +1779,7 @@ class MainWindow(QMainWindow):
             is_running = self.engine.is_group_running(index)
             self.btn_start_group.setEnabled(not is_running)
             self.btn_stop_group.setEnabled(is_running)
-            self.btn_manual.setEnabled(is_running)
+            self.btn_manual.setEnabled(is_running and independent)
 
     def _start_all(self) -> None:
         groups = self.engine.groups()
@@ -1768,8 +1787,20 @@ class MainWindow(QMainWindow):
         if not targets:
             self._status_error("没有启用的组：勾选左侧组名前的方框后再启动")
             return
+        cohort = None
+        sync = self.timing.sync_mode.currentIndex()
+        if sync:
+            if self.engine.running_workers() or any(groups[i].send.mode != "lockstep" for i in targets):
+                self._status_error("同步仅用于全部停止后，从启动全部运行启用的等回复组")
+                return
+            if sync == 2 and len({groups[i].send.totalGroups for i in targets}) != 1:
+                self._status_error("每组同步要求所有组的发送组数一致")
+                return
+            cohort = Cohort(sum(max(1, groups[i].connections) for i in targets),
+                            sync == 2, self.timing.sync_timeout.value())
+        self.timing.begin()
         for i in targets:
-            self.engine.start_group(i)
+            self.engine.start_group(i, cohort)
         if self._run_epoch == 0.0:
             self._run_epoch = time.time()
         self._refresh_group_list()
@@ -1785,6 +1816,7 @@ class MainWindow(QMainWindow):
             return
         self.engine.stop_all()
         self._run_epoch = 0.0
+        self.timing.finish(self._stats_rows())
         self._refresh_group_list()
         self._status_info("已停止全部")
 
@@ -1810,6 +1842,9 @@ class MainWindow(QMainWindow):
             self._status_error(f"组 [{g.name}] 未在运行，无法再次触发")
 
     def _start_group(self) -> None:
+        if self.timing.sync_mode.currentIndex():
+            self._status_error("同步模式请使用启动全部，单组运行请切换为独立循环")
+            return
         current = self._current_group()
         if current is None:
             return
@@ -1819,6 +1854,7 @@ class MainWindow(QMainWindow):
         except ValueError as exc:
             self._status_error(str(exc))
             return
+        self.timing.begin()
         self.engine.start_group(index)
         if self._run_epoch == 0.0:
             self._run_epoch = time.time()
@@ -1837,6 +1873,7 @@ class MainWindow(QMainWindow):
         self.engine.stop_group(index)
         if self.engine.running_workers() == 0:
             self._run_epoch = 0.0
+            self.timing.finish(self._stats_rows())
         self._refresh_group_list()
         self._status_info(f"组 [{g.name}] 已停止")
 
@@ -1954,9 +1991,15 @@ class MainWindow(QMainWindow):
         if chosen is act_default:
             self._reset_to_default_scenario()
 
+    def _stop_all_before_load(self):
+        if self.timing.running:
+            self.engine.stop_all()
+            self.timing.finish(self._stats_rows())
+
     def _reset_to_default_scenario(self) -> None:
         """回到内置示例并删掉上次会话快照，避免下次启动又被恢复回来。"""
-        self.engine.load_scenario(default_scenario())  # 内部先 stop_all
+        self._stop_all_before_load()
+        self.engine.load_scenario(default_scenario())
         self._scenario_path = None
         self._session_restored = False
         clear_session(_APP_ROOT)
@@ -1980,6 +2023,7 @@ class MainWindow(QMainWindow):
         except Exception as exc:  # noqa: BLE001
             self._status_error(f"场景加载失败: {exc}")
             return
+        self._stop_all_before_load()
         self.engine.load_scenario(scenario)
         self._scenario_path = Path(path)
         self._session_restored = False
@@ -2019,7 +2063,7 @@ class MainWindow(QMainWindow):
             self, "导出事件 CSV", "events.csv", "CSV 文件 (*.csv)")
         if not path:
             return
-        count = export_events_csv(self._events[-_MAX_EVENTS:], path)
+        count = export_events_csv(list(self._events), path)
         self._status_info(f"已导出 {count} 条事件到 {path}")
 
     def _clear_all(self) -> None:
@@ -2043,8 +2087,6 @@ class MainWindow(QMainWindow):
                 break
         if not events:
             return
-        if len(self._events) + len(events) > _MAX_EVENTS * 2:
-            del self._events[:len(events)]
         self._events.extend(events)
 
         # 按 tick 拼一次 HTML 再追加，别逐条 appendHtml（高频事件下会卡 UI）。
@@ -2113,6 +2155,7 @@ class MainWindow(QMainWindow):
             self._run_epoch = 0.0
             self._status_info("已停止全部")
         stats_rows = self._stats_rows()
+        self.timing.update_rows(stats_rows)
         rows: list[tuple[str, dict]] = [(label, s) for _g, label, s in stats_rows]
 
         table = self.stats_table
@@ -2264,6 +2307,8 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         self.engine.stop_all()
+        self.timing.finish(self._stats_rows())
+        self.timing.shutdown()
         self._save_last_session()
         super().closeEvent(event)
 

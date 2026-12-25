@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-import queue
+from .endurance import EventBus
 import threading
 import time
 
@@ -17,7 +17,7 @@ class SimEngine:
 
     def __init__(self) -> None:
         self.scenario = Scenario(name="empty", groups=[])
-        self.events: "queue.Queue[Event]" = queue.Queue()
+        self.events = EventBus()
         self._workers: dict[int, list[ConnectionWorker]] = {}
         # 停止后冻结的最后一轮统计：index -> (每连接快照, 开始时间, 停止时间)。
         # worker 随停止销毁，若不在这里留一份，压测跑完点「停止」统计表就变空白，
@@ -52,7 +52,7 @@ class SimEngine:
 
     # ---------------- 启停 ----------------
 
-    def start_group(self, index: int) -> None:
+    def start_group(self, index: int, cohort=None) -> None:
         with self._lock:
             group = self.scenario.groups[index]
             if index in self._workers and any(w.is_alive() for w in self._workers[index]):
@@ -65,6 +65,7 @@ class SimEngine:
             self._frozen.pop(index, None)  # 重新开始跑，旧的冻结结果作废
             self._started_at[index] = time.time()
         for w in workers:
+            w.cohort = cohort
             w.start()
 
     def request_group_stop(self, index: int | None = None) -> None:

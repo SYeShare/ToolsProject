@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "product": "plc-simulator",
   "displayName": "PLC TCP 并发模拟器",
-  "version": "2026.12.25.1",
+  "version": "2026.12.25.3",
   "packageRoot": "dist/plc-simulator",
   "include": [
     "plc_simulator",

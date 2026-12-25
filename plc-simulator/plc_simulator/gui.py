@@ -1039,6 +1039,10 @@ class MainWindow(QMainWindow):
         delay_lay.setContentsMargins(0, 0, 0, 0)
         delay_lay.setSpacing(8)
         delay_lay.addWidget(_pair("起始延迟 ms", self.sp_delay))
+        self.chk_finish_group = QCheckBox("本组完成后停止")
+        self.chk_finish_group.setChecked(True)
+        self.chk_finish_group.setToolTip("适用于所有等回复连接。点击停止后等末条回复或超时，再次点击可立即中断。")
+        delay_lay.addWidget(self.chk_finish_group)
         delay_lay.addStretch(1)
 
         g = c3.grid
@@ -1151,13 +1155,10 @@ class MainWindow(QMainWindow):
         self.lbl_stats_note.setWordWrap(True)
         self.lbl_stats_note.setVisible(False)
         card.grid.addWidget(self.lbl_stats_note, 1, 0)
-        self.chk_finish_group = QCheckBox("等回复模式：本组完成后停止")
-        self.chk_finish_group.setToolTip("停止组或停止全部时等末条回复或超时。再次点击停止可立即中断。")
         self.timing = TestPanel(self, _APP_ROOT / "logs")
         self.btn_timing = QPushButton("长测与耗时")
         self.btn_timing.clicked.connect(self.timing.show)
         controls = QHBoxLayout()
-        controls.addWidget(self.chk_finish_group)
         controls.addStretch()
         controls.addWidget(self.btn_timing)
         card.grid.addLayout(controls, 2, 0)
@@ -1606,6 +1607,8 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------ 配置表单
 
     def _set_config_enabled(self, enabled: bool) -> None:
+        if not enabled:
+            self.chk_finish_group.hide()
         for w in (self.ed_name, self.ed_host, self.sp_port, self.sp_conns,
                   self.chk_reconnect, self.cmb_format, self.ed_templates, self.btn_vars, self.btn_steps,
                   self.cmb_tail, self.cmb_mode, self.sp_group_delay, self.sp_groups,
@@ -1648,6 +1651,7 @@ class MainWindow(QMainWindow):
         self._mode_hint.setText(text)
         self._mode_hint.setVisible(bool(text))
         self._pair_groups.setVisible(mode == "lockstep")
+        self.chk_finish_group.setVisible(mode == "lockstep" and self._current_group() is not None)
         self.btn_steps.setVisible(mode == "lockstep")
         current = self._current_group()
         if mode == "lockstep" and current and current[1].send.periodMs:
@@ -1810,7 +1814,9 @@ class MainWindow(QMainWindow):
             + (f"（{skipped} 个未启用组已跳过）" if skipped else ""))
 
     def _stop_all(self) -> None:
-        if self.chk_finish_group.isChecked():
+        if self.chk_finish_group.isChecked() and any(
+                g.send.mode == "lockstep" and self.engine.is_group_running(i)
+                for i, g in enumerate(self.engine.groups())):
             self.engine.request_group_stop()
             self._status_info("正在停止，等回复连接将完成当前组。再次停止可立即中断")
             return
@@ -1866,7 +1872,7 @@ class MainWindow(QMainWindow):
         if current is None:
             return
         index, g = current
-        if self.chk_finish_group.isChecked():
+        if g.send.mode == "lockstep" and self.chk_finish_group.isChecked():
             self.engine.request_group_stop(index)
             self._status_info(f"组 [{g.name}] 正在停止，再次停止可立即中断")
             return

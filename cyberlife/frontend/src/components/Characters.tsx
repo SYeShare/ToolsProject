@@ -1,4 +1,5 @@
 import {useState} from 'react'
+import {RoleAccounts} from './RoleAccounts'
 import {Plus,Edit3,Archive,MessageCircle} from 'lucide-react'
 import {Avatar,Empty} from './Shell'
 import type {Character,CharacterDraft,ModelProfile,Conversation} from '../types'
@@ -38,6 +39,7 @@ function VoicePresets({draft,update}:{draft:CharacterDraft;update:(d:CharacterDr
 }
 export function Characters({roles,readOnly=false,onSave,onArchive,onChat,models,onAvatarChange,onPersonaChange}:{roles:Character[];readOnly?:boolean;onSave?:(draft:CharacterDraft,existing:Character|null)=>Promise<void>;onArchive?:(r:Character)=>Promise<void>;onChat?:(r:Character)=>void;models?:ModelProfile[];onAvatarChange?:(rid:string,revision:number,assetId:string|null)=>void;onPersonaChange?:(role:Character)=>void}){
   const [personaRole,setPersonaRole]=useState<string|null>(null)
+  const [accountRole,setAccountRole]=useState<Character|null>(null)
   const [avatarRole,setAvatarRole]=useState<string|null>(null)
   const [voiceRole,setVoiceRole]=useState<string|null>(null)
   const [editing,setEditing]=useState<Character|null|undefined>(undefined)
@@ -74,11 +76,13 @@ export function Characters({roles,readOnly=false,onSave,onArchive,onChat,models,
           <button disabled={readOnly||busy||!!r.archived_at} onClick={()=>setVoiceRole(r.id)}>声音</button>
           <button disabled={readOnly||busy||!!r.archived_at} onClick={()=>archive(r)}><Archive size={15}/>归档</button>
           <button disabled={readOnly||busy||!!r.archived_at||!onPersonaChange} onClick={()=>setPersonaRole(r.id)}>人格版本</button>
+          {!readOnly&&<button disabled={busy} onClick={()=>setAccountRole(r)}>关联账号</button>}
           <button disabled={readOnly||busy||!!r.archived_at||!onAvatarChange} onClick={()=>setAvatarRole(r.id)}>头像</button>
         </div>
       </article>
     )}</div>
     {personaRole&&<PersonaHistory key={personaRole} rid={personaRole} onClose={()=>setPersonaRole(null)} onChange={r=>onPersonaChange?.(r)}/>}
+    {accountRole&&<RoleAccounts role={accountRole} close={()=>setAccountRole(null)}/>}
     {avatarRole&&<RoleAvatar key={avatarRole} rid={avatarRole} onClose={()=>setAvatarRole(null)} onChange={(rev,id)=>onAvatarChange?.(avatarRole,rev,id)}/>}
     {voiceRole&&<RoleVoice key={voiceRole} rid={voiceRole} onClose={()=>setVoiceRole(null)}/>}
     {editing!==undefined&&<div className="modal-backdrop"><form className="modal" onSubmit={e=>{e.preventDefault();void save()}}><h2>{editing?'编辑角色':'新建角色'}</h2>{error&&<p role="alert" className="chat-error">{error}</p>}<label>名称<input required maxLength={64} value={draft.name} onChange={e=>setDraft({...draft,name:e.target.value})}/></label><VoicePresets draft={draft} update={setDraft}/>{(['persona','style','background','boundaries'] as const).map((key,i)=><label key={key}>{['人格','说话风格','背景','边界'][i]}<textarea maxLength={12000} value={draft[key]} onChange={e=>setDraft({...draft,[key]:e.target.value})}/></label>)}{models&&<label>绑定模型<select value={draft.model_profile_id} onChange={e=>setDraft({...draft,model_profile_id:e.target.value})}>{models.map(m=><option key={m.id} value={m.id} disabled={!m.enabled&&m.id!==draft.model_profile_id}>{m.label}{m.enabled?'':'（停用）'}</option>)}</select></label>}{editing&&!readOnly&&<DigitalLife key={editing.id} rid={editing.id}/>}<label className="check-label"><input type="checkbox" checked={draft.enabled} onChange={e=>setDraft({...draft,enabled:e.target.checked})}/>启用角色</label><div className="modal-actions"><button type="button" disabled={busy} onClick={()=>setEditing(undefined)}>取消</button><button className="primary" disabled={busy||!draft.name.trim()||draft.persona.length+draft.style.length+draft.background.length+draft.boundaries.length>12000}>保存</button></div></form></div>}

@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager, contextmanager
+from .role_accounts import Change as AccountChange, accounts as role_accounts
 import asyncio
 import secrets
 import re
@@ -1186,6 +1187,14 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     async def scheduled_messages(cid:UUID,svc:Auth,after_seq:int=Query(0,ge=0,le=2**63-1)):
         svc.conversation(str(cid))
         return {"items":[svc.message_view(m) for m in svc.db.all("SELECT m.*,t.turn_index FROM messages m LEFT JOIN turns t ON t.message_id=m.id WHERE m.conversation_id=? AND m.seq>? AND (EXISTS(SELECT 1 FROM scheduled_occurrences o WHERE o.message_id=m.id) OR EXISTS(SELECT 1 FROM proactive_runs p WHERE p.run_id=m.run_id)) ORDER BY m.seq LIMIT 100",(str(cid),after_seq))]}
+
+    @app.get(prefix+"/characters/{rid}/accounts")
+    async def character_accounts(rid:UUID,svc:Auth):
+        return role_accounts(svc,rid)
+
+    @app.patch(prefix+"/characters/{rid}/accounts")
+    async def change_character_accounts(rid:UUID,body:AccountChange,svc:Auth):
+        return role_accounts(svc,rid,body)
 
     @app.get(prefix+"/characters")
     async def characters(svc:Auth,cursor:str="",limit:int=Query(50,ge=1,le=100)):

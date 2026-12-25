@@ -1,5 +1,9 @@
 # 数据、配置与接口契约
 
+## 2026-12-26 · rc.28 角色账号
+
+GET /api/v1/characters/{rid}/accounts 返回 revision 和当前角色 items。PATCH 要求 revision 和 record，新增省略 id，编辑携带 id，解除携带 id 且 record 为 null。仅本机会话。role-accounts.json v1 使用同目录临时文件原子替换，按文件版本防止陈旧写入。缺失时空白初始化，损坏拒绝覆盖。schema 46 不变，随数据库停服备份、恢复该文件，旧版忽略它。
+
 ## 2026-12-25 · 1.0.0-rc.27.10
 
 会话授权保护 /api/v1/edge/status、pair、revoke。仅 /api/v1/edge/bridge 的 POST 接受目标环回 Host 与扩展 Origin，配对码有效 120 秒、最多 5 次。绑定后使用带时间与随机数的 HMAC 请求、签名响应和一次性任务票据。本机 edge-pair.json 仅存扩展来源和密钥，禁止分发或导入其他配置。无数据库迁移。

@@ -697,3 +697,7 @@ pytest edge_bridge、edge_reader、article、desktop、model_tools 共 55 项通
 ## 2026-12-25 · rc.27.11 知乎优先读取
 
 隔离 pytest edge_bridge、edge_reader、article、model_tools、auto_info 59 项及 page_read、page_dns、info_network 36 项通过。覆盖在线成功只走 Edge、超时与验证页回退、未连接顺序、DeepSeek 拒绝后停止、长文及普通聊天。前端构建、smoke-ui.mjs --local、smoke-edge-bridge.mjs 和 popup.js 语法检查通过。未重启正式服务或访问真实登录态，待验 Q100-N51。
+
+## 2026-12-26 · 1.0.0-rc.28
+
+隔离 pytest test_role_accounts、test_channels、test_channel_drafts、test_group、test_edge_bridge、test_desktop 共 30 项通过。覆盖本人共享、专属冲突、跨角色写入、资料重启保留、损坏保护、解除不修改渠道策略。前端构建与 smoke-ui.mjs --local 通过，含新增、编辑为专属、重开核对、解除及原聊天与角色功能。未操作真实服务或账号，Q100-N52 人工验收待执行。

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cyberlife"
-version = "1.0.0rc27.post11"
+version = "1.0.0rc28"
 requires-python = ">=3.11,<3.12"
 dependencies = ["fastapi==0.166.0", "starlette==1.10.0", "uvicorn==0.34.2", "httpx==0.28.1"]
 

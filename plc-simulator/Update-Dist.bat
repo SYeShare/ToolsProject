@@ -22,7 +22,7 @@ if errorlevel 1 goto :fail
 "%PY%" -B "%~dp0..\toolver\toolver.py" verify plc-simulator
 if errorlevel 1 goto :fail
 echo [OK] Updated and manifest verified: dist\plc-simulator
-echo [INFO] Version number unchanged unless version.json was updated first.
+echo [INFO] Version and build time updated automatically.
 pause
 exit /b 0
 

@@ -9,7 +9,7 @@ TCP 压力测试与协议行为验证：多目标多连接、自动收发、固�
 ## 版本标识与现场核对
 
 - 版本号唯一真源：本目录 `version.json`（`YYYY.MM.DD.N`）。源码与界面都不再手写版本字符串，
-  改版本走 `python ../toolver/toolver.py bump plc-simulator`。
+  完整打包和增量更新会自动调用 toolver 递增一次版本号，当天从 1 开始。无需手动 bump。
 - 交付包根目录的 `build-info.json` 由 `tools/toolver` 在打包/同步时自动生成，
   含版本、构建时间与逐文件 SHA256。
 - 看版本：GUI 顶栏正中 `v2026.11.20.1 · 2026-11-20 19:37`（看日期即知新旧）；命令行 `--version`。
@@ -48,7 +48,7 @@ python 打包便携版.py               # 首次打包 / 换 Python·PySide6 版
 python 打包便携版.py --sync-only   # 日常改动后同步源码（秒级，不重建 runtime）
 ```
 
-Windows 日常更新也可以直接双击开发目录的 `Update-Dist.bat`。脚本复用现有便携 Python，调用 `--sync-only` 并执行 `toolver verify plc-simulator` 校验产物清单，失败时保留窗口并返回非零退出码。执行前彻底退出模拟器（含托盘及 CLI），完整打包和增量更新都只补充缺失的场景文件，保留便携版已有的同名文件和现场新增文件；不重建 runtime，不覆盖根目录的 last_session.json / result.csv，不自动递增版本号。初次打包或更换运行时仍使用上面的完整打包命令。
+Windows 日常更新也可以直接双击开发目录的 `Update-Dist.bat`。脚本复用现有便携 Python，调用 `--sync-only` 并执行 `toolver verify plc-simulator` 校验产物清单，失败时保留窗口并返回非零退出码。执行前彻底退出模拟器（含托盘及 CLI），完整打包和增量更新都只补充缺失的场景文件，保留便携版已有的同名文件和现场新增文件；不重建 runtime，不覆盖根目录的 last_session.json / result.csv，自动递增版本号、刷新构建时间并校验清单。重新启动便携版即可在顶栏中间看到新版本。初次打包或更换运行时仍使用上面的完整打包命令。
 
 > **约定：源码改动完成后都要同步到离线包**——改完 `plc_simulator/`、`scenarios/`、
 > 启动脚本或 README，跑一次 `--sync-only` 即可；`runtime/` 只在解释器/PySide6 版本

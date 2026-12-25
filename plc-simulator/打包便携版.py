@@ -33,9 +33,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "toolver"))
 try:
     import toolver
-except Exception as exc:  # noqa: BLE001 - 缺模块时降级，不阻断打包
-    toolver = None
-    print(f"[warn] 未能加载 tools/toolver，跳过版本盖章：{exc}")
+except ImportError as exc:
+    raise SystemExit(f"无法加载 toolver，已取消打包：{exc}") from exc
 
 DIST = HERE / "dist" / "plc-simulator"
 
@@ -137,18 +136,30 @@ def sync_sources() -> None:
         if src.exists():
             shutil.copy2(src, DIST / name)
     (DIST / "离线使用说明.md").write_text(OFFLINE_README, encoding="utf-8")
-    stamp_version()
 
 
 def stamp_version() -> None:
-    """把 version.json 拷进产物目录并重写 build-info.json。
-
-    `--sync-only` 与完整打包都会走到这里：日常交付走的就是 sync-only，
-    版本章必须挂在这条路径上，否则 dist 里的版本号会一直停在旧值。
-    """
-    if toolver is None:
-        return
-    info = toolver.write_build_info(DIST, HERE)
+    """两种打包入口在文件复制成功后统一升版一次，失败还原版本元数据。"""
+    markers = [HERE / "version.json", DIST / "version.json", DIST / "build-info.json"]
+    previous = {p: p.read_bytes() if p.exists() else None for p in markers}
+    try:
+        if toolver.main(["bump", str(HERE)]) != 0:
+            raise RuntimeError("版本递增失败")
+        version = toolver.load_version(HERE)["version"]
+        toolver.write_build_info(DIST, HERE)
+        info = toolver.read_build_info(DIST)
+        if (not info or info.get("version") != version or not info.get("builtAt")
+                or toolver.load_version(DIST)["version"] != version
+                or not toolver.verify(DIST, toolver.load_version(HERE))["ok"]):
+            raise RuntimeError("版本或文件清单校验失败，请重新打包")
+    except BaseException:
+        for path, data in previous.items():
+            if data is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.write_bytes(data)
+        raise
+    print(f"构建时间：{info['builtAt']}")
     print(f"版本盖章：v{info['version']} · {info['fileCount']} 个文件 · "
           f"fingerprint {info['treeHash'][:12]}")
     for warning in info.get("warnings", []):
@@ -254,7 +265,7 @@ if __name__ == "__main__":
     if "--sync-only" in sys.argv[1:]:
         print(f"仅同步源码（保留 runtime）-> {DIST}")
         sync_sources()
-        print(f"完成：{DIST}")
-        print("提示：runtime 未重建；仅当 Python/PySide6 版本变化时才需要完整打包。")
     else:
         build()
+    stamp_version()
+    print(f"版本与清单校验通过：{DIST}")

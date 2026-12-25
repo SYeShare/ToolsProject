@@ -5,6 +5,48 @@ import {api,errorText} from '../api/client'
 type RequestStat={provider:string;operation:string;status:string;count:number;cost_mills:number|null}
 type InfoStatus={follow_role:boolean;search_model?:{id:string;revision:number}|null;revision:number;native_limit:number;native_used:number;fetch_preference:boolean;request_stats:RequestStat[];provider:string;provider_name:string;fetch_enabled:boolean;search_max_chars:number;providers:{id:string;name:string;key_env:string}[];limits:{search:number;weather:number};used:{search:number;weather:number};day_utc:string}
 type Network={mode:'direct'|'system'|'manual';proxy:string;revision:number}
+type ReaderState={paired:boolean;online:boolean;pending:boolean;age:number|null}
+function EdgeSettings(){
+  const [status,setStatus]=useState<ReaderState>()
+  const [code,setCode]=useState('')
+  const [error,setError]=useState('')
+  const [busy,setBusy]=useState(false)
+  const sequence=useRef(0)
+  async function refresh(){
+    const id=++sequence.current
+    try{
+      const next=await api<ReaderState>('/edge/status')
+      if(id!==sequence.current)return
+      setStatus(next)
+      if(!next.pending)setCode('')
+    }catch{if(id===sequence.current)setStatus(undefined)}
+  }
+  useEffect(()=>{
+    void refresh()
+    const timer=setInterval(()=>{if(!document.hidden)void refresh()},4000)
+    return ()=>clearInterval(timer)
+  },[])
+  async function change(action:'pair'|'revoke'){
+    setBusy(true);setError('')
+    try{
+      const result=await api<{code?:string}>('/edge/'+action,{method:'POST',body:{}})
+      setCode(result.code||'')
+      await refresh()
+    }catch(e){setError(errorText(e))}
+    finally{setBusy(false)}
+  }
+  return <section className="detail-card">
+    <h3>Edge 浏览器辅助阅读</h3>
+    <p aria-live="polite">{!status?'无法确认连接':status.online?'已配对 · 在线':status.paired?'已配对 · 离线，等待 Edge 自动重连':status.pending?'等待配对':'未配对'}
+      {status?.age!=null&&' · 上次通信 '+status.age+' 秒前'}</p>
+    <p>在常规 Edge 打开 CyberLife 扩展，允许访问知乎和本机服务，输入下方生成的配对码。仅用于已开启联网及回退的私聊。公开读取失败后，扩展可使用登录状态读取指定知乎回答并提交给模型，计入阅读额度。配对持续至解除。</p>
+    {code&&<p>一次性配对码 <strong style={{letterSpacing:3}}>{code}</strong> · 2 分钟内有效，请勿分享。</p>}
+    {!status?.paired&&<button type="button" disabled={busy||!status} onClick={()=>void change('pair')}>{status?.pending?'重新生成配对码':'生成配对码'}</button>}
+    <button type="button" className="secondary" onClick={()=>void refresh()}>刷新连接状态</button>
+    {(status?.paired||status?.pending)&&<button type="button" disabled={busy} className="secondary" onClick={()=>void change('revoke')}>{status.paired?'解除配对':'取消配对'}</button>}
+    {error&&<p role="alert">{error}</p>}
+  </section>
+}
 export function InfoNetwork({models=[]}:{models?:ModelProfile[]}){
   const [source,setSource]=useState('')
   const eligible=models.filter(m=>m.enabled&&!m.archived_at&&m.provider==='openai_compatible'&&
@@ -64,6 +106,7 @@ export function InfoNetwork({models=[]}:{models?:ModelProfile[]}){
   const dirty=!!saved&&(mode!==saved.mode||(mode==='manual'&&proxy!==saved.proxy))
   const current=status?.follow_role?'auto':status?.provider
   return <section className="detail-card info-network"><h2>联网服务设置</h2>
+    <EdgeSettings/>
     <p className="network-summary">{!status?'正在读取…':status.follow_role?'自动跟随角色模型':status.provider==='off'?'已关闭搜索':'固定使用 '+status.provider_name}</p>
     {status?.follow_role&&<p className="muted">开启聊天地球后，官方 DeepSeek 模型自动使用自己的密钥搜索，可能另计费。其他模型使用 {status.provider_name}。群聊按首位发言角色选择。</p>}
     <details className="network-advanced"><summary>高级设置</summary><p className="muted">只影响联网查询，不改变聊天模型的连接。系统代理读取系统/环境的 HTTPS 代理（不支持 PAC、SOCKS 或认证代理）；代理不可用时不会自动直连。</p>{status&&<><dl><dt>{status.follow_role?'其他模型的搜索服务':'搜索供应商'}</dt><dd>{status.provider_name}</dd><dt>公开网页阅读</dt><dd>{status.follow_role&&status.fetch_preference?'已启用 · 跟随官方 DeepSeek 角色（共享搜索额度）':status.fetch_enabled?'已启用（共享搜索额度）':'关闭'}</dd><dt>搜索词上限</dt><dd>{status.search_max_chars} 字符</dd><dt>搜索及阅读次数（UTC日）</dt><dd>{status.used.search} / {status.limits.search}</dd><dt>支持供应商</dt><dd>{status.providers.map(p=>p.name).join(" / ")}</dd></dl><p className="muted">界面保存后覆盖 config.toml 初始值，0 禁用对应功能。{provider!=='auto'&&provider!=='off'&&!(provider==='deepseek'&&source)&&<>搜索密钥环境变量 {status.providers.find(p=>p.id===provider)?.key_env}</>}</p>

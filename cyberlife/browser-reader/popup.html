@@ -8,4 +8,11 @@ button{padding:9px 16px;background:#6551c7;color:white;border:0;border-radius:8p
 <textarea aria-label="可编辑摘录" spellcheck="false"></textarea>
 <p>核对并删除私密信息。复制后在私聊输入框粘贴，可在末尾追加问题。发送后会进入聊天历史。</p>
 <button disabled>复制到剪贴板</button>
+<hr><h2>桌面长期配对</h2>
+<p>允许本机 CyberLife 在联网私聊的公开读取失败后，使用登录状态提取指定知乎回答并交给聊天模型。每次计一次阅读额度。可在联网服务设置中解除。</p>
+<p id="pairState" role="status"></p>
+<button id="grant">允许访问知乎和本机服务</button>
+<div id="bind" hidden><input aria-label="桌面配对码" placeholder="设置中的 8 位配对码" maxlength="8" inputmode="numeric">
+<button id="pair">配对</button></div>
+<button id="forget" hidden>清除此浏览器配对</button>
 <script src="extract.js"></script><script src="popup.js"></script></html>

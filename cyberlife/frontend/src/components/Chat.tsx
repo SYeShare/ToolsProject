@@ -234,7 +234,7 @@ export function Chat(p:Props){
         onClick={()=>p.onInfoPolicy?.('auto',!p.infoPolicy?.split_read)}>{p.infoPolicy.split_read?'自动分段已开启 · 点击关闭':'开启长文自动分段（最多额外 5 次调用）'}</button>}
       {!url?'阅读仅支持一条不带查询参数或片段的公开 HTTPS 链接。':!online?'如需读取链接，请先开启地球开关。':
         !p.infoPolicy?.fallback?<button className="secondary" disabled={p.busy} onClick={()=>p.onInfoPolicy?.('auto')}>{p.infoPolicy?.public_pages?'当前仅 DeepSeek · 启用本地读取和搜索补充':'开启本会话自动阅读'}</button>:
-        <span data-auto-page>发送时自动交给 DeepSeek 阅读，可能计费。请勿发送私密链接，点击地球可关闭。{/^https:\/\/www\.zhihu\.com\/question\/\d+\/answer\/\d+\/?$/.test(url)&&(edgeReady?' · Edge 已连接，公开读取失败后尝试登录页，最多计 4 次额度':' · 如需登录页，请在本页点击 CyberLife 扩展连接 Edge')}{url.startsWith('https://www.zhihu.com/question/')&&<button type="button" className="secondary" onClick={()=>void checkEdge().then(ok=>setEdgeHint(ok?'扩展已响应':'未收到有效连接，请在此 CyberLife 标签页点击扩展授权'))}>检测 Edge 连接</button>}{edgeHint&&<span role="status"> {edgeHint}</span>}<br/>{url}</span>}
+        <span data-auto-page>发送时自动交给 DeepSeek 阅读，可能计费。请勿发送私密链接，点击地球可关闭。{/^https:\/\/www\.zhihu\.com\/question\/\d+\/answer\/\d+\/?$/.test(url)&&(edgeReady?' · Edge 已连接，公开读取失败后尝试登录页，最多计 4 次额度':' · 如需登录页，请在联网服务设置中配对 Edge 或连接当前页')}{url.startsWith('https://www.zhihu.com/question/')&&<button type="button" className="secondary" onClick={()=>void checkEdge().then(ok=>setEdgeHint(ok?'扩展已响应':'未收到有效连接，请检查 Edge 是否运行及配对状态'))}>检测 Edge 连接</button>}{edgeHint&&<span role="status"> {edgeHint}</span>}<br/>{url}</span>}
     </div>}
     <div className="composer">
       {!p.demo&&<button ref={toggle} className="icon-button more-toggle" aria-label="更多功能" title="更多功能" aria-expanded={more}

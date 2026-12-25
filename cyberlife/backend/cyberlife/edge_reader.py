@@ -19,6 +19,10 @@ async def request(tools,rid,url,check):
     future=asyncio.get_running_loop().create_future()
     job={"future":future,"check":check,"url":url,"ticket":None,"tools":tools,"start":monotonic()}
     jobs[rid]=job
+    bridge=getattr(svc,"edge_bridge",None)
+    if bridge and bridge.status()["online"]:
+        job["paired"]=True
+        bridge.wake.set()
     try:
         with svc.db.tx():
             svc.db.event(rid,"tool.progress",phase="edge",turn_index=1)
@@ -27,6 +31,8 @@ async def request(tools,rid,url,check):
         except TimeoutError:
             raise Problem("EDGE_TIMEOUT","扩展未及时返回",504) from None
         check()
+        if job.get("paired") and not bridge.key:
+            raise Problem("EDGE_OFF","配对已解除",403)
         if response.error:
             raise Problem(response.error,"浏览器未提供正文",502)
         text=response.text.strip()

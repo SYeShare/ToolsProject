@@ -101,3 +101,25 @@ copyButton.onclick=async()=>{
     statusLine.textContent='请按 Ctrl+C 手动复制。'
   }
 }
+
+const origins=['https://www.zhihu.com/*','http://127.0.0.1/*']
+const label=document.querySelector('#pairState')
+const grant=document.querySelector('#grant')
+const bind=document.querySelector('#bind')
+const forget=document.querySelector('#forget')
+async function manage(action='status'){
+  try{
+    const code=bind.querySelector('input').value.trim()
+    if(action==='pair'&&!/^\d{8}$/.test(code)){label.textContent='请输入 8 位配对码';return}
+    const result=await chrome.runtime.sendMessage({action,code})
+    label.textContent=result.state
+    grant.hidden=await chrome.permissions.contains({origins})
+    bind.hidden=!grant.hidden||!!result.paired
+    forget.hidden=!result.paired
+    if(result.paired)bind.querySelector('input').value=''
+  }catch{label.textContent='扩展未响应，请重新加载'}
+}
+grant.onclick=async()=>{await chrome.permissions.request({origins});await manage()}
+document.querySelector('#pair').onclick=()=>manage('pair')
+forget.onclick=()=>manage('forget')
+void manage()

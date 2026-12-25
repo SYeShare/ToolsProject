@@ -897,7 +897,9 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
                 from .file_assets import check_files
                 check_files(db.conn,cfg.data_dir)
                 db.recover()
+                from .edge_bridge import Bridge
                 app.state.chat=ChatService(db,cfg,provider,gateway)
+                app.state.chat.edge_bridge=Bridge(app.state.chat)
                 app.state.stt_active=False
                 app.state.tts_active=False
                 app.state.scheduler=Scheduler(app.state.chat,scheduler_clock)
@@ -958,9 +960,11 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
         # No cross-origin browser access or CORS. Loopback host and session token
         # are independent protections, not an Internet-facing auth scheme.
         origin=request.headers.get("origin")
-        if origin and origin not in ("http://"+request.headers.get("host",""),):
+        from .edge_bridge import extension
+        bridge=extension(request)
+        if not bridge and origin and origin not in ("http://"+request.headers.get("host",""),):
             return fail("UNAUTHORIZED","不允许跨源访问",403)
-        if request.headers.get("sec-fetch-site") in ("cross-site","same-site"):
+        if not bridge and request.headers.get("sec-fetch-site") in ("cross-site","same-site"):
             return fail("UNAUTHORIZED","不允许跨站访问",403)
         raw_stt=request.method=="POST" and re.fullmatch(r"/api/v1/conversations/[0-9a-fA-F-]{36}/stt-transcribe",request.url.path)
         raw_avatar=request.method=="POST" and re.fullmatch(r"/api/v1/characters/[0-9a-fA-F-]{36}/avatar",request.url.path)
@@ -1878,9 +1882,27 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     async def page_dns(body:InfoFetch,svc:Auth):
         return {"mode":await info(svc).check_page_dns(body.url)}
 
+    @app.get(prefix+"/edge/status")
+    async def edge_status(svc:Auth):
+        return svc.edge_bridge.status()
+
+    @app.post(prefix+"/edge/pair")
+    async def edge_pair(svc:Auth):
+        return svc.edge_bridge.start()
+
+    @app.post(prefix+"/edge/revoke")
+    async def edge_revoke(svc:Auth):
+        return svc.edge_bridge.revoke()
+
+    @app.post(prefix+"/edge/bridge")
+    async def edge_bridge(request:Request):
+        return await request.app.state.chat.edge_bridge.exchange(request,EdgeTransfer)
+
     @app.post(prefix+"/runs/{rid}/edge-read")
     async def edge_read(rid:UUID,body:EdgeTransfer,svc:Auth):
         from .edge_reader import transfer
+        if getattr(svc,"edge_jobs",{}).get(str(rid),{}).get("paired"):
+            raise Problem("EDGE_BUSY","由已配对扩展处理",409)
         return transfer(svc,str(rid),body)
 
     @app.post(prefix+"/info/page-test")

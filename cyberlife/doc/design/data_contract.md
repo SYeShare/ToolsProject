@@ -1,5 +1,9 @@
 # 数据、配置与接口契约
 
+## 2026-12-25 · 1.0.0-rc.27.10
+
+会话授权保护 /api/v1/edge/status、pair、revoke。仅 /api/v1/edge/bridge 的 POST 接受目标环回 Host 与扩展 Origin，配对码有效 120 秒、最多 5 次。绑定后使用带时间与随机数的 HMAC 请求、签名响应和一次性任务票据。本机 edge-pair.json 仅存扩展来源和密钥，禁止分发或导入其他配置。无数据库迁移。
+
 2026-12-13 候选后源码，API v1、schema46。GET /usage 保留 daily_reserved、monthly_reserved 原义，新增 channel_daily_reserved、channel_monthly_reserved 表示渠道模型占用，global_daily_reserved、global_monthly_reserved 分别为两来源合计，按 UTC 计算，未知结果保留。运行详情和会话 latest_run 的图片运行增加可选 vision=true，旧客户端可忽略。写入及确认接口不变。
 
 状态：草案 v0.1 | CL-001 | 2026-11-26。字段为拟定稳定英文 key。业务时间 UTC ISO8601，显示按用户时区。ID 使用 UUID 字符串。所有表默认单本地 owner，仍保留 owner_id 作为授权边界。

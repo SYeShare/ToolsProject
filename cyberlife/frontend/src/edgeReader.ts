@@ -5,7 +5,12 @@ const origin=location.origin
 const send=(fields:object)=>window.postMessage({type:'cyber-edge-request',...fields},origin)
 const valid=(ev:MessageEvent)=>ev.origin===origin&&ev.source===window&&ev.data?.type==='cyber-edge-result'
 // Probe the actual document on send. Old extensions return an untagged heartbeat.
-export function checkEdge():Promise<boolean>{
+async function paired(){
+  try{return (await api<{online:boolean}>('/edge/status',{signal:AbortSignal.timeout(1500)})).online}
+  catch{return false}
+}
+export async function checkEdge():Promise<boolean>{
+  if(await paired())return true
   return new Promise(resolve=>{
     const probe=crypto.randomUUID()
     function finish(ready:boolean){
@@ -26,6 +31,14 @@ export function checkEdge():Promise<boolean>{
 }
 export function useEdgeReader(){
   const [ready,setReady]=useState(false)
+  const [desktop,setDesktop]=useState(false)
+  useEffect(()=>{
+    const update=()=>{if(!document.hidden)void paired().then(setDesktop)}
+    update()
+    const timer=setInterval(update,10000)
+    document.addEventListener('visibilitychange',update)
+    return ()=>{clearInterval(timer);document.removeEventListener('visibilitychange',update)}
+  },[])
   useEffect(()=>{
     function receive(ev:MessageEvent){
       if(valid(ev)&&typeof ev.data.ready==='boolean')setReady(ev.data.ready)
@@ -34,7 +47,7 @@ export function useEdgeReader(){
     send({})
     return ()=>window.removeEventListener('message',receive)
   },[])
-  return ready
+  return ready||desktop
 }
 
 type Answer={text?:string;truncated?:boolean;error?:string}

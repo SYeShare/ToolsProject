@@ -20,7 +20,9 @@ def main():
     parser.add_argument("--confirm-restore", action="store_true", help="Confirm replacement with pre-restore backup and authorization reset")
     parser.add_argument("--verify-release", action="store_true", help="Verify portable release manifest")
     parser.add_argument("--desktop-state", action="store_true", help="Report verified local desktop service state")
-    parser.add_argument("--desktop-open", action="store_true", help="Open verified local service in Edge app window")
+    windows=parser.add_mutually_exclusive_group()
+    windows.add_argument("--desktop-open", action="store_true", help="Open verified local service in Edge app window")
+    windows.add_argument("--desktop-browser", dest="desktop_open", action="store_const", const="browser", help="Open verified local service in regular Edge")
     parser.add_argument("--desktop-update",action="store_true",help="Safely retire an older idle managed UI")
     args = parser.parse_args()
     if args.verify_release:
@@ -54,7 +56,7 @@ def main():
             import json
             print(json.dumps(state(cfg)),flush=True)
             return 0
-        return open_window(cfg)
+        return open_window(cfg,browser=args.desktop_open=="browser")
     if args.backup_db or args.restore_db:
         if args.stop or args.ui or (args.backup_db and args.restore_db):
             parser.error("Choose only one maintenance operation")

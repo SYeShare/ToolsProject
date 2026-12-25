@@ -26,6 +26,7 @@ def test_desktop_verified_state_and_no_unknown_open(tmp_path,monkeypatch):
     spawn=Mock()
     monkeypatch.setattr(desktop.subprocess,"Popen",spawn)
     assert desktop.state(cfg)["state"]=="blocked"
+    assert desktop.open_window(cfg,browser=True)==1 and not spawn.called
     assert desktop.open_window(cfg)==1 and not spawn.called
     monkeypatch.setattr(desktop,"identify",lambda _:{"ui":True})
     monkeypatch.setattr(desktop,"request",lambda *a,**k:{"version":"older"})
@@ -44,6 +45,16 @@ def test_desktop_verified_state_and_no_unknown_open(tmp_path,monkeypatch):
     assert "--app=http://127.0.0.1:54321/?mode=local" in args
     assert "--user-data-dir="+str(tmp_path/"desktop-browser") in args
     assert all("fixture" not in x for x in args)
+    assert "--disable-extensions" in args
+    assert desktop.open_window(cfg,browser=True)==0
+    assert spawn.call_args.args[0]==[str(tmp_path/"msedge.exe"),"http://127.0.0.1:54321/?mode=local"]
+
+
+def test_dotted_release_candidates():
+    versions=["1.0.0-rc.27","1.0.0-rc.27.8","1.0.0-rc.27.9","1.0.0-rc.27.10","1.0.0-rc.28","1.0.0"]
+    order=list(map(desktop.version_order,versions))
+    assert all(a<b for a,b in zip(order,order[1:]))
+    assert desktop.version_order("1.0.0-rc.27.bad") is None
 
 
 def test_launch_only_updates_verified_older_idle_ui(tmp_path,monkeypatch):

@@ -1,4 +1,6 @@
 import type {TurnMetrics} from '../types'
+import {useContext} from 'react'
+import {WorkView} from './Shell'
 import {checkEdge,useEdgeReader} from '../edgeReader'
 import {PageAttempts} from './PageAttempts'
 import {api} from '../api/client'
@@ -66,6 +68,7 @@ export function Chat(p:Props){
   const prepend=useRef<number|null>(null)
   const [newBelow,setNewBelow]=useState(false)
   const [mentionOpen,setMentionOpen]=useState(false)
+  const workLabel=useContext(WorkView)
   const [more,setMore]=useState(false)
   const edgeReady=useEdgeReader()
   const [edgeHint,setEdgeHint]=useState('')
@@ -154,7 +157,7 @@ export function Chat(p:Props){
   }
   return <section className="chat" onDragOver={e=>{if(e.dataTransfer.types.includes("Files"))e.preventDefault()}} onDrop={e=>{if(e.dataTransfer.types.includes("Files"))e.preventDefault()}}>
     <div className="chat-header">
-      <div className="chat-heading"><span className="group-avatar large">{group?<Users size={23}/>:<Avatar role={members[0]} size="small"/>}</span><h1>{group?'群聊':'私聊'} · {p.conversation.title}</h1><div className="member-pills">{members.map(r=><span key={r.id}><Avatar role={r} size="small"/>{r.name}</span>)}</div>
+      <div className="chat-heading"><span className="group-avatar large">{group?<Users size={23}/>:<Avatar role={members[0]} size="small"/>}</span><h1>{workLabel||((group?'群聊':'私聊')+' · '+p.conversation.title)}</h1><div className="member-pills" hidden={!!workLabel}>{members.map(r=><span key={r.id}><Avatar role={r} size="small"/>{r.name}</span>)}</div>
         {group&&<span className="turn-pill">轮次 {p.run?.current_turn??0} / {p.run?.max_turns??p.maxTurns??3}</span>}
         {p.onExchange&&<button className="secondary" disabled={running||p.busy||p.pending||p.disabled} onClick={p.onExchange}>角色交流</button>}
         {p.onManageMembers&&<button className="secondary" disabled={running||p.busy||p.pending} onClick={p.onManageMembers}>管理成员</button>}
@@ -169,7 +172,7 @@ export function Chat(p:Props){
       {!p.messages.length&&!running&&<Empty title="开始新的对话" description="输入一条消息，与当前角色开始交流。"/>}
       {p.messages.map(m=><div className={'message '+(m.sender_kind==='user'?'user-message':'ai-message')} key={m.id}>
         <Avatar role={p.roles.find(r=>r.id===m.character_id)} name={m.display_name_snapshot} historical snapshotId={m.avatar_asset_id}/>
-        <div className="message-body"><div className="message-meta"><strong>{m.display_name_snapshot}</strong>{m.sender_kind==='system'&&<span className="ai-badge">主动任务</span>}{m.sender_kind==='character'&&<span className="ai-badge">{!p.demo&&!m.run_id?"定时":"AI"}</span>}{m.model_source&&<span className="model-source" title={(m.model_source.model_name||m.model_source.model_label)+" · "+(m.model_source.base_url||"本地 Mock")}>{m.model_source.provider==="mock"?"Mock":m.model_source.model_label}</span>}<time>{time(m.created_at)}</time></div>{m.model_source?.lookup&&<LookupResult onNetwork={p.onNetwork} item={m.model_source.lookup}/>}{(()=>{
+        <div className="message-body"><div className="message-meta"><strong>{workLabel?(m.sender_kind==='user'?'我':m.sender_kind==='system'?'系统':group?'助手 '+(p.conversation.member_ids.indexOf(m.character_id??'')+1):'助手'):m.display_name_snapshot}</strong>{m.sender_kind==='system'&&<span className="ai-badge">主动任务</span>}{m.sender_kind==='character'&&<span className="ai-badge">{!p.demo&&!m.run_id?"定时":"AI"}</span>}{m.model_source&&<span className="model-source" title={(m.model_source.model_name||m.model_source.model_label)+" · "+(m.model_source.base_url||"本地 Mock")}>{m.model_source.provider==="mock"?"Mock":m.model_source.model_label}</span>}<time>{time(m.created_at)}</time></div>{m.model_source?.lookup&&<LookupResult onNetwork={p.onNetwork} item={m.model_source.lookup}/>}{(()=>{
           const chunks=pace.enabled&&m.sender_kind==='character'&&m.run_id&&!m.model_source?.tool_summary?parts(m.content):[m.content]
           const visible=pace.latestId===m.id?pace.shown:3
           return chunks.slice(0,visible).map((text,i)=><div className="bubble" key={i}>
@@ -178,7 +181,7 @@ export function Chat(p:Props){
           </div>)
         })()}</div>
       </div>)}
-      {running&&(p.run?.status==='queued'||p.run?.completed_turns===undefined||p.run.current_turn>p.run.completed_turns)&&<div className="message ai-message"><Avatar role={p.speaker??members[0]}/><div className="message-body"><div className="message-meta"><strong>{p.speaker?.name??members[0]?.name??'角色'}</strong><span className="ai-badge">AI</span></div>{p.partial?(pace.enabled?parts(p.partial):[p.partial]).slice(0,pace.shown).map((text,i)=><div className="bubble typing" key={i}>{text}</div>):<div className="bubble typing"><><span className="typing-dots"><i/><i/><i/></span>{p.run?.status==='queued'?'等待运行…':p.toolPhase||'正在输入…'}</></div>}</div></div>}
+      {running&&(p.run?.status==='queued'||p.run?.completed_turns===undefined||p.run.current_turn>p.run.completed_turns)&&<div className="message ai-message"><Avatar role={p.speaker??members[0]}/><div className="message-body"><div className="message-meta"><strong>{workLabel?'助手':p.speaker?.name??members[0]?.name??'角色'}</strong><span className="ai-badge">AI</span></div>{p.partial?(pace.enabled?parts(p.partial):[p.partial]).slice(0,pace.shown).map((text,i)=><div className="bubble typing" key={i}>{text}</div>):<div className="bubble typing"><><span className="typing-dots"><i/><i/><i/></span>{p.run?.status==='queued'?'等待运行…':p.toolPhase||'正在输入…'}</></div>}</div></div>}
       {p.run&&!running&&!pace.waiting&&p.run.status!=='completed'&&<div className="run-note">{p.run.status==='cancelled'?'已停止 · 未完成回复不会保存':p.run.status==='interrupted'?'运行已中断':'运行失败'}{p.run.error_code&&p.run.status!=='cancelled'?' · '+(p.run.error_code==='BUDGET_EXCEEDED'?'本轮预算不足，调整后可手动重试':p.run.error_code):''}{p.run.error_code==='BUDGET_EXCEEDED'&&p.onBudget&&<button className="secondary" disabled={p.busy||p.pending} onClick={p.onBudget}>打开预算设置</button>}{p.failedImage&&' · 请重新选择图片并确认发送'}</div>}
       {!!p.infoAudit?.length&&<details className="used-context info-audit"><summary>联网调用记录（最近 {p.infoAudit.length} 条）</summary>{p.infoAudit.map(a=><p key={a.id}>{a.kind==="weather"?"天气":"搜索"} · {a.query} · {a.source} · {a.status==="completed"?"成功":(a.error_code&&lookupErrors[a.error_code])||a.error_code||a.status} · {a.elapsed_ms===null?"—":(a.elapsed_ms/1000).toFixed(2)+"s"} · {new Date(a.created_at).toLocaleString()}</p>)}</details>}
       {!running&&p.run?.memory_note&&<small className="muted">本轮 · {p.run.memory_note} · 原会话历史按容量保留，新私聊不自动继承</small>}

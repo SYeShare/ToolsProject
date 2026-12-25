@@ -685,3 +685,7 @@ model_tools、auto_info、info_network、search_providers、memory_policy、grou
 ## 2026-12-23 · 1.0.0-rc.27.8 分段阅读
 
 隔离 article、edge_reader、page_read、awareness、auto_info、followup、model_tools、page_dns、search_providers、info_network、context 共 118 项通过。追加 Edge 分段复现后 article 和 edge_reader 复跑 15 项通过。模拟 11235 字回答使用默认测试预算，分两段覆盖并保留末尾。3 万字符样例提高隔离预算。覆盖用量合计、预算不足、分段失败、短文章及旧授权。前端构建、UI 冒烟、扩展模拟 8 项通过。真实付费和用户浏览器未操作，待 Q100-N48。
+
+## 2026-12-25 · 1.0.0-rc.27.9 工作模式与桌面入口
+
+桌面升级回归发现多段 rc 版本比较问题，修复后 desktop、edge_reader、article 共 22 项通过。前端构建及隔离 UI 冒烟通过。运行中桌面程序占用目标文件，改用独立文件编译并通过自检。未重启用户服务，真实托盘及登录态扩展留待人工验证。

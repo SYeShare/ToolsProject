@@ -114,6 +114,7 @@ internal sealed class Host:Form {
         var header=new ToolStripLabel();menu.Items.Add(header);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("打开聊天",null,async (s,e)=>await OpenChat()).ForeColor=purple;
+        menu.Items.Add("用常规 Edge 打开（连接扩展）",null,async (s,e)=>await OpenChat(true));
         menu.Items.Add("显示控制器",null,(s,e)=>Reveal());
         menu.Items.Add(new ToolStripSeparator());
         foreach(var box in new[]{notify,startup}){
@@ -307,9 +308,9 @@ internal sealed class Host:Form {
         }catch(Exception){status.Text="本地服务检查失败，请检查启动环境。";}
         finally{busy=false;}
     }
-    async Task OpenChat(){
+    async Task OpenChat(bool browser=false){
         if(busy)return;busy=true;
-        try{var current=await EnsureService();UpdateState(current);if((string)current["state"]!="ready"){Reveal();return;}var r=await Command("--desktop-open");if(r.Code!=0){status.Text="未找到 Edge 或无法打开应用窗口。";Reveal();}}
+        try{var current=await EnsureService();UpdateState(current);if((string)current["state"]!="ready"){Reveal();return;}var r=await Command(browser?"--desktop-browser":"--desktop-open");if(r.Code!=0){status.Text="未找到 Edge 或无法打开应用窗口。";Reveal();}}
         catch(Exception){status.Text="无法打开聊天窗口。";Reveal();}
         finally{busy=false;}
     }

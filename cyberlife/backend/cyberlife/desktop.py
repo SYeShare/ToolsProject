@@ -28,13 +28,17 @@ def edge_path():
             if path.is_file():return path
     return None
 
-def open_window(cfg):
+def open_window(cfg,*,browser=False):
     if state(cfg)["state"]!="ready":
         return 1
     edge=edge_path()
     if not edge:
         print("Microsoft Edge not found; use the existing browser startup.")
         return 1
+    if browser:
+        subprocess.Popen([str(edge),"http://127.0.0.1:"+str(cfg.port)+"/?mode=local"],
+                         cwd=str(edge.parent),stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        return 0
     # Dedicated profile, no remote debugging, URL comes only from local settings.
     profile=cfg.data_dir/"desktop-browser"
     subprocess.Popen([str(edge),"--app=http://127.0.0.1:"+str(cfg.port)+"/?mode=local","--user-data-dir="+str(profile),"--no-first-run","--no-default-browser-check","--disable-background-networking","--disable-sync","--disable-extensions"],cwd=str(edge.parent),stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
@@ -45,11 +49,11 @@ def notification_count(svc):
 
 
 def version_order(value):
-    match=re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?",value if isinstance(value,str) else "")
+    match=re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+(?:\.\d+)?))?",value if isinstance(value,str) else "")
     if not match:
         return None
     major,minor,patch,rc=match.groups()
-    return (int(major),int(minor),int(patch),rc is None,int(rc or 0))
+    return (int(major),int(minor),int(patch),rc is None,tuple(map(int,rc.split("."))) if rc else ())
 
 
 def upgrade_idle(cfg,wait_seconds=20):

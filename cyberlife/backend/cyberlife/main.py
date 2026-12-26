@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager, contextmanager
 from .role_accounts import Change as AccountChange, accounts as role_accounts
+from .role_memory import ScopeChange, manage as manage_role_memory
 import asyncio
 import secrets
 import re
@@ -1195,6 +1196,14 @@ def create_app(settings=None,provider=None,ui_dir=None,gateway=None,stop_callbac
     @app.patch(prefix+"/characters/{rid}/accounts")
     async def change_character_accounts(rid:UUID,body:AccountChange,svc:Auth):
         return role_accounts(svc,rid,body)
+
+    @app.get(prefix+"/conversations/{cid}/role-memory")
+    async def role_scope(cid:UUID,svc:Auth):
+        return manage_role_memory(svc,str(cid))
+
+    @app.patch(prefix+"/conversations/{cid}/role-memory")
+    async def change_role_scope(cid:UUID,body:ScopeChange,svc:Auth):
+        return manage_role_memory(svc,str(cid),body)
 
     @app.get(prefix+"/characters")
     async def characters(svc:Auth,cursor:str="",limit:int=Query(50,ge=1,le=100)):

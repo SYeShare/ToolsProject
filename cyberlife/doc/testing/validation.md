@@ -701,3 +701,7 @@ pytest edge_bridge、edge_reader、article、desktop、model_tools 共 55 项通
 ## 2026-12-26 · 1.0.0-rc.28
 
 隔离 pytest test_role_accounts、test_channels、test_channel_drafts、test_group、test_edge_bridge、test_desktop 共 30 项通过。覆盖本人共享、专属冲突、跨角色写入、资料重启保留、损坏保护、解除不修改渠道策略。前端构建与 smoke-ui.mjs --local 通过，含新增、编辑为专属、重开核对、解除及原聊天与角色功能。未操作真实服务或账号，Q100-N52 人工验收待执行。
+
+## 2026-12-26 · rc.29 角色记忆
+
+修正逐次授权快照时序后 context 与新增测试通过。扩展回归 63 项中 62 项通过，新增任务隔离测试跨线程访问 SQLite，改用服务线程执行测试后 role_memory 与 scheduler 8 项全通过。覆盖已授权资料按主题跨窗召回、重启、同模型不同角色、群聊及任务隔离、显式关闭、撤回、删除和来源快照。前端构建及 smoke-ui.mjs --local 通过，含两条批量提升和撤回。外部模型请求使用模拟传输，未访问真实账号或重启正式服务，人工 Q100-N53 待验。

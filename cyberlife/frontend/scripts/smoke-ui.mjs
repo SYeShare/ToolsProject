@@ -1588,6 +1588,15 @@ try{
     await evaluate('(()=>{const e=document.querySelector(".memory-controls select");e.value="'+lineageFixture.source+'";e.dispatchEvent(new Event("change",{bubbles:true}));return true})()')
     try { await check('document.querySelectorAll(".memory-card").length===2&&document.querySelectorAll(".memory-lineage").length===1&&document.querySelectorAll(".life-events").length===1&&!!'+button('合并记忆')+'&&!'+button('合并记忆')+'?.disabled','lineage merge eligible') }
     catch(e){console.log('LINEAGE DEBUG',await evaluate('JSON.stringify({selected:document.querySelector(".memory-controls select")?.value,source:"'+lineageFixture.source+'",cards:document.querySelectorAll(".memory-card").length,buttons:Array.from(document.querySelectorAll(".memory-lineage button")).map(b=>[b.textContent,b.disabled]),page:document.querySelector(".memory-page")?.innerText.slice(0,1800)})'));throw e}
+    await check('!!'+button('全选可用'),'private memory scope available')
+    await click(button('全选可用'))
+    await evaluate('window.beforeScope=window.confirm;window.confirm=()=>true')
+    await click(button('设为角色记忆（2）'))
+    await check('document.querySelector(".memory-page")?.textContent.includes("已设为角色记忆 2 条")','role memory promotion')
+    await click(button('全选可用'))
+    await click(button('恢复会话记忆（2）'))
+    await check('document.querySelector(".memory-page")?.textContent.includes("已恢复为会话记忆 2 条")','role memory revoked')
+    await evaluate('window.confirm=window.beforeScope')
     await click(button('合并记忆'))
     await evaluate('(()=>{const e=document.querySelector("[aria-label=来源记忆]");e.value=e.options[1].value;e.dispatchEvent(new Event("change",{bubbles:true}));return true})()')
     await evaluate('(()=>{const e=document.querySelector("[aria-label=合并或共享目标]");e.value=e.options[1].value;e.dispatchEvent(new Event("change",{bubbles:true}));return true})()')

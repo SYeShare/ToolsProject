@@ -56,7 +56,7 @@ export function LocalChat({onNetwork,onBudget,input,onDraft,conversation,role,ro
       if(mode==='auto'){
         const preview=await api<{approval_token:string;revision:number;targets:{character:string;model:string;base_url:string;provider:string;history_from_seq:number}[]}>(root+'/memory-policy/preview',{method:'POST',body:{}})
         const targets=preview.targets.map(t=>t.character+' → '+t.model+' · '+(t.base_url||'本地 Mock')+' · 历史起点 '+t.history_from_seq).join('\n')
-        if(!window.confirm((forSend?'确认后将继续本次发送或重试。\n':'')+'启用本会话自动授权？以后由你点击发送或重试时，无需再次确认。\n'+targets+'\n\n授权包括当前及以后已审核的本会话记忆'+(group?'（按成员可见范围），本次群聊前序回复':'与启用的用户关系设定')+'、角色设定、可见聊天历史及当前消息。回复可能转述资料。每次群聊最多10轮，仍受模型预算限制。HTTP 地址为明文，可能产生费用。授权跨重启保留，可切换策略撤销；本会话会记住已确认的服务地址和群聊组合，切回时无需再次确认。修改角色内容或成员后需重新确认，关闭或切换到逐次确认将清除全部记忆授权。不会授权主动任务或外部渠道。'))return
+        if(!window.confirm((forSend?'确认后将继续本次发送或重试。\n':'')+'启用本会话自动授权？以后由你点击发送或重试时，无需再次确认。\n'+targets+'\n\n授权包括当前及以后已审核的本会话记忆'+(group?'（按成员可见范围），本次群聊前序回复':'与启用的用户关系设定')+'、角色设定、可见聊天历史及当前消息。回复可能转述资料。每次群聊最多10轮，仍受模型预算限制。HTTP 地址为明文，可能产生费用。授权跨重启保留，可切换策略撤销；本会话会记住已确认的服务地址和群聊组合，切回时无需再次确认。修改角色内容或成员后需重新确认，关闭或切换到逐次确认将清除本会话自动授权，角色记忆可在长期记忆页撤回。不会授权主动任务或外部渠道。'))return
         if(preview.revision!==current.revision)throw new Error('策略已变化，请重试')
         approval_token=preview.approval_token
       }

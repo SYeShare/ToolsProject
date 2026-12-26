@@ -1,5 +1,9 @@
 # 数据、配置与接口契约
 
+## 2026-12-26 · rc.29 角色级长期记忆
+
+会话 /role-memory GET 返回 active，PATCH 接收 enabled、revisions 字典和提升时的 memory-policy/preview 令牌。数据目录 role-memory.json v1 原子替换，不复制正文。缺失或损坏时不引入角色记忆，损坏禁止覆盖。schema 46 不变，备份需同步，恢复建议不带授权文件。used_contexts.sources 只在完成轮次记录来源，不传给模型。
+
 ## 2026-12-26 · rc.28 角色账号
 
 GET /api/v1/characters/{rid}/accounts 返回 revision 和当前角色 items。PATCH 要求 revision 和 record，新增省略 id，编辑携带 id，解除携带 id 且 record 为 null。仅本机会话。role-accounts.json v1 使用同目录临时文件原子替换，按文件版本防止陈旧写入。缺失时空白初始化，损坏拒绝覆盖。schema 46 不变，随数据库停服备份、恢复该文件，旧版忽略它。

@@ -40,7 +40,8 @@ def path_key(path):
 def barcode_choice(names):
     candidates = [i for i, name in enumerate(names)
                   if name.rsplit(".", 1)[-1].lower() in
-                  ("工位条码", "条码", "codeinfo", "barcode", "产品条码", "工件条码")]
+                  ("工位条码", "条码", "codeinfo", "barcode", "产品条码", "工件条码",
+                   "捕获/写入时为本槽条码")]
     return candidates[0] if len(candidates) == 1 else -1
 
 

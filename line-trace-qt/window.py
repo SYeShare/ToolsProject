@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 
 from common import Inbox, button, clock, label, put, table, GREEN, AMBER, RED
 from configuration import Setup
-from database import Query, report
+from database import Query, Totals, report
 from detail import Detail
 from domain import Health
 from startup import DB, persist
@@ -121,13 +121,18 @@ class Window(QMainWindow):
         second.addWidget(self.policy)
         filters.addLayout(second, 1, 0)
         main.addLayout(filters)
+        self.empty = label("", wrap=True)
+        self.empty.setStyleSheet("background: #fff4da; color: #7a460c; padding: 8px; border-radius: 5px;")
+        self.empty.hide()
+        main.addWidget(self.empty)
         self.tabs = QTabWidget()
         self.pieces = table([])
         self.pieces.cellDoubleClicked.connect(self.open_piece)
         self.stats = table(["工位", "已见工件", "OK", "NG", "NA", "部分", "未见", "有效良率"])
         self.stats.setColumnWidth(0, 190)
-        self.sources = table(["数据源", "检测流程", "采集", "最近轮询", "本轮新增", "文件 / 诊断"])
-        for i, width in enumerate((150, 165, 95, 166, 90)):
+        self.sources = table(["数据源", "检测流程", "采集", "本轮新增", "累计采集", "有效记录",
+                              "异常记录", "最近检测时间", "最近轮询", "文件 / 诊断"])
+        for i, width in enumerate((118, 118, 86, 86, 86, 86, 86, 165, 165, 260)):
             self.sources.setColumnWidth(i, width)
         self.tabs.addTab(self.pieces, "工件记录")
         self.tabs.addTab(self.stats, "工位统计")
@@ -222,6 +227,7 @@ class Window(QMainWindow):
         self.policy.setText(f"{len(names)} 个工位    ·    {active} 个超时区间" if active else
                             f"{len(names)} 个工位    ·    超时推断未启用")
         self.report = None
+        self.empty.hide()
         self.stats.setRowCount(0)
         self.reset(defer=True)
         self.begin(False)
@@ -261,19 +267,56 @@ class Window(QMainWindow):
             h = self.health.get(key, Health())
             if h.ready(now, self.cfg.interval):
                 ready[key] = h.scanned
-            status = "暂停" if self.paused else "正常" if key in ready else "需关注"
+            status = "暂停" if self.paused else "正常" if key in ready else h.kind or "需关注"
             note = "已暂停" if self.paused else h.problem or (h.filename if key in ready else "轮询超时，等待恢复")
-            for j, v in enumerate((src.name, b.flow, status, clock(h.scanned), h.added, note)):
-                put(self.sources, i, j, v, src.folder if j == 0 else "")
+            totals = self.report.totals.get(key, Totals()) if self.report else Totals()
+            counts = (totals.valid + totals.rejected, totals.valid, totals.rejected)
+            values = (src.name, b.flow, status, h.added, *counts, clock(totals.latest), clock(h.scanned), note)
+            for j, v in enumerate(values):
+                hint = src.folder if j == 0 else note if j in (2, 6) else ""
+                put(self.sources, i, j, v, hint, center=2 <= j <= 8)
         if self.healthy.keys() != ready.keys():
             self.dirty = True
         self.healthy = ready
         count = len(self.streams)
+        warnings = sum(h.kind == "警告" for h in self.health.values())
+        warning_text = f"   ·   警告 {warnings}" if warnings else ""
         self.sync.setText("采集暂停" if self.paused else
-                          f"正常 {len(ready)} / {count} 个流程   ·   每 {self.cfg.interval} 秒采集"
+                          f"正常 {len(ready)} / {count} 个流程{warning_text}   ·   每 {self.cfg.interval} 秒采集"
                           if count else "尚未配置数据源")
         self.sync.setStyleSheet(f"color: {GREEN if count and len(ready) == count else AMBER}")
         self.tabs.setTabText(2, "采集状态" if len(ready) == count else f"采集状态  ·  {count-len(ready)}")
+
+        self.show_empty()
+
+    def show_empty(self):
+        result = self.report
+        if not self.route or not result or result.rows:
+            self.empty.hide()
+            return
+        states = {h.kind for h in self.health.values()}
+        if result.available_dates:
+            first, last = result.available_dates
+            msg = (f"所选日期没有检测记录。当前路线已有数据从 {clock(first)[:10]} 到 {clock(last)[:10]}，"
+                   "请勾选“不限日期”后查询，或点击“重置”。")
+        elif any(t.valid for t in result.totals.values()):
+            msg = "已采集数据，当前筛选没有匹配工件。请核对条码、质量、流转状态和工位，或点击“重置”。"
+        elif self.paused:
+            msg = "采集已暂停，当前路线暂无本地记录。点击“继续采集”后查看。"
+        elif "读取失败" in states:
+            msg = "读取失败，请在“采集状态”核对目录、共享权限及文件格式。"
+        elif "列异常" in states:
+            msg = "条码列缺失或重名，请在“工位与顺序”核对绑定的完整列名。"
+        elif any(t.rejected for t in result.totals.values()):
+            msg = "已读到异常记录，尚无可关联工件。请在“采集状态”检查条码列、空码和数据格式。"
+        elif "无文件" in states:
+            msg = "未找到匹配文件，请检查工程的 CSV 目录、流程名称和读取文件起始日。"
+        elif len(self.health) < len(self.streams) or "补采中" in states:
+            msg = "正在采集，等待首批有效记录。"
+        else:
+            msg = "尚未采集到有效记录，请查看“采集状态”并确认数据选择 CSV 已写入检测结果。"
+        self.empty.setText(msg)
+        self.empty.show()
 
     def tick(self):
         if self.exiting:
@@ -291,7 +334,7 @@ class Window(QMainWindow):
                     data = self.collectors.results.get_nowait()
                 except Empty:
                     break
-                if any(h.added for h in data.values()):
+                if any(h.added or h.changed for h in data.values()):
                     self.dirty = True
                 self.health.update(data)
         self.sync_status()
@@ -305,7 +348,7 @@ class Window(QMainWindow):
     def reset(self, _checked=False, *, defer=False):
         self.start.setDate(QDate.currentDate())
         self.end.setDate(QDate.currentDate())
-        self.all_dates.setChecked(False)
+        self.all_dates.setChecked(True)
         self.search.clear()
         for combo in (self.quality, self.states, self.station, self.station_value):
             combo.setCurrentIndex(0)
@@ -351,6 +394,8 @@ class Window(QMainWindow):
                 self.info.setText(f"查询失败，请重试。 {error}")
                 return
             self.report = data
+            self.status_token = None
+            self.sync_status()
             counts = data.counts
             for field, value in zip(self.values, [len(data.rows), counts["OK"], counts["NG"],
                                                   counts["已到齐"], counts["疑似剔除"]]):
@@ -371,7 +416,7 @@ class Window(QMainWindow):
     def tab_hint(self):
         tab = self.tabs.currentIndex()
         if tab == 2:
-            self.info.setText("采集状态不受查询筛选影响。悬停可看完整路径或错误，异常流程不参与下游超时判断。")
+            self.info.setText("累计采集 = 有效周期 + 异常行，不受查询筛选影响。悬停查看诊断。警告与读取失败时暂停该流程的超时推断。")
         elif tab == 1:
             self.info.setText("按筛选范围内的条码去重。部分含部分 NG，有效良率 = OK / (OK + NG)。")
         else:

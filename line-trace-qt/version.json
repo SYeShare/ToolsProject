@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "product": "line-trace-qt",
   "displayName": "产线工件追溯",
-  "version": "2026.12.28.1",
+  "version": "2026.12.28.2",
   "packageRoot": "release/LineTraceQt",
   "include": [
     "LineTraceQt.exe",
@@ -10,5 +10,5 @@
     "README.md"
   ],
   "exclude": [],
-  "notes": "支持只读导入更新工具设备、批量检查共享位置、发现工程和按流程生成工位。"
+  "notes": "默认查询全部日期，支持本槽条码识别、采集统计、异常行警告及空结果诊断。"
 }

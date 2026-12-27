@@ -83,6 +83,59 @@ class ArchiveTest(unittest.TestCase):
         item = details(self.db, "00091", self.route)[0][2]
         self.assertIn("\n", json.loads(item["fields"])[1][1])
 
+    def test_diagnostics_resume_upgrade_and_rewrite(self):
+        from discovery import barcode_choice
+        name = "工位结果会话.捕获/写入时为本槽条码"
+        self.assertEqual(barcode_choice(["正极.判断", name]), 1)
+        self.assertEqual(barcode_choice([name, "其他.条码"]), -1)
+        self.file.write_bytes(LINE + row("a") + row("b", "") + row("c", "NO_CODE"))
+
+        def totals():
+            return report(self.db, self.route, {}, self.query).totals[self.key]
+
+        first = self.read()
+        self.assertEqual(first.kind, "警告")
+        self.assertFalse(first.ready(first.scanned, 5))
+        self.assertEqual((totals().valid, totals().rejected), (1, 2))
+        self.assertFalse(self.read().changed)
+        # 模拟旧版只有读取位置和最后一个错误，升级时按文件恢复异常行数。
+        with connection(self.db) as con, con:
+            con.execute("DROP TABLE file_diagnostics")
+        initialize(self.db)
+        migrated = self.read()
+        self.assertTrue(migrated.changed)
+        self.assertEqual(migrated.added, 0)
+        self.assertEqual(totals().rejected, 2)
+        later = NOW.replace(microsecond=0) + timedelta(seconds=10)
+        with self.file.open("ab") as out:
+            out.write(row("d", "", when=later))
+        update = self.read()
+        self.assertTrue(update.changed)
+        self.assertEqual(update.added, 0)
+        self.assertEqual(totals().rejected, 3)
+        self.assertEqual(totals().latest, later.timestamp())
+        self.file.write_bytes(LINE + row("a") + row("f", "00099"))
+        self.assertEqual(self.read().added, 1)
+        self.assertEqual((totals().valid, totals().rejected), (2, 0))
+        self.assertFalse(self.read().problem)
+
+    def test_empty_query_diagnosis(self):
+        self.assertEqual(self.read().kind, "无文件")
+        self.file.write_bytes(LINE.replace("会话.条码".encode(), b"other") + row())
+        self.assertEqual(self.read().kind, "列异常")
+        self.file.write_bytes(LINE + row(when=NOW - timedelta(days=2)) + row("b", "00092"))
+        self.assertEqual(self.read().added, 2)
+        middle = (NOW - timedelta(days=1)).timestamp()
+        gap = report(self.db, self.route, {}, Query(middle - 60, middle + 60))
+        self.assertFalse(gap.rows)
+        self.assertTrue(gap.available_dates)
+        empty = report(self.db, self.route, {}, Query(0, 1e15, search="missing"))
+        self.assertFalse(empty.rows)
+        self.assertIsNone(empty.available_dates)
+        self.assertEqual(empty.totals[self.key].valid, 2)
+        any_date = report(self.db, self.route, {}, Query(-1e15, 1e15, search="0092"))
+        self.assertEqual([p.code for p in any_date.rows], ["00092"])
+
     def test_switch_files_and_replace(self):
         self.file.write_bytes(LINE + row() + row("b", "00092"))
         self.assertEqual(self.read().added, 2)

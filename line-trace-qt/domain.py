@@ -154,6 +154,8 @@ class Health:
     problem: str = "等待首次采集"
     added: int = 0
     filename: str = ""
+    kind: str = ""
+    changed: bool = False
 
     def ready(self, now: float, interval: int) -> bool:
         return not self.problem and 0 <= now - self.scanned <= max(20, interval * 3)

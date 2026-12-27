@@ -41,12 +41,12 @@ class Collectors:
             try:
                 current = poll(db, src, bound, config.since, self.stop)
             except Exception as exc:
-                current = {b.key(src): Health(time.time(), f"{type(exc).__name__} · {exc}")
+                current = {b.key(src): Health(time.time(), f"{type(exc).__name__} · {exc}", kind="读取失败")
                            for b in bound}
             if self.stop.is_set():
                 return
             self.results.put(current)
-            has_more = any(h.problem == "正在补采" for h in current.values())
+            has_more = any(h.kind == "补采中" for h in current.values())
             wake.wait(0.75 if has_more else config.interval)
             wake.clear()
 

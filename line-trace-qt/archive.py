@@ -23,10 +23,12 @@ class Unfinished(Exception):
     pass
 
 
-def catalog(src, since):
+def catalog(src, since, stop=None):
     groups = defaultdict(list)
     with os.scandir(Path(src.folder) / "CSV") as files:
         for file in files:
+            if stop is not None and stop.is_set():
+                break
             match = PATTERN.fullmatch(file.name)
             if not match or match[2] < since or not file.is_file(follow_symlinks=False):
                 continue
@@ -56,15 +58,19 @@ def header(handle):
     return names
 
 
-def discover(src, since):
+def discover(src, since, groups=None, stop=None):
     """从最近的表头返回可选字段，不传输图片或检测值。"""
     found, errors = {}, []
-    for flow, files in catalog(src, since).items():
+    if groups is None:
+        groups = catalog(src, since, stop)
+    for flow, files in groups.items():
+        if stop is not None and stop.is_set():
+            break
         try:
             with (Path(src.folder) / "CSV" / files[0][1]).open("rb") as handle:
                 found[flow] = header(handle)[3:]
         except (OSError, ValueError, csv.Error, Unfinished) as exc:
-            errors.append(f"{files[0][1]} · {exc or '文件尚未写完'}")
+            errors.append(f"{files[0][1]} · {str(exc) or '文件尚未写完'}")
     return found, errors
 
 

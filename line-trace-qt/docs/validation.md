@@ -1,10 +1,28 @@
-# 现场测试包验证记录 · 2026.12.27.2
+# 现场测试包验证记录
+
+## 2026.12.28.1 数据源发现与批量配置
+
+交付文件为 release/LineTraceQt-2026.12.28.1-win64.zip，47,596,268 字节。SHA-256 为 dc66c6aee43516d9e5e38b227398a4bf5d68672421cc4112252b100dc62668ce。
+
+Windows x64、Python 3.11.9、PySide6 6.12.0、PyInstaller 6.22.3。使用下方三条复查命令。离线验证结果如下。
+
+| 验证 | 结果 |
+| --- | --- |
+| 回归 | 16 项通过。五台电脑、十个流程、30 个 CSV 文件，初次采集 1,838 条、200 件。OK 140、NG 30、NA 10、待定 20。重复扫描无新增。补录后 1,846 条、到齐 171 件，疑似剔除由 10 件变为 9 件。 |
+| 配置导入 | 启动 Windows 原生 Qt 窗口，调用实际导入按钮。使用临时更新工具配置，核对主控机下发源、四台远端的共享路径、停用状态和配置原文件内容。仅自动指定目录选择器返回值，并在文件访问处将四条已核对的 UNC 映射到本地模拟目录。 |
+| 发现与勾选 | 五个位置可读，另加一个缺失位置。验证停止等待、重新查找、每个工程两个流程、条码列预选、勾选十个流程、加入产线配置、保存前不落盘、保存后重新读取并逐项核对绑定。另验证原有五站各双流程路线、图片、筛选和延迟纠正。 |
+| 打包 | PowerShell 打包入口等待超时，在另一独立构建目录按相同步骤完成 PyInstaller、许可准备、toolver stamp 与 verify、归档和 CRC 检查。校验构建源文件和发布文件，保留上一版 ZIP 及目录。 |
+| 成品 | 解压校验 216 项文件指纹，在含空格和中文的目录中隔离 Python 与 Qt 环境。空配置、模拟生产、停机补录均显示主窗口并正常退出。数据库完整性及 30 个读取位置通过。 |
+
+待现场验证实际 Windows 共享权限、网络列表、原生选目录操作及断网恢复。未访问现场设备或 PLC。使用既有配置前请先退出旧程序并备份 data。
+
+## 历史版本 2026.12.27.2
 
 交付文件位于 release/LineTraceQt-2026.12.27.2-win64.zip，47,568,791 字节。请完整解压再运行 LineTraceQt.exe。文件夹中的 _internal 包含 Qt、Python 运行库及许可说明。
 
 SHA-256 为 86a3d5f832c16e94e0e2af3bf3335e5f9d91b687ede2be65fa0e8ec39d797607。
 
-## 验证范围
+### 验证范围
 
 Windows x64，Python 3.11.9、PySide6 6.12.0、PyInstaller 6.22.3。依据 072Project 的 ResultSaveConfig::selectedCsvBase、ResultSaveService 的 selectedColumns 和 appendSelectedCsv，生成 UTF-8 BOM、160 字节统计区、CRLF 表头和逐周期数据，包含白班、白班分表、跨午夜夜班、绝对图片路径、追加统计改写以及带引号、逗号和换行的字段。
 
@@ -27,7 +45,7 @@ Windows x64，Python 3.11.9、PySide6 6.12.0、PyInstaller 6.22.3。依据 072Pr
     python -B -X utf8 tests/check_window.py
     python -B -X utf8 tests/check_portable.py
 
-当前构建机禁用 PowerShell 脚本，未调整系统策略。使用本地独立构建环境按项目脚本依次执行 PyInstaller、package_assets.py prepare、toolver stamp 和 verify、package_assets.py zip。已生成的发布目录及同版本 ZIP 不应覆盖。测试样本和实际配置均未打入 ZIP。
+2026.12.27.2 构建时禁用 PowerShell 脚本，未调整系统策略。使用本地独立构建环境按项目脚本依次执行 PyInstaller、package_assets.py prepare、toolver stamp 和 verify、package_assets.py zip。已生成的发布目录及同版本 ZIP 不应覆盖。测试样本和实际配置均未打入 ZIP。
 
 ## 待现场核对
 

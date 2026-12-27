@@ -1,6 +1,8 @@
 """显式启动真实 Qt 窗口，在独立测试目录验证采集、配置、查询和看图。"""
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
+import json
 import sys
 import time
 import traceback
@@ -11,9 +13,11 @@ sys.path.insert(0, str(ROOT))
 from PySide6.QtCore import QEventLoop, QTimer, Qt
 from PySide6.QtGui import QFont
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QWidget, QMessageBox
+from PySide6.QtWidgets import QApplication, QFileDialog, QPushButton, QWidget, QMessageBox
 from common import STYLE
 from configuration import Setup, StationEdit
+from discovery import Location, checked_root
+from discovery_dialog import Discovery
 from database import initialize
 from detail import Detail
 from domain import Settings
@@ -53,6 +57,89 @@ def grab(widget, name):
     print("render", name, widget.size().toTuple(), dest.stat().st_size, flush=True)
 
 
+def check_discovery(parent, cfg, base):
+    # 只替代系统选目录弹窗和共享存储边界。使用真实的配置导入、UNC 换算、扫描和保存。
+    data = base / "更新工具" / "data"
+    data.mkdir(parents=True)
+    devices = [{"name": src.name, "ip": f"PC{i}", "enabled": i != 4}
+               for i, src in enumerate(cfg.sources) if i]
+    for name, obj in (("devices", devices), ("config", {"default_target": r"D:\应用"}),
+                      ("session", {"source_dir": str(base / "PC0")})):
+        (data / f"{name}.json").write_text(json.dumps(obj), encoding="utf-8-sig")
+    original = {p.name: p.read_bytes() for p in data.iterdir()}
+    target = base / "新路线.json"
+    editor = Setup(parent, Settings(since=cfg.since), lambda s: s.save(target))
+    editor.show()
+    remote = {fr"\\PC{i}\D$\应用": base / f"PC{i}" for i in range(1, 5)}
+
+    def simulated_root(item):
+        path = checked_root(item)
+        if item.host:
+            return remote[str(path)]
+        assert path in (base / "PC0", base / "不存在")
+        return path
+
+    def interact():
+        dialog = QApplication.activeModalWidget()
+        try:
+            assert isinstance(dialog, Discovery)
+            importer = next(btn for btn in dialog.findChildren(QPushButton)
+                            if btn.text() == "导入更新工具配置")
+            with patch.object(QFileDialog, "getExistingDirectory", return_value=str(data.parent)):
+                importer.click()
+            wait(lambda: importer.isEnabled(), "导入设备配置")
+            grid = dialog.locations
+            assert grid.rowCount() == 5, dialog.info.text()
+            assert grid.item(0, 2).text() == str(base / "PC0")
+            assert [grid.item(i, 2).text() for i in range(1, 5)] == list(remote)
+            assert grid.item(4, 0).checkState() == Qt.CheckState.Unchecked
+            grid.item(4, 0).setCheckState(Qt.CheckState.Checked)
+            dialog.add_location(Location("离线", str(base / "不存在")))
+            dialog.check.click()
+            wait(lambda: dialog.check.isEnabled(), "批量连接检查")
+            assert all("可列出" in grid.item(i, 3).text() for i in range(5))
+            assert "Error" in grid.item(5, 3).text()
+            dialog.scan.click()
+            dialog.cancel.click()
+            pump(250)
+            assert not dialog.projects
+            dialog.scan.click()
+            wait(lambda: dialog.scan.isEnabled(), "自动发现工程")
+            assert dialog.tree.topLevelItemCount() == 5
+            for i in range(5):
+                node = dialog.tree.topLevelItem(i)
+                assert node.childCount() == 2
+                for j in range(2):
+                    child = node.child(j)
+                    assert dialog.tree.itemWidget(child, 1).currentText() == "工位会话.条码"
+                    assert child.checkState(0) == Qt.CheckState.Unchecked
+                    child.setCheckState(0, Qt.CheckState.Checked)
+            grid.scrollToTop()
+            grab(dialog, "discovery")
+            dialog.confirm.click()
+            assert len(dialog.added) == 5 and len(dialog.stages) == 10
+        finally:
+            if dialog and dialog.isVisible():
+                dialog.reject()
+
+    try:
+        with patch("discovery.checked_root", side_effect=simulated_root):
+            QTimer.singleShot(0, interact)
+            editor.find_sources()
+        assert not target.exists()
+        assert editor.roots.rowCount() == 5 and editor.stages.rowCount() == 10
+        assert editor.tabs.currentIndex() == 1
+        editor.apply()
+        saved = Settings.load(target)
+        assert [s.folder for s in saved.sources] == [s.folder for s in cfg.sources]
+        assert saved.streams().keys() == cfg.streams().keys()
+        assert original == {p.name: p.read_bytes() for p in data.iterdir()}
+        print("Import / 5 roots / offline / cancel / 10 flows / save and reload OK", flush=True)
+    finally:
+        editor.close()
+        editor.deleteLater()
+
+
 def check(app, root):
     data = root / "trace"
     data.mkdir()
@@ -66,6 +153,7 @@ def check(app, root):
     try:
         wait(lambda: w.isVisible() and w.onboard.isVisible(), "首次使用")
         grab(w, "start")
+        check_discovery(w, cfg, root / "sim")
         editor = Setup(w, cfg, lambda c: c.save(startup.SETTINGS))
         editor.show()
         assert editor.roots.rowCount() == 5

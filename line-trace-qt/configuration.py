@@ -11,6 +11,8 @@ from PySide6.QtWidgets import (
 )
 
 from archive import discover
+from discovery import barcode_choice
+from discovery_dialog import Discovery
 from common import Inbox, button, label, put, table
 from domain import Binding, Settings, Source, Station, new_id, pair, project_root
 
@@ -114,9 +116,7 @@ class StationEdit(QDialog):
         names = self.catalog.get(flow, [])
         self.column.clear()
         self.column.addItems(names)
-        likely = [i for i, name in enumerate(names)
-                  if name.rsplit(".", 1)[-1].lower() in ("工位条码", "条码", "codeinfo", "barcode", "产品条码", "工件条码")]
-        self.column.setCurrentIndex(likely[0] if len(likely) == 1 else -1)
+        self.column.setCurrentIndex(barcode_choice(names))
 
     def render(self):
         names = {s.id: s.name for s in self.sources}
@@ -199,6 +199,7 @@ class Setup(QDialog):
     def source_tab(self):
         page = self.page("1  数据源", "每个数据源填一个工程归档目录，目录下应有 CSV 和 Images。"
                          "主控机填本地路径，其他电脑填共享路径。双击可编辑，空白目录不保存。")
+        self.placeholders = {}
         self.roots = table(["电脑 / 工程", "归档目录（本地或 UNC）"])
         self.roots.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked |
                                    QAbstractItemView.EditTrigger.EditKeyPressed |
@@ -209,9 +210,12 @@ class Setup(QDialog):
             self.append(src)
         if not self.settings.sources:
             for name in ("主控机", "工控机 1", "工控机 2", "工控机 3", "工控机 4"):
-                self.append(Source(new_id(), name, ""))
+                uid = new_id()
+                self.placeholders[uid] = name
+                self.append(Source(uid, name, ""))
         row = QHBoxLayout()
-        row.addWidget(button("添加数据源", lambda: self.append(Source(new_id(), "", ""))))
+        row.addWidget(button("导入设备与查找工程", self.find_sources, True))
+        row.addWidget(button("手动添加数据源", lambda: self.append(Source(new_id(), "", ""))))
         row.addWidget(button("浏览所选目录", self.browse))
         row.addWidget(button("移除", self.remove_source))
         row.addStretch()
@@ -240,6 +244,27 @@ class Setup(QDialog):
         put(self.roots, i, 0, src.name).setData(Qt.ItemDataRole.UserRole, src.id)
         put(self.roots, i, 1, src.folder)
         self.roots.setCurrentCell(i, 1)
+
+    def find_sources(self):
+        dlg = Discovery(self, self.sources(), self.settings.stations,
+                        self.since.date().toString("yyyy-MM-dd"))
+        if dlg.exec():
+            # 仅清除首次打开时的空白示例行，保留手工输入、原有编号及绑定。
+            if dlg.added:
+                for i in reversed(range(self.roots.rowCount())):
+                    cell = self.roots.item(i, 0)
+                    uid = cell.data(Qt.ItemDataRole.UserRole)
+                    if (self.placeholders.get(uid) == cell.text()
+                            and not self.roots.item(i, 1).text().strip()
+                            and not any(b.source == uid for s in self.settings.stations for b in s.bindings)):
+                        self.roots.removeRow(i)
+            for source in dlg.added:
+                self.append(source)
+            if dlg.stages:
+                self.settings.stations.extend(dlg.stages)
+                self.tabs.setCurrentIndex(1)
+                self.render(len(self.settings.stations) - len(dlg.stages))
+        dlg.deleteLater()
 
     def browse(self):
         i = self.roots.currentRow()

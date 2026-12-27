@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "product": "line-trace-qt",
   "displayName": "产线工件追溯",
-  "version": "2026.12.27.2",
+  "version": "2026.12.28.1",
   "packageRoot": "release/LineTraceQt",
   "include": [
     "LineTraceQt.exe",
@@ -10,5 +10,5 @@
     "README.md"
   ],
   "exclude": [],
-  "notes": "五机多流程工件追溯，支持数据选择 CSV、顺序工位、可选超时和按需查图，修复带数据退出时的窗口释放时序。"
+  "notes": "支持只读导入更新工具设备、批量检查共享位置、发现工程和按流程生成工位。"
 }

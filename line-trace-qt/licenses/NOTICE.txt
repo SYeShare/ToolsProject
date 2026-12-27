@@ -1,0 +1,18 @@
+LineTraceQt — Windows portable component information
+
+The program uses the unmodified, dynamically loaded Qt 6 libraries, PySide6 and
+Shiboken6 from The Qt Company and the Qt Project contributors. The version
+and module list shipped in this build are provided in components.txt.
+License information and corresponding sources for Qt and Qt for Python are
+available from https://www.qt.io/licensing/open-source-lgpl-obligations
+https://download.qt.io/official_releases/qt/ and
+https://download.qt.io/official_releases/QtForPython/ .
+GNU GPL version 3 and GNU LGPL version 3 are supplied in this directory.
+The Qt libraries can be replaced with compatible builds. No restriction on
+debugging modifications to these libraries is intended.
+
+The application bundles a Python runtime (Python Software Foundation) and
+the PyInstaller bootloader (PyInstaller Development Team). See the accompanying
+Python and PyInstaller notices. SQLite is distributed under its public
+domain dedication, https://sqlite.org/copyright.html . Other components
+distributed with the runtimes remain subject to their respective terms.

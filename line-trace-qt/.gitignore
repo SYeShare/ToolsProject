@@ -1,0 +1,9 @@
+/data/
+/build/
+/release/
+/.venv/
+*.spec
+__pycache__/
+*.pyc
+*.sqlite3*
+*.log

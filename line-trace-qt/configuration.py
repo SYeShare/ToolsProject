@@ -5,7 +5,7 @@ from copy import deepcopy
 
 from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QDateEdit, QDialog, QFileDialog,
+    QAbstractItemView, QCheckBox, QComboBox, QDateEdit, QDialog, QDoubleSpinBox, QFileDialog,
     QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QSpinBox,
     QTabWidget, QVBoxLayout, QWidget,
 )
@@ -365,8 +365,20 @@ class Setup(QDialog):
             self.render(i)
 
     def timeout_tab(self):
-        page = self.page("3  区间超时", "超时只提示疑似剔除，不控制 PLC。停机检测时可取消勾选。"
+        page = self.page("3  超时与重复触发", "超时只提示疑似剔除，不控制 PLC。停机检测时可取消勾选。"
                          "后站未同步时暂停推断，迟到数据会自动修正。")
+        line = QHBoxLayout()
+        self.repeat = QDoubleSpinBox()
+        self.repeat.setDecimals(3)
+        self.repeat.setRange(0, 3600)
+        self.repeat.setSingleStep(0.1)
+        self.repeat.setSuffix(" 秒")
+        self.repeat.setSpecialValueText("关闭")
+        self.repeat.setValue(self.settings.repeat_ms / 1000)
+        line.addWidget(QLabel("疑似重复触发阈值"))
+        line.addWidget(self.repeat)
+        line.addWidget(label("同流程同码或连续无条码，间隔不超过阈值时提示。0 关闭，不合并记录。", wrap=True), 1)
+        page.addLayout(line)
         self.infer = QCheckBox("启用相邻工位超时推断")
         self.infer.setChecked(self.settings.infer)
         page.addWidget(self.infer)
@@ -420,6 +432,7 @@ class Setup(QDialog):
         cfg.sources = self.sources()
         cfg.since = self.since.date().toString("yyyy-MM-dd")
         cfg.interval = self.interval.value()
+        cfg.repeat_ms = round(self.repeat.value() * 1000)
         cfg.infer, cfg.autorun, cfg.tray = self.infer.isChecked(), self.autorun.isChecked(), self.tray.isChecked()
         try:
             cfg.validate()

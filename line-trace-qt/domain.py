@@ -68,6 +68,7 @@ class Settings:
     tray: bool = False
     autorun: bool = False
     schema: int = 1
+    repeat_ms: int = 2000
 
     def active(self):
         return [s for s in self.stations if s.enabled]
@@ -92,6 +93,8 @@ class Settings:
     def validate(self):
         if self.schema != 1 or not 2 <= self.interval <= 3600:
             raise ValueError("配置版本或采集间隔无效")
+        if type(self.repeat_ms) is not int or not 0 <= self.repeat_ms <= 3600000:
+            raise ValueError("重复触发阈值应为 0 至 3600 秒")
         date.fromisoformat(self.since)
         if any(not isinstance(t, int) or not 0 <= t <= 604800 for t in self.timeouts.values()):
             raise ValueError("区间超时需设为 0 到 604800 秒")
@@ -177,6 +180,8 @@ class Piece:
     state: str
     hint: str
     repeated: bool
+    gaps: tuple[int, ...] = ()
+    pending: tuple[int, ...] = ()
 
 
 def verdict(values) -> str:
@@ -186,7 +191,7 @@ def verdict(values) -> str:
 
 
 def summarize(code: str, seen: dict[str, Seen], route: list[Stage],
-              healthy: dict[str, float]) -> Piece:
+              healthy: dict[str, float], synced: set[str] | None = None) -> Piece:
     """只比较最后完整工位和下一站的成功采集时间。任何后站来件都能撤销推断。"""
     cells, partial = [], []
     last = -1
@@ -203,9 +208,22 @@ def summarize(code: str, seen: dict[str, Seen], route: list[Stage],
     quality = ("NG" if any(s.verdict == "NG" for s in seen.values()) else
                "待定" if any(partial) else verdict(cells))
     state, hint = "已到齐", "各工位均有记录"
-    gap = next((i for i in range(last) if partial[i]), None)
-    if gap is not None:
-        state, hint = "缺站记录", f"{route[gap].name} 缺记录，已有后续工位数据"
+    gaps, pending = [], []
+    for i in range(last):
+        if partial[i]:
+            missing = set(route[i].keys).difference(seen)
+            if synced is not None and not missing.issubset(synced):
+                pending.append(i)
+            else:
+                gaps.append(i)
+    if gaps or pending:
+        state = "缺站记录" if gaps else "待同步"
+        notes = []
+        if gaps:
+            notes.append("缺记录：" + "、".join(route[i].name for i in gaps))
+        if pending:
+            notes.append("待同步：" + "、".join(route[i].name for i in pending))
+        hint = " · ".join(notes) + "，已有后续工位数据"
     elif partial[last]:
         state, hint = "工位未齐", f"{route[last].name} 仍有流程未采到"
     elif last + 1 < len(route):
@@ -219,4 +237,4 @@ def summarize(code: str, seen: dict[str, Seen], route: list[Stage],
             state = "疑似剔除"
             hint += f" 超过 {prev.seconds} 秒未见记录，仅为推断"
     return Piece(code, max(s.at for s in seen.values()), tuple(cells), quality, state,
-                 hint, any(s.cycles > 1 for s in seen.values()))
+                 hint, any(s.cycles > 1 for s in seen.values()), tuple(gaps), tuple(pending))

@@ -18,6 +18,7 @@ from detail import Detail
 from domain import Health
 from startup import DB, persist
 from workers import Collectors
+from trace_page import TracePage
 
 PAGE = 150
 
@@ -79,7 +80,7 @@ class Window(QMainWindow):
         metrics = QHBoxLayout()
         self.values = []
         for title, color in (("工件总数", "#193446"), ("全站 OK", GREEN),
-                             ("含 NG", RED), ("记录到齐", "#156e8b"), ("疑似剔除", AMBER)):
+                             ("含 NG 工件", RED), ("记录到齐", "#156e8b"), ("疑似剔除", AMBER)):
             card = QFrame()
             card.setObjectName("card")
             items = QVBoxLayout(card)
@@ -91,6 +92,14 @@ class Window(QMainWindow):
             self.values.append(metric)
             metrics.addWidget(card)
         main.addLayout(metrics)
+        shortcuts = QHBoxLayout()
+        self.shortcuts = {}
+        shortcuts.addWidget(label("按检测日期"))
+        for name in ("NG 检测", "无条码", "无条码 NG", "缺站工件", "疑似重复触发"):
+            control = button(name, lambda checked=False, key=name: self.focus_trace(key))
+            self.shortcuts[name] = control
+            shortcuts.addWidget(control, 1)
+        main.addLayout(shortcuts)
         filters = QGridLayout()
         filters.setHorizontalSpacing(8)
         self.search = QLineEdit()
@@ -129,7 +138,11 @@ class Window(QMainWindow):
         self.pieces = table([])
         self.pieces.cellDoubleClicked.connect(self.open_piece)
         self.stats = table(["工位", "已见工件", "OK", "NG", "NA", "部分", "未见", "有效良率"])
-        self.stats.setColumnWidth(0, 190)
+        self.stats.setColumnWidth(0, 150)
+        self.inspections = table(["工位", "检测次数", "NG 次数", "无条码", "无条码 NG", "缺站工件", "疑似重复触发", "检测良率"])
+        for i, width in enumerate((155, 120, 114, 115, 125, 120, 150)):
+            self.inspections.setColumnWidth(i, width)
+        self.trace_page = TracePage()
         self.sources = table(["数据源", "检测流程", "采集", "本轮新增", "累计采集", "有效记录",
                               "异常记录", "最近检测时间", "最近轮询", "文件 / 诊断"])
         for i, width in enumerate((118, 118, 86, 86, 86, 86, 86, 165, 165, 260)):
@@ -137,6 +150,8 @@ class Window(QMainWindow):
         self.tabs.addTab(self.pieces, "工件记录")
         self.tabs.addTab(self.stats, "工位统计")
         self.tabs.addTab(self.sources, "采集状态")
+        self.tabs.addTab(self.trace_page, "异常记录")
+        self.tabs.addTab(self.inspections, "检测统计")
         self.tabs.currentChanged.connect(self.tab_hint)
         main.addWidget(self.tabs, 1)
         self.onboard = button("首次使用  ·  配置工程目录和工位流程", self.setup, True)
@@ -229,6 +244,10 @@ class Window(QMainWindow):
         self.report = None
         self.empty.hide()
         self.stats.setRowCount(0)
+        self.inspections.setRowCount(0)
+        self.trace_page.configure(DB, settings)
+        for name, control in self.shortcuts.items():
+            control.setText(name + "   —")
         self.reset(defer=True)
         self.begin(False)
 
@@ -238,6 +257,7 @@ class Window(QMainWindow):
         self.paused = paused
         self.collectors = None if paused else Collectors(DB, self.cfg)
         self.health = {}
+        self.synced = set()
         self.healthy = {}
         self.now_btn.setEnabled(bool(self.streams) and not paused)
         self.pause_btn.setEnabled(bool(self.streams))
@@ -275,9 +295,13 @@ class Window(QMainWindow):
             for j, v in enumerate(values):
                 hint = src.folder if j == 0 else note if j in (2, 6) else ""
                 put(self.sources, i, j, v, hint, center=2 <= j <= 8)
-        if self.healthy.keys() != ready.keys():
+        # 空码等警告仍允许核对已完成扫描的文件，但不恢复超时剔除推断。
+        synced = set(ready) | {k for k, h in self.health.items()
+                               if h.kind == "警告" and 0 <= now - h.scanned <= max(20, self.cfg.interval * 3)}
+        if self.healthy.keys() != ready.keys() or self.synced != synced:
             self.dirty = True
         self.healthy = ready
+        self.synced = synced
         count = len(self.streams)
         warnings = sum(h.kind == "警告" for h in self.health.values())
         warning_text = f"   ·   警告 {warnings}" if warnings else ""
@@ -291,11 +315,13 @@ class Window(QMainWindow):
 
     def show_empty(self):
         result = self.report
-        if not self.route or not result or result.rows:
+        if self.tabs.currentIndex() >= 2 or not self.route or not result or result.rows:
             self.empty.hide()
             return
         states = {h.kind for h in self.health.values()}
-        if result.available_dates:
+        if result.trace.counts["无条码"] and not (result.trace.counts["检测次数"] - result.trace.counts["无条码"]):
+            msg = "当前日期只有无条码记录，无法关联工件。点击上方“无条码”查看检测明细。"
+        elif result.available_dates:
             first, last = result.available_dates
             msg = (f"所选日期没有检测记录。当前路线已有数据从 {clock(first)[:10]} 到 {clock(last)[:10]}，"
                    "请勾选“不限日期”后查询，或点击“重置”。")
@@ -349,6 +375,7 @@ class Window(QMainWindow):
         self.start.setDate(QDate.currentDate())
         self.end.setDate(QDate.currentDate())
         self.all_dates.setChecked(True)
+        self.trace_page.reset()
         self.search.clear()
         for combo in (self.quality, self.states, self.station, self.station_value):
             combo.setCurrentIndex(0)
@@ -384,6 +411,7 @@ class Window(QMainWindow):
         self.dirty = False
         gen = self.generation
         query, stages, healthy = self.query, self.route, self.healthy
+        repeat_ms, synced = self.cfg.repeat_ms, self.synced
 
         def show(data, error):
             self.busy = False
@@ -400,8 +428,24 @@ class Window(QMainWindow):
             for field, value in zip(self.values, [len(data.rows), counts["OK"], counts["NG"],
                                                   counts["已到齐"], counts["疑似剔除"]]):
                 field.setText(f"{value:,}")
+            trace = data.trace
+            for name, control in self.shortcuts.items():
+                count = trace.counts[name]
+                control.setText(f"{name}   {count:,}")
+                color = RED if "NG" in name else AMBER
+                control.setStyleSheet(f"color: {color};" if count else "")
+            self.trace_page.update_items(trace.items)
+            self.inspections.setRowCount(len(stages))
             self.stats.setRowCount(len(stages))
             for i, (station, group) in enumerate(zip(stages, data.stations)):
+                station_counts = trace.stations[station.name]
+                total = station_counts["OK"] + station_counts["NG"]
+                yield_text = f'{station_counts["OK"] / total:.2%}' if total else "—"
+                metrics = (station.name, station_counts["检测次数"], station_counts["NG"],
+                           station_counts["无条码"], station_counts["无条码 NG"], station_counts["缺站"],
+                           station_counts["疑似重复触发"], yield_text)
+                for j, value in enumerate(metrics):
+                    put(self.inspections, i, j, value, center=j > 0)
                 valid = group["OK"] + group["NG"]
                 rate = f'{group["OK"] / valid:.2%}' if valid else "—"
                 values = (station.name, len(data.rows) - group["—"], group["OK"], group["NG"],
@@ -411,11 +455,21 @@ class Window(QMainWindow):
             self.render()
             self.tab_hint()
 
-        self.inbox.run(lambda: report(DB, stages, healthy, query), show)
+        self.inbox.run(lambda: report(DB, stages, healthy, query, repeat_ms, synced), show)
+
+    def focus_trace(self, name):
+        self.tabs.setCurrentWidget(self.trace_page)
+        self.trace_page.select_kind("缺站" if name == "缺站工件" else name)
 
     def tab_hint(self):
         tab = self.tabs.currentIndex()
-        if tab == 2:
+        self.show_empty()
+        if tab == 3:
+            threshold = f"{self.cfg.repeat_ms / 1000:g} 秒" if self.cfg.repeat_ms else "关闭"
+            self.info.setText(f"仅共用查询日期 · 重复阈值 {threshold}。缺站按工件计数、按工位展开。请核对归档覆盖范围，缺记录不等于漏检。")
+        elif tab == 4:
+            self.info.setText("按查询日期统计原始周期，含无条码。检测良率 = OK / (OK + NG)。缺站和重复触发不增加检测次数。")
+        elif tab == 2:
             self.info.setText("累计采集 = 有效周期 + 异常行，不受查询筛选影响。悬停查看诊断。警告与读取失败时暂停该流程的超时推断。")
         elif tab == 1:
             self.info.setText("按筛选范围内的条码去重。部分含部分 NG，有效良率 = OK / (OK + NG)。")
@@ -446,6 +500,8 @@ class Window(QMainWindow):
             view.clearSelection()
             for i, p in enumerate(block):
                 note = p.hint + ("  ·  同流程多周期，待核对" if p.repeated else "")
+                if p.code in self.report.trace.repeated:
+                    note += "  ·  疑似重复触发"
                 values = (p.code, *p.cells, p.quality, p.state, clock(p.at), note)
                 for j, value in enumerate(values):
                     put(view, i, j, value, center=0 < j <= len(self.route) + 2)

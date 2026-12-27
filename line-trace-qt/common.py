@@ -45,7 +45,8 @@ AMBER = "#985207"
 COLORS = {"OK": GREEN, "NG": RED, "部分NG": RED, "NA": AMBER, "部分": AMBER,
           "疑似剔除": AMBER, "缺站记录": AMBER, "待同步": AMBER, "已到齐": GREEN,
           "流转中": "#175e99", "—": "#8495a1", "正常": GREEN, "需关注": AMBER,
-          "警告": AMBER, "读取失败": RED, "列异常": RED, "无文件": AMBER, "补采中": AMBER}
+          "警告": AMBER, "无条码": AMBER, "疑似重复触发": AMBER, "缺站": AMBER,
+          "NG 检测": RED, "读取失败": RED, "列异常": RED, "无文件": AMBER, "补采中": AMBER}
 
 
 def clock(stamp):

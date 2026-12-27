@@ -164,6 +164,10 @@ def check(app, root):
         editor.shift_station(1)
         editor.stages.item(1, 0).setCheckState(Qt.CheckState.Unchecked)
         editor.tabs.setCurrentIndex(2)
+        assert editor.repeat.value() == 2.0
+        editor.repeat.setValue(0.875)
+        assert editor.repeat.value() == 0.875
+        editor.repeat.setValue(2.0)
         assert editor.pairs.rowCount() == 3 and editor.pairs.cellWidget(0, 2).value() == 0
         editor.tabs.setCurrentIndex(1)
         editor.stages.item(1, 0).setCheckState(Qt.CheckState.Checked)
@@ -196,6 +200,11 @@ def check(app, root):
         print("summary", metrics, w.sync.text(), flush=True)
         assert metrics == ["200", "140", "30", "170", "10"]
         grab(w, "dashboard")
+        w.shortcuts["缺站工件"].click()
+        assert w.report.trace.counts["缺站工件"] == 8
+        assert len({x.code for x in w.trace_page.filtered}) == 8
+        grab(w, "missing")
+        w.tabs.setCurrentIndex(0)
         w.next.click()
         assert w.pieces.rowCount() == 50
         w.prev.click()

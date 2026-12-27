@@ -89,7 +89,7 @@ def decode_row(row, names, index):
     if not cycle:
         raise ValueError("周期 ID 为空")
     if not code or code.upper() == "NO_CODE":
-        raise ValueError("条码为空或 NO_CODE，请核对条码列")
+        code = ""  # 保留原样字段，但不构造工件条码。
     if verdict not in ("OK", "NG", "NA"):
         raise ValueError("判定不在 OK、NG、NA 范围")
     # Qt::ISODateWithMs 有时含偏移，有时是产线本地时间。
@@ -108,15 +108,19 @@ def read_chunk(handle, filename, size, stamp, column, previous, stop):
     names = header(handle)
     start = handle.tell()
     schema = json.dumps(names, ensure_ascii=False)
+    # 固定表头前可能还有一行统计区。csv.reader.line_num 可正确计算跨行字段。
+    handle.seek(0)
+    line_no = 1 if len(handle.readline(start)) == start else 2
     pos, issue = start, ""
     rejected, latest = 0, None
     # 首行统计区会反复原位更新，定位指纹只比较已经读完的明细末尾。
-    if (previous and previous["header"] == schema
+    if (previous and previous["line_no"] is not None and previous["header"] == schema
             and start < previous["offset"] <= size
             and size >= previous["size"]
             and not (size == previous["size"] and stamp != previous["stamp"])
             and anchor(handle, start, previous["offset"]) == previous["anchor"]):
         pos, issue = previous["offset"], previous["issue"]
+        line_no = previous["line_no"]
         rejected, latest = previous["rejected"] or 0, previous["latest"]
     handle.seek(pos)
     index = barcode_index(names, column)
@@ -136,7 +140,9 @@ def read_chunk(handle, filename, size, stamp, column, previous, stop):
             yield line
 
     rows = csv.reader(lines(), strict=True)
+    completed = 0
     while pos < end and len(batch) < 1000 and not stop.is_set():
+        first_line = line_no + rows.line_num + 1
         try:
             row = next(rows)
         except Unfinished:
@@ -144,7 +150,10 @@ def read_chunk(handle, filename, size, stamp, column, previous, stop):
             break
         try:
             record = decode_row(row, names, index)
-            batch.append(record)
+            batch.append((*record, first_line))
+            if not record[1]:
+                rejected += 1
+                issue = f"{filename} 第 {first_line} 行 · 条码为空或 NO_CODE，已保留无条码明细"
             at = record[2]
         except (ValueError, OverflowError, OSError) as exc:
             rejected += 1
@@ -157,10 +166,11 @@ def read_chunk(handle, filename, size, stamp, column, previous, stop):
         if at is not None and (latest is None or at > latest):
             latest = at
         pos = handle.tell()
+        completed = rows.line_num
     if pos < size and not problem:
         problem = "正在补采"
     marker = anchor(handle, start, pos)
-    return batch, (pos, stamp, size, schema, marker, issue), problem, rejected, latest
+    return batch, (pos, stamp, size, schema, marker, issue), problem, rejected, latest, line_no + completed
 
 
 def scan_flow(con, source, binding, files, stop, started):
@@ -168,8 +178,9 @@ def scan_flow(con, source, binding, files, stop, started):
     if not files:
         return Health(started, "范围内无匹配文件，请检查起始日和流程名称", kind="无文件")
     stored = {row["filename"]: row for row in con.execute(
-        """SELECT c.*,d.rejected,d.latest FROM cursor_state c
+        """SELECT c.*,d.rejected,d.latest,m.line_no FROM cursor_state c
            LEFT JOIN file_diagnostics d USING(stream,filename,offset,stamp)
+           LEFT JOIN scan_meta m USING(stream,filename,offset,stamp)
            WHERE c.stream=?""", (key,))}
     added = 0
     failures, warnings = [], []
@@ -181,7 +192,7 @@ def scan_flow(con, source, binding, files, stop, started):
             raise InterruptedError()
         previous = stored.get(filename)
         # 旧版只记最后一条异常，首次升级重读有异常的文件，已入库周期仍按 ID 去重。
-        if previous and previous["issue"] and previous["rejected"] is None:
+        if previous and previous["issue"] and (previous["rejected"] is None or previous["line_no"] is None):
             previous = None
         if (previous and previous["size"] == previous["offset"] == size
                 and previous["stamp"] == stamp):
@@ -193,10 +204,10 @@ def scan_flow(con, source, binding, files, stop, started):
             break
         try:
             with (Path(source.folder) / "CSV" / filename).open("rb") as handle:
-                batch, cursor, problem, rejected, latest = read_chunk(
+                batch, cursor, problem, rejected, latest, line_no = read_chunk(
                     handle, filename, size, stamp, binding.barcode, previous, stop)
             accepted, conflict = commit_records(con, key, filename, batch, cursor, stop,
-                                                rejected, latest)
+                                                rejected, latest, line_no)
             added += accepted
             changed |= not previous or previous["offset"] != cursor[0] or previous["stamp"] != stamp
             if conflict or cursor[-1]:

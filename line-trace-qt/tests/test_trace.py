@@ -227,6 +227,93 @@ class ArchiveTest(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             image_file(self.source, r"C:\Images\missing.png")
 
+    def test_no_code_replay_and_upgrade(self):
+        from database import finding_details
+        self.file.write_bytes(LINE + row("a", "", "OK") + row("b", "NO_CODE", "NG")
+                              + row("c", "", "NA") + row("d", "x"))
+        self.assertEqual(self.read().added, 1)
+        with connection(self.db) as con, con:
+            # 旧版保存了诊断和游标，没有无条码原始周期。
+            con.execute("DROP TABLE scan_meta")
+            con.execute("DROP TABLE unidentified")
+        initialize(self.db)
+        self.assertEqual(self.read().added, 0)
+        extra = row("e", "", "NG")
+        split = extra.index(b"\n") + 1
+        with self.file.open("ab") as f:
+            f.write(extra[:split])
+        self.assertEqual(self.read().kind, "等待写入")
+        with self.file.open("ab") as f:
+            f.write(extra[split:])
+        self.read()
+        self.read()
+        other = self.csv / f"数据选择_焊后_1_{TODAY}_白班.csv"
+        other.write_bytes(TITLE + extra)
+        self.read()
+        result = report(self.db, self.route, {}, self.query)
+        self.assertEqual([p.code for p in result.rows], ["x"])
+        self.assertEqual(result.trace.counts["检测次数"], 5)
+        self.assertEqual(result.trace.counts["无条码"], 4)
+        self.assertEqual(result.trace.counts["无条码 NG"], 2)
+        self.assertEqual(result.trace.counts["NG 检测"], 2)
+        item = next(x for x in result.trace.items if x.cycles == ("e",))
+        record = finding_details(self.db, item, self.route)[0][2]
+        self.assertEqual(record["line_no"], 11)
+        self.assertIn("换行", record["fields"])
+        self.assertEqual(record["filename"], self.file.name)
+
+    def test_repeat_boundary_and_pair_details(self):
+        from database import finding_details
+        midnight = NOW.replace(hour=0, minute=0, second=0)
+        data = [(-1000, "A", "OK"), (1000, "A", "NG"), (2000, "A", "NG"),
+                (4001, "A", "OK"), (4100, "", "NG"), (4200, "B", "OK"),
+                (4300, "", "NG"), (5100, "", "NG")]
+        self.file.write_bytes(LINE + b"".join(
+            row(str(i), code, verdict, midnight + timedelta(milliseconds=t))
+            for i, (t, code, verdict) in enumerate(data)))
+        self.read()
+        query = Query(midnight.timestamp(), midnight.timestamp() + 60)
+        def trace(ms):
+            return report(self.db, self.route, {}, query, ms).trace
+        found = trace(2000)
+        pairs = [item for item in found.items if len(item.cycles) == 2]
+        self.assertEqual({p.cycles for p in pairs}, {("0", "1"), ("1", "2"), ("6", "7")})
+        self.assertEqual(sum(x.matches("判定冲突") for x in pairs), 1)
+        for pair_item in pairs:
+            raw = finding_details(self.db, pair_item, self.route)
+            self.assertEqual(tuple(r["cycle"] for _, _, r in raw), pair_item.cycles)
+        self.assertEqual(found.counts["检测次数"], 7)
+        self.assertEqual(trace(999).counts["疑似重复触发"], 1)
+        self.assertEqual(trace(0).counts["疑似重复触发"], 0)
+        self.assertEqual(trace(0).counts["检测次数"], 7)
+
+    def test_multiple_gaps_sync_and_late_arrival(self):
+        flows = [Binding(self.source.id, x, "会话.条码") for x in ("进料", "前检", "后检", "读码", "出料")]
+        keys = [b.key(self.source) for b in flows]
+        route = [Stage("进料", (keys[0],)), Stage("检查", tuple(keys[1:3])),
+                 Stage("读码", (keys[3],)), Stage("出料", (keys[4],))]
+        files = [self.csv / f"数据选择_{b.flow}_{TODAY}.csv" for b in flows]
+        for i, path in enumerate(files):
+            path.write_bytes(LINE + (row("cycle") if i in (1, 4) else b""))
+        def read(synced):
+            poll(self.db, self.source, flows, SINCE, self.stop)
+            return report(self.db, route, {}, self.query, synced=synced)
+        pending = read(set())
+        self.assertEqual(pending.rows[0].state, "待同步")
+        self.assertEqual(pending.trace.counts["缺站工件"], 0)
+        result = read(set(keys))
+        self.assertEqual(result.trace.counts["缺站工件"], 1)
+        self.assertEqual(result.trace.counts["缺站"], 3)
+        self.assertEqual(result.rows[0].gaps, (0, 1, 2))
+        self.assertEqual(result.rows[0].quality, "待定")
+        self.assertEqual(next(x.streams for x in result.trace.items if x.station == "检查"), (keys[2],))
+        for i in (0, 2, 3):
+            with files[i].open("ab") as f:
+                f.write(row("cycle"))
+        recovered = read(set(keys))
+        self.assertEqual(recovered.trace.counts["缺站工件"], 0)
+        self.assertEqual(recovered.rows[0].state, "已到齐")
+
     def test_config_roundtrip(self):
         a = Station("a", "工位 A", [self.flow])
         b = Station("b", "工位 B", [Binding("pc", "另一流程", "会话.条码")])
@@ -234,6 +321,13 @@ class ArchiveTest(unittest.TestCase):
         file = self.root / "settings.json"
         cfg.save(file)
         self.assertEqual(Settings.load(file), cfg)
+        legacy = json.loads(file.read_text(encoding="utf-8"))
+        legacy.pop("repeat_ms")
+        file.write_text(json.dumps(legacy), encoding="utf-8")
+        self.assertEqual(Settings.load(file).repeat_ms, 2000)
+        cfg.repeat_ms = 850
+        cfg.save(file)
+        self.assertEqual(Settings.load(file).repeat_ms, 850)
         self.assertEqual(30, cfg.route()[0].seconds)
         cfg.stations.reverse()
         self.assertEqual(0, cfg.route()[0].seconds)

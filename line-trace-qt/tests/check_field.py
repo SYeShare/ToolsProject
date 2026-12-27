@@ -9,7 +9,8 @@ import sys
 from tempfile import TemporaryDirectory
 
 from check_window import QApplication, QFont, Qt, STYLE, pump, wait
-from PySide6.QtCore import QDate
+from PySide6.QtCore import QDate, QTimer
+from detail import Detail
 from archive import PATTERN
 from common import clock
 from database import connection, initialize
@@ -30,6 +31,7 @@ def check(root, samples):
     latest = defaultdict(float)
     days = defaultdict(set)
     files = 0
+    cycles = defaultdict(list)
     for src in sorted(samples.glob("*.csv")):
         match = PATTERN.fullmatch(src.name)
         if not match:
@@ -48,6 +50,7 @@ def check(root, samples):
                 when = datetime.fromisoformat(row[1])
                 latest[flow] = max(latest[flow], when.timestamp())
                 code = row[column].strip()
+                cycles[flow].append((when, "" if code.upper() == "NO_CODE" else code, row[0], row[2]))
                 if not row[0].strip() or not code or code.upper() == "NO_CODE":
                     skipped[flow] += 1
                     continue
@@ -103,6 +106,54 @@ def check(root, samples):
         w.tabs.setCurrentIndex(2)
         pump(120)
         assert w.sources.isVisible()
+        wait(lambda: len(w.synced) == 2 and not w.busy and not w.dirty, "两个流程完成扫描")
+        expected_pairs = set()
+        for flow, records in cycles.items():
+            last = {}
+            for when, code, cycle, verdict in sorted(records):
+                if code:
+                    last.pop("", None)
+                if code in last and (when - last[code][0]).total_seconds() <= 2:
+                    expected_pairs.add((last[code][1], cycle))
+                last[code] = when, cycle
+        trace = w.report.trace
+        assert trace.counts["无条码"] == sum(skipped.values())
+        assert trace.counts["无条码 NG"] == sum(not c and v == "NG" for rs in cycles.values() for _, c, _, v in rs)
+        assert trace.counts["NG 检测"] == sum(v == "NG" for rs in cycles.values() for _, _, _, v in rs)
+        assert {f.cycles for f in trace.items if len(f.cycles) == 2} == expected_pairs
+        assert {f.code for f in trace.items if f.kind == "缺站"} == set(codes[names[1]]) - set(codes[names[0]])
+        print("trace", dict(trace.counts), "paired without barcode",
+              sum(not x.code and len(x.cycles) == 2 for x in trace.items), flush=True)
+        page = w.trace_page
+        for name in ("NG 检测", "无条码", "无条码 NG", "缺站工件", "疑似重复触发"):
+            w.shortcuts[name].click()
+            assert page.isVisible() and len(page.filtered) == trace.counts[name], name
+            if not page.block:
+                continue
+            selected = page.block[0]
+            checked = []
+
+            def inspect():
+                dialog = QApplication.activeModalWidget()
+                try:
+                    assert isinstance(dialog, Detail)
+                    wait(lambda: bool(dialog.rows), "加载异常详情")
+                    assert dialog.cells.rowCount() > 0
+                    if selected.cycles:
+                        assert tuple(e["cycle"] for _, _, e in dialog.rows) == selected.cycles
+                    if not selected.code:
+                        assert "行" in dialog.source_label.text()
+                    checked.append(True)
+                finally:
+                    if dialog:
+                        dialog.reject()
+
+            QTimer.singleShot(70, inspect)
+            page.listing.cellDoubleClicked.emit(0, 0)
+            assert checked
+        w.tabs.setCurrentWidget(w.inspections)
+        assert sum(int(w.inspections.item(i, 2).text()) for i in range(2)) == trace.counts["NG 检测"]
+        w.tabs.setCurrentIndex(2)
         previous = w.report.totals
         for i, name in enumerate(names):
             values = [w.sources.item(i, j).text() for j in range(10)]
@@ -123,13 +174,14 @@ def check(root, samples):
         wait(lambda: w.empty.isVisible() and not w.busy, "错误年份提示")
         assert "不限日期" in w.empty.text() and since in w.empty.text()
         assert not w.pieces.rowCount() and w.report.totals == previous
+        assert not w.report.trace.items
         print("date hint", w.empty.text())
         w.start.setDate(day)
         w.end.setDate(day)
         w.search_now()
         wait(lambda: not w.busy and not w.empty.isVisible(), "指定日期查询")
         assert {p.code for p in w.report.rows} == days[max(days)]
-        print("last day", len(w.report.rows), "linked", w.report.counts["已到齐"])
+        print("last day", len(w.report.rows), "linked", w.report.counts["已到齐"], dict(w.report.trace.counts))
         w.search.setText("NO-MATCH-FIELD-TEST")
         w.search_now()
         wait(lambda: w.empty.isVisible() and "筛选" in w.empty.text(), "其他条件无匹配")

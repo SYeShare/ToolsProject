@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "product": "line-trace-qt",
   "displayName": "产线工件追溯",
-  "version": "2026.12.28.2",
+  "version": "2026.12.28.3",
   "packageRoot": "release/LineTraceQt",
   "include": [
     "LineTraceQt.exe",
@@ -10,5 +10,5 @@
     "README.md"
   ],
   "exclude": [],
-  "notes": "默认查询全部日期，支持本槽条码识别、采集统计、异常行警告及空结果诊断。"
+  "notes": "新增无条码、缺站、疑似重复触发和 NG 检测追溯，支持阈值设置与原始周期明细。"
 }

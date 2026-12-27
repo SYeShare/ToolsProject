@@ -1,6 +1,7 @@
 """单件明细与按需图片预览。"""
 from __future__ import annotations
 
+from datetime import datetime
 import json
 from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QImageReader, QPixmap
@@ -9,8 +10,8 @@ from PySide6.QtWidgets import (
 )
 
 from archive import image_field, image_file
-from common import Inbox, button, clock, label, put, table
-from database import details
+from common import Inbox, button, label, put, table
+from database import details, finding_details
 
 
 def load_preview(src, raw):
@@ -32,9 +33,9 @@ def load_preview(src, raw):
 
 
 class Detail(QDialog):
-    def __init__(self, parent, db, piece, cfg, selected):
+    def __init__(self, parent, db, piece, cfg, selected, finding=False):
         super().__init__(parent)
-        self.setWindowTitle("工件检测详情")
+        self.setWindowTitle("异常记录详情" if finding else "工件检测详情")
         self.resize(1060, 710)
         self.setMinimumSize(760, 480)
         self.inbox = Inbox(self)
@@ -47,14 +48,19 @@ class Detail(QDialog):
         self.loading = False
         box = QVBoxLayout(self)
         head = QHBoxLayout()
-        code = label(piece.code, "title")
+        code = label(piece.code or "无条码", "title")
         code.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         head.addWidget(code, 1)
-        head.addWidget(label(f"{piece.quality}    {piece.state}    {piece.hint}"))
+        info = (f"{piece.kind}    {piece.note}" if finding else
+                f"{piece.quality}    {piece.state}    {piece.hint}")
+        if finding and not piece.cycles:
+            missing = "、".join(self.bindings[k][1].flow for k in piece.streams)
+            info += f" · {piece.station} 未见流程：{missing}"
+        head.addWidget(label(info, wrap=True), 2)
         head.addWidget(button("关闭", self.accept))
         box.addLayout(head)
         self.events = table(["工位", "数据源", "流程", "检测时间", "判定", "周期 ID"])
-        for i, w in enumerate([140, 120, 170, 170, 80]):
+        for i, w in enumerate([125, 115, 145, 200, 76]):
             self.events.setColumnWidth(i, w)
         self.events.itemSelectionChanged.connect(self.select)
         self.events.setMinimumHeight(115)
@@ -99,7 +105,8 @@ class Detail(QDialog):
         content.setSizes([190, 440])
         box.addWidget(content, 1)
         route = cfg.route()
-        self.inbox.run(lambda: details(db, piece.code, route), self.render)
+        self.inbox.run(lambda: finding_details(db, piece, route) if finding
+                       else details(db, piece.code, route), self.render)
 
     def render(self, data, error):
         if error or not data:
@@ -110,7 +117,7 @@ class Detail(QDialog):
         default = 0
         for i, (name, key, e) in enumerate(data):
             source, flow = self.bindings[key]
-            for j, value in enumerate((name, source.name, flow.flow, clock(e["at"]),
+            for j, value in enumerate((name, source.name, flow.flow, datetime.fromtimestamp(e["at"]).isoformat(" ", timespec="milliseconds"),
                                        e["verdict"], e["cycle"])):
                 put(self.events, i, j, value)
             if name == self.selected:
@@ -123,7 +130,8 @@ class Detail(QDialog):
             return
         name, key, e = self.rows[i]
         src, binding = self.bindings[key]
-        self.source_label.setText(f"{src.name}    /    {e['filename']}    ·    {len(self.rows)} 条检测记录")
+        line = f" · 第 {e['line_no']} 行" if "line_no" in e.keys() else ""
+        self.source_label.setText(f"{src.name}    /    {e['filename']}{line}    ·    {len(self.rows)} 条检测记录")
         fields = json.loads(e["fields"])
         self.cells.setRowCount(len(fields))
         self.pictures.clear()
